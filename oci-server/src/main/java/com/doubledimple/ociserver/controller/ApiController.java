@@ -17,6 +17,8 @@ import com.doubledimple.ociserver.service.VerifyService;
 import com.doubledimple.ociserver.service.impl.system.SystemConfigService;
 import com.doubledimple.ociserver.service.mfa.OTPService;
 import com.doubledimple.ociserver.service.login.GlobalLoginGuard;
+import com.doubledimple.ociserver.service.login.LoginFailureGuard;
+import com.doubledimple.ociserver.service.login.LoginTenancyGateService;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.http.HttpStatus;
@@ -60,27 +62,11 @@ public class ApiController  extends BaseController{
     @Resource
     SystemConfigService systemConfigService;
 
-    /**
-     * 接收服务器上报的监控数据
-     */
-    @PostMapping("metrics/reportMetrics")
-    public ResponseEntity<?> reportMetrics(@RequestBody ServerMetrics metrics) {
-        try {
-            ServerMetrics savedMetrics = metricsService.saveMetrics(metrics);
-            return ResponseEntity.ok(savedMetrics);
-        } catch (IllegalArgumentException e) {
-            log.warn("Invalid metrics data received: {}", e.getMessage());
-            return ResponseEntity
-                    .badRequest()
-                    .body(e.getMessage());
-        } catch (Exception e) {
-            log.error("Error processing metrics", e);
-            return ResponseEntity
-                    .status(HttpStatus.INTERNAL_SERVER_ERROR)
-                    .body("Internal server error");
-        }
-    }
+    @Resource
+    private LoginTenancyGateService loginTenancyGateService;
 
+    @Resource
+    private LoginFailureGuard loginFailureGuard;
 
     /**
      * 获取最新监控数据的API接口
@@ -167,6 +153,12 @@ public class ApiController  extends BaseController{
     @PostMapping("/send-verification-code")
     public ResponseEntity<String> sendVerificationCode(@RequestBody @Valid UsernameRequest request, HttpServletRequest  httpServletRequest) {
         try {
+            if (!loginTenancyGateService.isSessionVerified(httpServletRequest)) {
+                String clientIp = loginFailureGuard.assertAllowed(httpServletRequest);
+                loginFailureGuard.failed(clientIp, "tenancy-gate", true);
+                return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                        .header("Cache-Control", "no-store").body("请先完成云账户（租户）名称校验");
+            }
             verifyService.sendVerificationCodeForLogin(request.getUsername(),httpServletRequest);
             return ResponseEntity.ok().header("Cache-Control", "no-store").build();
         } catch (GlobalLoginGuard.LoginGuardException e) {

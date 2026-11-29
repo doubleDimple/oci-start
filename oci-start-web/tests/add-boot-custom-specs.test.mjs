@@ -38,9 +38,13 @@ const setupSource = `import { h as __testH } from '${vueUrl}';\n` + script.conte
   if (source === '@/api/ociBoot') {
     return `
       const bootError = () => 'error'
+      const MIN_BOOT_VOLUME_GB = 47
+      const MAX_BOOT_VOLUME_GB = 32768
+      const FREE_TIER_BOOT_VOLUME_LIMIT_GB = 200
       const generateBootPassword = () => 'Pass#12345'
       const getBootImages = async () => []
       const getBootRegions = async () => [{ id: '101', region: 'us-phoenix-1', userName: 'admin', tenancyName: 'tenancy-a', isHomeRegion: true }]
+      const getBootVolumeQuota = async () => globalThis.addBootCustomFixture.quota
       const isBootTenantId = value => typeof value === 'string' && /^\\d+$/.test(value)
       const saveBootTask = async (input) => { globalThis.addBootCustomFixture.savedTasks.push(input) }
     `
@@ -122,11 +126,25 @@ const flush = async () => {
   }
 }
 
-function mountAddBoot() {
+function mountAddBoot(quotaOverrides = {}) {
   savedTasks.length = 0
   globalThis.addBootCustomFixture = {
     route: reactive({ query: { tenantId: '101' } }),
     savedTasks,
+    quota: {
+      tenantId: '101',
+      accountPlan: 'PAID',
+      freeTier: false,
+      minBootVolumeGb: 47,
+      maxBootVolumeGb: 32768,
+      freeTierTotalLimitGb: 200,
+      usedBootVolumeGb: 0,
+      remainingFreeGb: null,
+      activeVolumeCount: 0,
+      source: 'local',
+      cloudChecked: false,
+      ...quotaOverrides,
+    },
   }
   const root = makeNode('div')
   const app = createApp({ setup: () => () => h({ ...AddBootView, render }) })
@@ -251,7 +269,75 @@ test('AddBootView restores template defaults and locks fixed-shape AMD micro spe
     assert.equal(memoryInput()?.props.value, '1')
     assert.equal(Boolean(ocpuInput()?.props.disabled), true)
     assert.equal(Boolean(memoryInput()?.props.disabled), true)
+    const diskInput = () => findFirst(root, n => n.tag === 'input' && n.props.id === 'boot-disk')
+    assert.equal(Boolean(diskInput()?.props.disabled), false, 'AMD micro must still allow customizing boot volume')
     assert.ok(findFirst(root, n => String(n.props.class || '').includes('fixed-shape-hint')))
+  } finally {
+    unmount()
+  }
+})
+
+test('AddBootView enforces 47 GB hard minimum and Free Tier 200 GB remaining boot volume quota', async () => {
+  const { root, unmount } = mountAddBoot({
+    accountPlan: 'FREE_TIER',
+    freeTier: true,
+    maxBootVolumeGb: 200,
+    usedBootVolumeGb: 100,
+    remainingFreeGb: 100,
+    activeVolumeCount: 2,
+    source: 'cloud',
+    cloudChecked: true,
+  })
+  try {
+    await flush()
+
+    const customBtn = findFirst(root, n => n.tag === 'button' && textOf(n).includes('ociBoot.custom'))
+    customBtn.listeners.click?.()
+    await flush()
+
+    const diskInput = () => findFirst(root, n => n.tag === 'input' && n.props.id === 'boot-disk')
+    const countInput = () => findFirst(root, n => n.tag === 'input' && n.props.id === 'boot-count')
+    const defaultImgToggle = findFirst(root, n => n.tag === 'input' && n.props.type === 'checkbox')
+    defaultImgToggle.listeners['update:modelvalue']?.(true)
+    await flush()
+
+    // 1. Below 47 GB hard minimum must show inline error and block submission
+    diskInput().listeners.input?.({ target: { value: '46' } })
+    await flush()
+    assert.match(textOf(findFirst(root, n => n.props.id === 'boot-disk-error')), /diskInvalidMin/)
+
+    const form = findFirst(root, n => n.tag === 'form')
+    form.listeners.submit?.({ preventDefault() {} })
+    await flush()
+    assert.equal(findFirst(root, n => n.props.class === 'dialog-stub'), null)
+
+    // 2. Exceeding remaining 100 GB Free Tier quota (120 GB single or 60 GB x 2) must block submission
+    diskInput().listeners.input?.({ target: { value: '120' } })
+    await flush()
+    assert.match(textOf(findFirst(root, n => n.props.id === 'boot-disk-error')), /diskInvalidFreeTotal/)
+
+    diskInput().listeners.input?.({ target: { value: '60' } })
+    countInput().listeners.input?.({ target: { value: '2' } })
+    await flush()
+    assert.match(textOf(findFirst(root, n => n.props.id === 'boot-disk-error')), /diskInvalidFreeTotal/)
+
+    // 3. Valid 47 GB x 2 (= 94 GB <= 100 GB remaining) must pass and submit disk: 47
+    diskInput().listeners.input?.({ target: { value: '47' } })
+    await flush()
+    assert.equal(findFirst(root, n => n.props.id === 'boot-disk-error'), null)
+
+    form.listeners.submit?.({ preventDefault() {} })
+    await flush()
+    const dialog = findFirst(root, n => n.props.class === 'dialog-stub')
+    assert.ok(dialog)
+    assert.match(textOf(dialog), /"disk":"47"/)
+
+    const confirmBtn = findAll(dialog, n => n.tag === 'button').find(n => textOf(n).includes('ociBoot.riskConfirm'))
+    confirmBtn.listeners.click?.()
+    await flush()
+    assert.equal(savedTasks.length, 1)
+    assert.equal(savedTasks[0].disk, 47)
+    assert.equal(savedTasks[0].instanceCount, 2)
   } finally {
     unmount()
   }

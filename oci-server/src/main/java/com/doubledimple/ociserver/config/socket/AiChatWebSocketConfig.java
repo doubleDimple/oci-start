@@ -18,14 +18,19 @@ import org.springframework.web.socket.config.annotation.WebSocketHandlerRegistry
 public class AiChatWebSocketConfig implements WebSocketConfigurer {
 
     private final AiChatWebSocketHandler aiChatWebSocketHandler;
+    private final WebSocketAuthHandshakeInterceptor authHandshakeInterceptor;
 
-    public AiChatWebSocketConfig(@Qualifier("aiChatWebSocketHandler") AiChatWebSocketHandler aiChatWebSocketHandler) {
+    public AiChatWebSocketConfig(
+            @Qualifier("aiChatWebSocketHandler") AiChatWebSocketHandler aiChatWebSocketHandler,
+            WebSocketAuthHandshakeInterceptor authHandshakeInterceptor) {
         this.aiChatWebSocketHandler = aiChatWebSocketHandler;
+        this.authHandshakeInterceptor = authHandshakeInterceptor;
     }
 
     @Override
     public void registerWebSocketHandlers(WebSocketHandlerRegistry registry) {
         registry.addHandler(aiChatWebSocketHandler, "/ws/aiChat")
+                .addInterceptors(authHandshakeInterceptor)
                 .setAllowedOrigins("*");
     }
 }

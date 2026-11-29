@@ -1,67 +1,64 @@
 package com.doubledimple.ociserver.service.nginx;
 
-import com.doubledimple.dao.entity.ProxyConfig;
-import com.doubledimple.ociserver.pojo.request.nginx.ProxyConfigCreateDto;
-import com.doubledimple.ociserver.pojo.request.nginx.ProxyConfigUpdateDto;
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.Pageable;
+import com.doubledimple.ociserver.pojo.request.nginx.SiteInput;
+import com.doubledimple.ociserver.service.nginx.model.SiteView;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
+import java.util.Map;
 
+/**
+ * Nginx 站点管理服务（契约 §3 + §9.1–§9.3）
+ */
 public interface ProxyConfigService {
 
+    List<SiteView> listSites();
+
+    SiteView getSite(Long id);
+
+    SiteView createSite(SiteInput input);
+
+    SiteView updateSite(Long id, SiteInput input);
+
+    void deleteSite(Long id);
+
+    SiteView toggleSite(Long id, boolean enabled);
+
+    Map<String, Object> probeSite(Long id);
+
+    Map<String, Object> previewSite(SiteInput input);
+
+    Map<String, Object> tailSiteLogs(Long id, String type, int lines);
+
+    Map<String, Object> uploadStaticZip(Long id, MultipartFile file);
+
     /**
-     * 创建反向代理配置
+     * 供 Cloudflare 一键反代写入或更新站点（不立即 reload，由流水线 reload 步骤统一生效）
      */
-    ProxyConfig createProxyConfig(ProxyConfigCreateDto dto);
+    UpsertSiteResult upsertProvisionedSite(String domain, String targetUrl, boolean websocket, boolean cfRealIp,
+                                           boolean httpsEnabled, Long certificateId, boolean forceHttps,
+                                           boolean cfProxied, String cfZoneId);
 
     /**
-     * 更新反向代理配置
-     */
-    ProxyConfig updateProxyConfig(ProxyConfigUpdateDto dto);
-
-    /**
-     * 删除反向代理配置
-     */
-    void deleteProxyConfig(Long id);
-
-    /**
-     * 获取反向代理配置列表
-     */
-    Page<ProxyConfig> getProxyConfigs(Pageable pageable);
-
-    /**
-     * 根据ID获取配置
-     */
-    ProxyConfig getProxyConfigById(Long id);
-
-    /**
-     * 应用SSL配置
-     */
-    void applySslConfig(Long proxyId, String email);
-
-    /**
-     * 修复配置
-     */
-    void fixProxyConfig(Long id);
-
-    /**
-     * 获取所有配置用于生成Nginx配置
-     */
-    List<ProxyConfig> getAllActiveConfigs();
-
-    public void toggleProxyConfig(Long id, Boolean enabled);
-
-    public boolean testConnection(Long id);
-
-    /**
-     * 当某证书状态发生变化（申请成功/失败）时，把所有引用它的 Proxy 的 sslStatus
-     * 同步成相应状态（VALID -> CONFIGURED，ERROR -> ERROR）
+     * 当证书状态变化时同步引用该证书的站点的 sslStatus
      */
     void syncProxySslStatusByCertificate(Long sslCertificateId);
 
-    /**
-     * 配置成功应用到节点后，把所有非 DISABLED 的代理标记为 APPLIED
-     */
-    void markActiveProxiesApplied();
+    class UpsertSiteResult {
+        private final Long siteId;
+        private final boolean updatedExisting;
+
+        public UpsertSiteResult(Long siteId, boolean updatedExisting) {
+            this.siteId = siteId;
+            this.updatedExisting = updatedExisting;
+        }
+
+        public Long getSiteId() {
+            return siteId;
+        }
+
+        public boolean isUpdatedExisting() {
+            return updatedExisting;
+        }
+    }
 }

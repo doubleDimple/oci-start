@@ -214,9 +214,9 @@ public class OciUtils {
                 .tenantId(tenant.getTenancy())
                 .privateKeySupplier(() -> {
                     try {
-                        return new FileInputStream(tenant.getKeyFile());
-                    } catch (FileNotFoundException e) {
-                        e.printStackTrace();
+                        return com.doubledimple.ocicommon.vault.VaultFileStore.openDecryptedStream(tenant.getKeyFile());
+                    } catch (java.io.IOException e) {
+                        log.error("读取租户私钥失败: {}", e.getMessage());
                         return null;
                     }
                 })
@@ -231,9 +231,9 @@ public class OciUtils {
                 .tenantId(tenant.getTenancy())
                 .privateKeySupplier(() -> {
                     try {
-                        return new FileInputStream(tenant.getTmpKeyFile());
-                    } catch (FileNotFoundException e) {
-                        e.printStackTrace();
+                        return com.doubledimple.ocicommon.vault.VaultFileStore.openDecryptedStream(tenant.getTmpKeyFile());
+                    } catch (java.io.IOException e) {
+                        log.error("读取临时租户私钥失败: {}", e.getMessage());
                         return null;
                     }
                 })
@@ -250,9 +250,9 @@ public class OciUtils {
                 .tenantId(user.getTenancy())
                 .privateKeySupplier(() -> {
                     try {
-                        return new FileInputStream(user.getKeyFile());
-                    } catch (FileNotFoundException e) {
-                        e.printStackTrace();
+                        return com.doubledimple.ocicommon.vault.VaultFileStore.openDecryptedStream(user.getKeyFile());
+                    } catch (java.io.IOException e) {
+                        log.error("读取用户私钥失败: {}", e.getMessage());
                         return null;
                     }
                 }).region(Region.fromRegionId(user.getRegion())).build();

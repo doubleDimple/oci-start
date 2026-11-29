@@ -401,8 +401,8 @@ const ElTableColumn = BaseTableColumn<GcpInstanceRow>
 }
 @media (max-width: 760px) {
   .gcp-instances-page .gcp-table-wrap { overflow-y: auto; }
-  .gcp-instances-page .mobile-record-card .gcp-icon-button { width: 44px; height: 44px; }
-  .gcp-instances-page .mobile-record-card .btn { min-height: 44px; }
+  .gcp-instances-page .mobile-record-card .gcp-icon-button { width: var(--mobile-icon-btn, 34px); height: var(--mobile-icon-btn, 34px); }
+  .gcp-instances-page .mobile-record-card .btn { min-block-size: var(--mobile-btn-h, 34px); }
   .gcp-instances-page .gcp-refresh-time { width: 100%; margin-left: 0; }
   .gcp-instances-page .gcp-refresh-time + .btn { margin-left: auto; }
   .gcp-instance-dialog dl > div { grid-template-columns: 1fr; gap: 2px; }

@@ -1,6 +1,7 @@
 package com.doubledimple.ociserver.config.socket;
 
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import javax.annotation.PreDestroy;
@@ -41,6 +42,13 @@ import java.util.function.BooleanSupplier;
 public class WebsockifyConfig {
 
     private static final String LOOPBACK = "127.0.0.1";
+
+    /**
+     * 默认仅监听 127.0.0.1，避免未鉴权的 VNC WebSocket 端口暴露到公网。
+     * 如明确需要在无反代环境下直连 HTTP，可通过 oci.websockify.bind-host=0.0.0.0 显式放开。
+     */
+    @Value("${oci.websockify.bind-host:127.0.0.1}")
+    private String bindHost = LOOPBACK;
 
     private final ConcurrentHashMap<String, Process> websockifyProcesses = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Integer> sessionPorts = new ConcurrentHashMap<>();
@@ -102,14 +110,12 @@ public class WebsockifyConfig {
                 return -1;
             }
 
-            // 目标固定 127.0.0.1，与 SSH -L 127.0.0.1:port 对齐；监听 0.0.0.0 供本机/反代接入
-            String command = String.format(
-                    "%s --web=/tmp 0.0.0.0:%d %s:%d",
-                    shellQuote(binary), websockifyPort, LOOPBACK, vncPort
-            );
-            log.info("会话 {}: 启动 Websockify {} → {}:{}  cmd={}", sessionId, websockifyPort, LOOPBACK, vncPort, command);
+            // 严禁挂载 --web=/tmp（会暴露宿主机 /tmp 临时文件）；默认仅监听 127.0.0.1，避免裸 VNC 暴露到公网。
+            String listenHost = resolveBindHost(bindHost);
+            List<String> commandArgs = buildWebsockifyCommand(binary, listenHost, websockifyPort, vncPort);
+            log.info("会话 {}: 启动 Websockify {}:{} → {}:{}", sessionId, listenHost, websockifyPort, LOOPBACK, vncPort);
 
-            ProcessBuilder pb = new ProcessBuilder("bash", "-c", command);
+            ProcessBuilder pb = new ProcessBuilder(commandArgs);
             pb.redirectErrorStream(true);
             enrichPath(pb);
 
@@ -477,6 +483,38 @@ public class WebsockifyConfig {
             return s;
         }
         return "'" + s.replace("'", "'\\''") + "'";
+    }
+
+    static String resolveBindHost(String configured) {
+        if (configured == null) {
+            return LOOPBACK;
+        }
+        String trimmed = configured.trim();
+        if (LOOPBACK.equals(trimmed) || "::1".equals(trimmed) || "0.0.0.0".equals(trimmed)) {
+            return trimmed;
+        }
+        return LOOPBACK;
+    }
+
+    static List<String> buildWebsockifyCommand(String binary, String listenHost, int websockifyPort, int vncPort) {
+        List<String> args = new ArrayList<>();
+        if ("python3 -m websockify".equals(binary)) {
+            args.add("python3");
+            args.add("-m");
+            args.add("websockify");
+        } else if ("python -m websockify".equals(binary)) {
+            args.add("python");
+            args.add("-m");
+            args.add("websockify");
+        } else {
+            args.add(binary);
+        }
+        String listenSpec = "::1".equals(listenHost)
+                ? "[::1]:" + websockifyPort
+                : listenHost + ":" + websockifyPort;
+        args.add(listenSpec);
+        args.add(LOOPBACK + ":" + vncPort);
+        return args;
     }
 
     private boolean isReservedVncTunnelReady(LocalVncPortReservation reservation,

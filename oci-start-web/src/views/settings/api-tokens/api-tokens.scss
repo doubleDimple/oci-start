@@ -807,7 +807,7 @@
 
   .api-token-drawer-footer :deep(.el-button) {
     width: 100%;
-    min-height: 44px;
+    min-block-size: var(--mobile-btn-footer-h, 36px);
     margin-left: 0;
   }
 

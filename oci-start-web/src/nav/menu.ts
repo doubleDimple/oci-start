@@ -3,14 +3,20 @@ export interface NavItem {
   href: string
   labelKey: string
   icon: string
+  badge?: string
   cloudTypes?: number[]
   newTab?: boolean
+  children?: NavItem[]
 }
 
 export interface NavGroup {
   id: string
   labelKey: string
   children: NavItem[]
+}
+
+export function flattenNavItems(items: NavItem[]): NavItem[] {
+  return items.flatMap(item => item.children?.length ? item.children : [item])
 }
 
 export const MENU: NavGroup[] = [
@@ -47,6 +53,19 @@ export const MENU: NavGroup[] = [
       { id: 'domain-settings', href: '/system/domainSettings', labelKey: 'nav.keyConfig', icon: 'i-mdi-key-outline' },
       { id: 'cloudflare-servers', href: '/dns/cloudflare', labelKey: 'nav.cf', icon: 'i-mdi-earth' },
       { id: 'edgeOne-servers', href: '/dns/edgeone', labelKey: 'nav.eo', icon: 'i-mdi-earth' },
+      {
+        id: 'nginx-management',
+        href: '/ssl/nginx/sites',
+        labelKey: 'nav.nginx',
+        icon: 'i-mdi-web',
+        badge: 'Beta',
+        children: [
+          { id: 'nginx-sites', href: '/ssl/nginx/sites', labelKey: 'nav.nginxSites', icon: 'i-mdi-swap-horizontal' },
+          { id: 'nginx-certs', href: '/ssl/nginx/certs', labelKey: 'nav.nginxCerts', icon: 'i-mdi-certificate-outline' },
+          { id: 'nginx-streams', href: '/ssl/nginx/streams', labelKey: 'nav.nginxStreams', icon: 'i-mdi-lan-connect' },
+          { id: 'nginx-service', href: '/ssl/nginx/service', labelKey: 'nav.nginxService', icon: 'i-mdi-tune-variant' },
+        ],
+      },
     ],
   },
   {

@@ -10,6 +10,7 @@ import com.doubledimple.ociserver.service.impl.system.SystemConfigService;
 import com.doubledimple.ociserver.service.login.LoginUserService;
 import com.doubledimple.ociserver.service.login.LoginFailureGuard;
 import com.doubledimple.ociserver.service.login.GlobalLoginGuard;
+import com.doubledimple.ociserver.service.login.LoginTenancyGateService;
 import com.doubledimple.ociserver.service.security.ExportVerificationGuard;
 import com.doubledimple.ociserver.config.annotations.CheckIpBan;
 import com.doubledimple.ociserver.config.exception.IpBannedException;
@@ -21,11 +22,13 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Controller;
 import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.CrossOrigin;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.ResponseBody;
 import org.springframework.web.util.WebUtils;
 
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -45,7 +48,6 @@ import static com.doubledimple.ocicommon.constant.Constants.RSA_PUBLIC_KEY;
 import static com.doubledimple.ociserver.utils.DesktopUtils.isMobileRequest;
 
 @Controller
-@CrossOrigin
 @Slf4j
 @AuditLog(title = "登录认证")
 @CheckIpBan
@@ -62,6 +64,9 @@ public class LoginController {
 
     @Resource
     private GlobalLoginGuard globalLoginGuard;
+
+    @Resource
+    private LoginTenancyGateService loginTenancyGateService;
 
     @Resource
     private SystemConfigService systemConfigService;
@@ -93,28 +98,96 @@ public class LoginController {
                     session.setAttribute(RSA_PUBLIC_KEY, publicKey);
                 }
             }
+            boolean tenancyGateEnabled = loginTenancyGateService.isGateEnabled();
+            boolean tenancyVerified = !tenancyGateEnabled || loginTenancyGateService.isSessionVerified(request);
+            boolean revealAuthMethods = !tenancyGateEnabled || tenancyVerified;
             TurnstileConfig turnstile = systemConfigService.getTurnstileConfig();
             MfaConfig mfa = systemConfigService.getMfaConfig();
             Map<String, Object> config = new LinkedHashMap<>();
             config.put("siteLogoName", systemConfigService.getSiteLogoName());
             config.put("publicKey", publicKey);
             config.put("allowRegister", !loginUserService.existsAnyUser());
-            config.put("githubEnabled", systemConfigService.getGithubConfig().isEnabled());
-            config.put("googleEnabled", systemConfigService.getGoogleConfig().isEnabled());
-            config.put("turnstileEnabled", turnstile.isEnabled());
-            config.put("turnstileSiteKey", turnstile.isEnabled() ? turnstile.getSiteKey() : "");
-            config.put("messageEnabled", verifyService.isMessageEnabled());
-            config.put("mfaEnabled", mfa != null && mfa.isEnabled());
+            config.put("githubEnabled", revealAuthMethods && systemConfigService.getGithubConfig().isEnabled());
+            config.put("googleEnabled", revealAuthMethods && systemConfigService.getGoogleConfig().isEnabled());
+            config.put("turnstileEnabled", revealAuthMethods && turnstile.isEnabled());
+            config.put("turnstileSiteKey", revealAuthMethods && turnstile.isEnabled() ? turnstile.getSiteKey() : "");
+            config.put("messageEnabled", revealAuthMethods && verifyService.isMessageEnabled());
+            config.put("mfaEnabled", revealAuthMethods && mfa != null && mfa.isEnabled());
             config.put("locale", LocaleContextHolder.getLocale().toLanguageTag());
             config.put("loginBlocked", loginStatus.isBlocked());
             config.put("loginBlockedUntil", null);
             config.put("loginBlockedMessage", loginStatus.getMessage());
+            config.put("tenancyGateEnabled", tenancyGateEnabled);
+            config.put("tenancyVerified", tenancyVerified);
+            config.put("verifiedTenancyName", tenancyGateEnabled && tenancyVerified ? loginTenancyGateService.getVerifiedTenancyDisplay(request) : "");
             return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(config);
         } catch (Exception e) {
             log.error("登录页面初始化失败", e);
             return ResponseEntity.status(503).cacheControl(CacheControl.noStore())
-                    .body(java.util.Collections.singletonMap("message", "登录初始化失败，请重试"));
+                    .body(Collections.singletonMap("message", "登录初始化失败，请重试"));
         }
+    }
+
+    /** 第一步：校验登录云账户（租户）名称（后台未配置时直接放行） */
+    @RequestMapping(value = "/api/auth/verify-tenancy", method = RequestMethod.POST)
+    @ResponseBody
+    public ResponseEntity<Map<String, Object>> verifyTenancy(
+            @RequestBody(required = false) Map<String, String> body,
+            HttpServletRequest request) {
+        try {
+            globalLoginGuard.assertAllowed();
+            String clientIp = loginFailureGuard.assertAllowed(request);
+            if (!loginTenancyGateService.isGateEnabled()) {
+                Map<String, Object> ok = new LinkedHashMap<>();
+                ok.put("success", true);
+                ok.put("verified", true);
+                ok.put("tenancyName", "");
+                return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ok);
+            }
+            String candidate = body != null ? body.get("tenancyName") : request.getParameter("tenancyName");
+            if (!StringUtils.hasText(candidate)) {
+                Map<String, Object> err = new LinkedHashMap<>();
+                err.put("success", false);
+                err.put("message", "请输入云账户（租户）名称");
+                return ResponseEntity.badRequest().cacheControl(CacheControl.noStore()).body(err);
+            }
+            if (!loginTenancyGateService.verifyAndMarkSession(request, candidate)) {
+                loginFailureGuard.failed(clientIp, "tenancy-gate", true);
+                Map<String, Object> err = new LinkedHashMap<>();
+                err.put("success", false);
+                err.put("message", "云账户（租户）名称无效，请核对后重试");
+                return ResponseEntity.badRequest().cacheControl(CacheControl.noStore()).body(err);
+            }
+            Map<String, Object> ok = new LinkedHashMap<>();
+            ok.put("success", true);
+            ok.put("verified", true);
+            ok.put("tenancyName", loginTenancyGateService.getVerifiedTenancyDisplay(request));
+            return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ok);
+        } catch (GlobalLoginGuard.LoginGuardException e) {
+            Map<String, Object> error = new LinkedHashMap<>();
+            error.put("success", false);
+            error.put("message", e.getMessage());
+            error.put("loginBlocked", e.isBlocked());
+            error.put("loginBlockedUntil", null);
+            return ResponseEntity.status(e.isBlocked() ? 403 : 503).cacheControl(CacheControl.noStore()).body(error);
+        } catch (IpBannedException e) {
+            throw e;
+        } catch (Exception e) {
+            log.warn("云账户租户门禁校验异常，异常类型：{}", e.getClass().getSimpleName());
+            Map<String, Object> err = new LinkedHashMap<>();
+            err.put("success", false);
+            err.put("message", "云账户校验失败，请重试");
+            return ResponseEntity.status(500).cacheControl(CacheControl.noStore()).body(err);
+        }
+    }
+
+    /** 清除当前会话的租户门禁状态（供登录页切换租户） */
+    @RequestMapping(value = "/api/auth/reset-tenancy", method = RequestMethod.POST)
+    @ResponseBody
+    public ResponseEntity<Map<String, Object>> resetTenancy(HttpServletRequest request) {
+        loginTenancyGateService.clearSession(request);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(Collections.singletonMap("success", Boolean.TRUE));
     }
 
     @RequestMapping(value = "/perform_login", method = RequestMethod.POST)
@@ -132,6 +205,11 @@ public class LoginController {
         try {
             globalLoginGuard.assertAllowed();
             String clientIp = loginFailureGuard.assertAllowed(request);
+            if (!loginTenancyGateService.isSessionVerified(request)) {
+                loginFailureGuard.failed(clientIp, "tenancy-gate", true);
+                redirectError(response, request, isAjax, mobile, "请先完成云账户（租户）名称校验");
+                return;
+            }
             if (!StringUtils.hasText(username) || !StringUtils.hasText(password)) {
                 redirectError(response, request, isAjax, mobile, "用户名或密码不能为空");
                 return;
@@ -169,6 +247,23 @@ public class LoginController {
             // 验证额外因子（MFA / 消息验证码）
             String factorError = validateAdditionalFactors(request, username);
             if (factorError != null) {
+                boolean factorSubmitted = StringUtils.hasText(request.getParameter("verificationCode"))
+                        || StringUtils.hasText(request.getParameter("mfaCode"));
+                GlobalLoginGuard.LoginGuardException globalFailure = null;
+                if (factorSubmitted) {
+                    try {
+                        globalLoginGuard.recordCredentialFailure();
+                    } catch (GlobalLoginGuard.LoginGuardException failure) {
+                        globalFailure = failure;
+                    }
+                }
+                try {
+                    loginFailureGuard.failed(clientIp, username, false);
+                } catch (IpBannedException failure) {
+                    if (globalFailure != null) throw globalFailure;
+                    throw failure;
+                }
+                if (globalFailure != null) throw globalFailure;
                 redirectError(response, request, isAjax, mobile, factorError);
                 return;
             }
@@ -183,12 +278,13 @@ public class LoginController {
             }, () -> { if (sessionAttempted[0]) StpUtil.logout(); }));
             log.info("用户 [{}] 登录成功，rememberMe={}", username, rememberMe);
 
-            // 登录成功后清除 RSA 密钥，防止重复使用
+            // 登录成功后清除 RSA 密钥与租户门禁会话标记，防止重复使用
             HttpSession session = request.getSession(false);
             if (session != null) {
                 session.removeAttribute(RSA_PRIVATE_KEY);
                 session.removeAttribute(RSA_PUBLIC_KEY);
             }
+            loginTenancyGateService.clearSession(request);
 
             String targetUrl = mobile ? "/m/tenants" : "/index";
             if (isAjax) {
@@ -266,6 +362,7 @@ public class LoginController {
     @ResponseBody
     public void performLogout(HttpServletRequest request, HttpServletResponse response) throws IOException {
         StpUtil.logout();
+        loginTenancyGateService.clearSession(request);
         boolean mobile = isMobileRequest(request);
         String accept = request.getHeader("Accept");
         String xRequestedWith = request.getHeader("X-Requested-With");

@@ -27,7 +27,7 @@ const setup = script.content.replace(/import\s+([\s\S]*?)\s+from\s+(['"])([^'"]+
   if (dependency === '@/composables/useTheme') return 'const theme = globalThis.loginViewTheme; const setTheme = value => { theme.value = value }'
   if (dependency === '@/api/auth') {
     if (bindings.includes('resetPassword')) return _statement
-    return `import { AuthError, isLoginVerificationCode, loginPayload, normalizeLoginVerificationCode } from '${authUrl}'; ${['fetchAuthBootstrap', 'oauthLoginUrl', 'registerAccount', 'sendLoginCode', 'signIn'].map(name => `const ${name} = (...args) => globalThis.loginViewFixture.api.${name}(...args);`).join(' ')}`
+    return `import { AuthError, isLoginVerificationCode, loginPayload, normalizeLoginVerificationCode } from '${authUrl}'; ${['fetchAuthBootstrap', 'oauthLoginUrl', 'registerAccount', 'resetLoginTenancy', 'sendLoginCode', 'signIn', 'verifyLoginTenancy'].map(name => `const ${name} = (...args) => globalThis.loginViewFixture.api.${name}(...args);`).join(' ')}`
   }
   if (dependency === '@/utils/initialCredentials') return `const { ${['copyCredentialText', 'generateInitialCredentials', 'isReservedRegistrationUsername'].join(', ')} } = { ${['copyCredentialText', 'generateInitialCredentials', 'isReservedRegistrationUsername'].map(name => `${name}: (...args) => globalThis.loginViewFixture.credentials.${name}(...args)`).join(', ')} }`
   if (dependency === './vendor/jsencrypt') return 'class JSEncrypt { setPublicKey() {} encrypt() { return "fixture-ciphertext" } }'
@@ -66,13 +66,23 @@ const renderer = createRenderer({
 const config = { siteLogoName: 'OCI', publicKey: 'fixture', allowRegister: true, githubEnabled: false, googleEnabled: false, turnstileEnabled: false, turnstileSiteKey: '', messageEnabled: false, mfaEnabled: false, locale: 'zh_CN' }
 async function settle() { for (let count = 0; count < 4; count++) { await Promise.resolve(); await nextTick() } }
 async function view(t, overrides = {}) {
-  const state = { generated: 0, copied: [], registered: [], signedIn: [], sentCodes: [], oauthCalls: [], bootstrapCalls: 0, redirects: [], bootstrap: { ...config, ...overrides }, i18n: { locale: ref('zh') }, theme: globalThis.loginViewTheme }
+  const state = { generated: 0, copied: [], registered: [], signedIn: [], sentCodes: [], oauthCalls: [], tenancyVerifications: [], tenancyResets: 0, bootstrapCalls: 0, redirects: [], bootstrap: { ...config, ...overrides }, i18n: { locale: ref('zh') }, theme: globalThis.loginViewTheme }
   state.api = { ...auth,
     async fetchAuthBootstrap() { state.bootstrapCalls++; if (state.bootstrapError) throw state.bootstrapError; return { ...state.bootstrap } },
     async registerAccount(...args) { state.registered.push(args); if (state.registrationError) throw state.registrationError; state.bootstrap.allowRegister = false },
     async signIn(payload) { state.signedIn.push(payload); if (state.signInError) throw state.signInError; return '/index' },
     async sendLoginCode(username) { state.sentCodes.push(username); if (state.sendError) throw state.sendError },
     async oauthLoginUrl(provider) { state.oauthCalls.push(provider); if (state.oauthError) throw state.oauthError; return 'https://example.invalid/authorize' },
+    async verifyLoginTenancy(tenancyName) {
+      state.tenancyVerifications.push(tenancyName)
+      if (state.tenancyError) throw state.tenancyError
+      state.bootstrap = { ...state.bootstrap, tenancyVerified: true, verifiedTenancyName: tenancyName }
+      return { verified: true, tenancyName }
+    },
+    async resetLoginTenancy() {
+      state.tenancyResets++
+      state.bootstrap = { ...state.bootstrap, tenancyVerified: false, verifiedTenancyName: '' }
+    },
   }
   state.credentials = { ...credentials,
     generateInitialCredentials() { state.generated++; return { username: `u_fixture${state.generated}`, password: `Fixture-only-password-${state.generated}!` } },
@@ -297,4 +307,56 @@ test('OAuth and bootstrap 503 errors keep inputs and block new logins until a su
   assert.equal(vm.loginStateUnavailable, false)
   assert.equal(vm.loginDisabled, false)
   assert.equal(vm.form.verificationCode, 'AB12CD34')
+})
+
+test('tenancy gate stays hidden by default and enforces two-step verification only when configured', async t => {
+  // Default / unconfigured: direct login form, no tenancy step
+  const direct = await view(t, { allowRegister: false, tenancyGateEnabled: false })
+  assert.equal(direct.container.querySelector('#tenancyForm'), null)
+  assert.ok(direct.container.querySelector('#loginForm'))
+
+  // Configured tenancy gate: Step 1 hides credentials until verified
+  const { state, vm, container } = await view(t, {
+    allowRegister: false,
+    tenancyGateEnabled: true,
+    tenancyVerified: false,
+    verifiedTenancyName: '',
+    githubEnabled: true,
+  })
+  assert.ok(container.querySelector('#tenancyForm'))
+  assert.equal(container.querySelector('#loginForm'), null)
+
+  // Cannot bypass into signIn / OAuth before tenancy verification
+  vm.form.username = 'admin'; vm.form.password = 'secret'
+  await vm.submitLogin()
+  await vm.oauth('github')
+  assert.equal(state.signedIn.length, 0)
+  assert.equal(state.oauthCalls.length, 0)
+
+  // Invalid tenancy stays on Step 1 and surfaces backend error
+  vm.tenancyInput = 'wrong-tenant'
+  state.tenancyError = new auth.AuthError('failed', '云账户（租户）名称无效，请核对后重试', 400)
+  await vm.submitTenancy(); await settle()
+  assert.equal(state.tenancyVerifications.length, 1)
+  assert.ok(container.querySelector('#tenancyForm'))
+  assert.equal(container.querySelector('#loginForm'), null)
+  assert.match(textContent(container), /云账户（租户）名称无效/)
+
+  // Valid tenancy unlocks Step 2, displays context bar, and passes tenancyName on signIn
+  state.tenancyError = undefined
+  vm.tenancyInput = 'my-cloud-prod'
+  await vm.submitTenancy(); await settle()
+  assert.equal(container.querySelector('#tenancyForm'), null)
+  assert.ok(container.querySelector('#loginForm'))
+  assert.match(textContent(container.querySelector('#tenancyContextBar')), /my-cloud-prod/)
+
+  await vm.submitLogin()
+  assert.equal(state.signedIn.length, 1)
+  assert.equal(state.signedIn[0].get('tenancyName'), 'my-cloud-prod')
+
+  // Switching tenancy clears session and returns to Step 1
+  await vm.switchTenancy(); await settle()
+  assert.equal(state.tenancyResets, 1)
+  assert.ok(container.querySelector('#tenancyForm'))
+  assert.equal(container.querySelector('#loginForm'), null)
 })

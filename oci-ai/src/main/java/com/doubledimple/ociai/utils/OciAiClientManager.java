@@ -102,9 +102,9 @@ public class OciAiClientManager {
                 .tenantId(tenant.getTenancy())
                 .privateKeySupplier(() -> {
                     try {
-                        return new FileInputStream(tenant.getKeyFile());
-                    } catch (FileNotFoundException e) {
-                        e.printStackTrace();
+                        return com.doubledimple.ocicommon.vault.VaultFileStore.openDecryptedStream(tenant.getKeyFile());
+                    } catch (java.io.IOException e) {
+                        log.error("读取租户 AI 私钥失败: {}", e.getMessage());
                         return null;
                     }
                 })

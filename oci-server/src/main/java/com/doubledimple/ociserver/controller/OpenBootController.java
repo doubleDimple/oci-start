@@ -30,7 +30,6 @@ import java.util.concurrent.ThreadPoolExecutor;
 import com.doubledimple.ociserver.config.annotations.AuditLog;
 
 @Controller
-@CrossOrigin
 @RequestMapping("/boot")
 @Slf4j
 @AuditLog(title = "开机管理")

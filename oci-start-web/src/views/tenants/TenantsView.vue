@@ -690,8 +690,10 @@ onBeforeUnmount(() => {
               <li v-for="row in rows" :key="row.id" :class="{ 'row-saved': highlightedRow === row.id }">
                 <RouterLink class="tenant-summary-link" :data-tenant-id="row.id" :to="mobileDetailLocation(row)" :aria-label="t('tenant.mobile.openDetails', { name: mobileTenantName(row) })">
                   <span class="tenant-summary-text">
-                    <span class="tenant-summary-name">{{ mobileTenantName(row) }}</span>
-                    <span v-if="Number(row.cloudType ?? shell.cloudType) === 1" class="tenant-api-mode" :class="`is-${apiMode(row)}`">{{ t(`tenant.apiMode.${apiMode(row)}`) }}</span>
+                    <span class="tenant-summary-heading">
+                      <span class="tenant-summary-name">{{ mobileTenantName(row) }}</span>
+                      <span v-if="Number(row.cloudType ?? shell.cloudType) === 1" class="tenant-api-mode" :class="`is-${apiMode(row)}`">{{ t(`tenant.apiMode.${apiMode(row)}`) }}</span>
+                    </span>
                     <span class="tenant-summary-meta"><span v-if="row.defName">{{ nameVisible(row) ? row.tenancyName || t('tenant.common.unnamed') : maskName(row.tenancyName) }}</span><span>{{ row.region || t('tenant.common.unrecorded') }}</span></span>
                   </span>
                   <span class="tenant-status" :class="isActive(row) ? 'status-active' : 'status-inactive'"><span />{{ t(isActive(row) ? 'tenant.list.active' : 'tenant.list.inactive') }}</span>
@@ -972,7 +974,7 @@ onBeforeUnmount(() => {
                 <div><dt>{{ t('tenant.list.columns.created') }}</dt><dd>{{ createdAt(row) }}</dd></div>
               </dl>
               <template #footer>
-                <button v-if="Number(row.cloudType ?? shell.cloudType) === 1" class="mobile-record-button" @click="navigate('/tenants/bootPage', row)"><i class="i-mdi-play-outline" aria-hidden="true" />{{ t('tenant.actions.boot') }}</button>
+                <button v-if="Number(row.cloudType ?? shell.cloudType) === 1" class="mobile-record-button is-primary" @click="navigate('/tenants/bootPage', row)"><i class="i-mdi-play-outline" aria-hidden="true" />{{ t('tenant.actions.boot') }}</button>
                 <button v-for="item in rowActions(row).filter(item => item.id === 'regions')" :key="item.id" class="mobile-record-button" @click="runAction(item, row)"><i class="i-mdi-earth" aria-hidden="true" />{{ item.label }}</button>
                 <button class="proxy-button" :class="{ 'proxy-bound': row.proxyBound, 'proxy-force': row.proxyForce }" :aria-label="proxyLabel(row)" :title="proxyLabel(row)" @click="openAction('proxy', row)"><i :class="row.proxyBound || row.proxyForce ? 'i-mdi-shield-check-outline' : 'i-mdi-shield-outline'" aria-hidden="true" /></button>
               </template>

@@ -19,16 +19,21 @@ import org.springframework.web.socket.config.annotation.WebSocketHandlerRegistry
 public class RescueWebSocketConfig implements WebSocketConfigurer {
 
     private final RescueWebSocketHandler rescueWebSocketHandler;
+    private final WebSocketAuthHandshakeInterceptor authHandshakeInterceptor;
 
-    public RescueWebSocketConfig(@Qualifier("rescueWebSocketHandler") RescueWebSocketHandler rescueWebSocketHandler) {
+    public RescueWebSocketConfig(
+            @Qualifier("rescueWebSocketHandler") RescueWebSocketHandler rescueWebSocketHandler,
+            WebSocketAuthHandshakeInterceptor authHandshakeInterceptor) {
         this.rescueWebSocketHandler = rescueWebSocketHandler;
+        this.authHandshakeInterceptor = authHandshakeInterceptor;
     }
 
     @Override
     public void registerWebSocketHandlers(WebSocketHandlerRegistry registry) {
 
-        // 添加系统救援WebSocket处理器
+        // 添加系统救援WebSocket处理器（需登录态与同源校验）
         registry.addHandler(rescueWebSocketHandler, "/ws/rescue")
+                .addInterceptors(authHandshakeInterceptor)
                 .setAllowedOrigins("*");
     }
 }

@@ -319,6 +319,6 @@
   .domain-providers-page,
   .domain-provider-dialog,
   .domain-provider-discard-dialog {
-    .btn { height: auto; min-height: 44px; padding: 8px 14px; font-size: var(--font-size-body); }
+    .btn { height: auto; min-block-size: var(--mobile-btn-h, 34px); padding: 5px 10px; font-size: var(--font-size-secondary); }
   }
 }

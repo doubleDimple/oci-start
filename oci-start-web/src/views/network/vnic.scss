@@ -93,15 +93,15 @@
 @media (max-width: 760px) {
   .vnic-page {
     .vnic-table { overflow-y: auto; }
-    .mobile-record-card .vnic-id, .mobile-record-card .vnic-copy-address { min-height: 44px; white-space: normal; overflow-wrap: anywhere; text-align: left; }
-    .mobile-record-card .vnic-count-button { min-height: 44px; }
+    .mobile-record-card .vnic-id, .mobile-record-card .vnic-copy-address { min-block-size: var(--mobile-btn-h, 34px); white-space: normal; overflow-wrap: anywhere; text-align: left; }
+    .mobile-record-card .vnic-count-button { min-block-size: var(--mobile-btn-h, 34px); }
     .vnic-mobile-empty { margin: 0; padding: 32px 16px; color: var(--text-secondary); text-align: center; }
     .vnic-toolbar, .vnic-notice, .vnic-footer { padding-inline: 12px; }
     .vnic-search { flex: 1 1 100%; max-width: none; min-width: 0; }
     .vnic-filter { flex: 1 1 140px; width: auto; }
     .vnic-toolbar-actions { flex: 1 1 100%; width: 100%; justify-content: flex-end; margin-left: 0; }
-    .vnic-toolbar .el-button { min-height: 40px; height: 40px; }
-    .vnic-toolbar .vnic-icon-button { width: 40px; height: 40px; }
+    .vnic-toolbar .el-button { min-block-size: var(--mobile-btn-h, 34px); height: auto; }
+    .vnic-toolbar .vnic-icon-button { width: var(--mobile-icon-btn, 34px); height: var(--mobile-icon-btn, 34px); }
     .vnic-footer .vnic-context { flex-basis: 100%; }
   }
 }

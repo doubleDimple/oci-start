@@ -1,60 +1,58 @@
 package com.doubledimple.ociserver.service.nginx;
 
 import com.doubledimple.dao.entity.SslCertificate;
-import com.doubledimple.ociserver.pojo.request.nginx.CertificateDTO;
-import com.doubledimple.ociserver.pojo.request.nginx.SslCertificateRequestDto;
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.Pageable;
+import com.doubledimple.ociserver.pojo.request.nginx.AcmeSettingsRequest;
+import com.doubledimple.ociserver.pojo.request.nginx.CertificateIssueRequest;
+import com.doubledimple.ociserver.pojo.request.nginx.CertificateUploadRequest;
+import com.doubledimple.ociserver.service.nginx.model.CertificateView;
+import com.doubledimple.ociserver.service.nginx.task.NginxTask;
 
 import java.util.List;
 import java.util.Map;
 
+/**
+ * SSL 证书服务接口（契约 §4）
+ */
 public interface SslCertificateService {
 
-    /**
-     * 申请SSL证书
-     */
-    SslCertificate requestCertificate(SslCertificateRequestDto dto);
+    List<CertificateView> listCertificates();
+
+    CertificateView getCertificate(Long id);
 
     /**
-     * 手动续期证书
+     * 发起异步证书申请（LE / CF_ORIGIN），返回 {certificate, taskId}
      */
-    void renewCertificate(Long certificateId);
+    Map<String, Object> issueCertificate(CertificateIssueRequest req);
 
     /**
-     * 删除证书
+     * 上传用户 PEM 证书与私钥
      */
+    CertificateView uploadCertificate(CertificateUploadRequest req);
+
+    /**
+     * 手动续期 Let's Encrypt 证书，返回 {taskId}
+     */
+    Map<String, Object> renewCertificate(Long certificateId);
+
+    void toggleAutoRenew(Long certificateId, boolean enabled);
+
     void deleteCertificate(Long certificateId);
 
-    /**
-     * 切换自动续期
-     */
-    void toggleAutoRenew(Long certificateId, Boolean enabled);
+    Map<String, Object> downloadCertificate(Long certificateId) throws Exception;
+
+    List<CertificateView> matchCertificates(String domain);
+
+    Map<String, Object> getAcmeSettings();
+
+    Map<String, Object> updateAcmeSettings(AcmeSettingsRequest req);
 
     /**
-     * 获取证书列表
-     */
-    Page<SslCertificate> getCertificates(Pageable pageable);
-
-    /**
-     * 检查即将过期的证书
-     */
-    List<SslCertificate> checkExpiringCertificates();
-
-    /**
-     * 自动续期处理
+     * 定时任务自动续期（剩余 <30 天、仅 Let's Encrypt），供 SslCertJob 调用
      */
     void processAutoRenewal();
 
     /**
-     * 下载证书文件
+     * 供 Cloudflare 一键反代在当前任务线程内同步执行证书申请，并将进度镜像到父任务指定步骤。
      */
-    Map<String, Object> downloadCertificate(Long certificateId) throws Exception;
-
-    public List<CertificateDTO> findCertificatesByDomain(String domain);
-
-    /**
-     * 同步通知 ProxyConfig 该证书的状态已变更（VALID/ERROR），由 ACME 异步流程回调使用
-     */
-    void onCertificateStatusChanged(Long certificateId);
+    SslCertificate issueForProvision(CertificateIssueRequest req, NginxTask parentTask, String parentStepKey);
 }

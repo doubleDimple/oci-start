@@ -123,10 +123,9 @@ public class VerifyServiceImpl implements VerifyService {
      */
     @Override
     public String generateVerificationCode() {
-        Random random = new Random();
         StringBuilder code = new StringBuilder();
         for (int i = 0; i < 6; i++) {
-            code.append(random.nextInt(10));
+            code.append(ALPHANUMERIC_CODE_RANDOM.nextInt(10));
         }
         return code.toString();
     }
@@ -430,11 +429,10 @@ public class VerifyServiceImpl implements VerifyService {
      */
     private String generateSecurePassword() {
         String chars = "ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789";
-        Random random = new Random();
         StringBuilder password = new StringBuilder();
 
         for (int i = 0; i < 12; i++) {
-            password.append(chars.charAt(random.nextInt(chars.length())));
+            password.append(chars.charAt(ALPHANUMERIC_CODE_RANDOM.nextInt(chars.length())));
         }
 
         return password.toString();

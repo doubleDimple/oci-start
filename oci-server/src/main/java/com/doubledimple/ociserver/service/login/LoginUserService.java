@@ -184,10 +184,18 @@ public class LoginUserService {
         boolean changed = false;
         if (StringUtils.hasText(request.getNewUsername())
                 && !request.getNewUsername().equals(user.getUsername())) {
-            if (loginUserRepository.existsByUsername(request.getNewUsername())) {
+            String candidateUsername = request.getNewUsername().trim();
+            String configuredTenancy = systemConfigRepository.findByKey("security.login.tenancy.name")
+                    .map(SystemConfig::getValue)
+                    .map(String::trim)
+                    .orElse("");
+            if (StringUtils.hasText(configuredTenancy) && candidateUsername.equalsIgnoreCase(configuredTenancy)) {
+                throw new AccountValidationException("usernameSameAsTenancy", "新用户名不能与登录租户门禁名称相同");
+            }
+            if (loginUserRepository.existsByUsername(candidateUsername)) {
                 throw new AccountValidationException("usernameExists", "新用户名已存在");
             }
-            user.setUsername(request.getNewUsername());
+            user.setUsername(candidateUsername);
             changed = true;
         }
 

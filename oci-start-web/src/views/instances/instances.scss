@@ -77,11 +77,11 @@
 @media (max-width: 760px) {
   .instances-page {
     .instance-filter, .region-filter { flex: 1 1 100%; width: 100%; min-width: 0; }
-    .instance-filter .el-select__wrapper { min-height: 40px; }
+    .instance-filter .el-select__wrapper { min-height: var(--mobile-input-h, 36px); }
     .filter-submit { order: 3; }
     .list-toolbar button.btn.filter-submit,
-    .list-toolbar button.btn.tenant-details-entry { height: 40px; min-height: 40px; padding: 0 12px; font-size: var(--font-size-body); }
-    .toolbar-actions { flex: 1 1 200px; width: auto; order: 4; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; margin-left: 0; }
+    .list-toolbar button.btn.tenant-details-entry { min-block-size: var(--mobile-btn-h, 34px); height: auto; padding: 5px 11px; font-size: var(--font-size-secondary); }
+    .toolbar-actions { flex: 1 1 200px; width: auto; order: 4; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-left: 0; }
     .instance-scope { max-width: 240px; }
     .mobile-record-card .instance-tenant-name { display: inline-flex; gap: 6px; max-width: 100%; min-height: 32px; white-space: normal; text-align: left; }
     .mobile-record-card .instance-address { max-width: 100%; min-height: 36px; white-space: normal; text-align: left; }

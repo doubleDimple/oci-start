@@ -42,8 +42,12 @@ public class SftpController extends BaseController {
             channel = (ChannelSftp) session.openChannel("sftp");
             channel.connect(5000);
 
+            String safeFileName = sanitizeUploadFileName(file.getOriginalFilename());
+            if (remotePath == null || remotePath.trim().isEmpty()) {
+                return ApiResponse.error("目标路径不能为空");
+            }
             String remoteFilePath = remotePath.endsWith("/")
-                    ? remotePath + file.getOriginalFilename()
+                    ? remotePath + safeFileName
                     : remotePath;
 
             channel.put(file.getInputStream(), remoteFilePath);
@@ -87,6 +91,22 @@ public class SftpController extends BaseController {
         } finally {
             disconnectSilently(channel, session);
         }
+    }
+
+    static String sanitizeUploadFileName(String originalFilename) {
+        if (originalFilename == null || originalFilename.trim().isEmpty()) {
+            throw new IllegalArgumentException("上传文件名不能为空");
+        }
+        String normalized = originalFilename.replace('\\', '/');
+        int lastSlash = normalized.lastIndexOf('/');
+        String baseName = lastSlash >= 0 ? normalized.substring(lastSlash + 1) : normalized;
+        baseName = baseName.trim();
+        if (baseName.isEmpty() || ".".equals(baseName) || "..".equals(baseName)
+                || baseName.contains("..") || baseName.indexOf('\0') >= 0
+                || baseName.indexOf('\r') >= 0 || baseName.indexOf('\n') >= 0) {
+            throw new IllegalArgumentException("非法的上传文件名");
+        }
+        return baseName;
     }
 
     private Session createSession(String host, int port, String username, String password) throws Exception {

@@ -664,11 +664,11 @@ onBeforeUnmount(cleanup)
 }
 @media (max-width: 760px) {
   :global(.tenant-traffic-drawer .el-drawer__header) { padding: 16px 16px 14px; }
-  :global(.tenant-traffic-drawer .el-drawer__close-btn) { width: 44px; height: 44px; }
+  :global(.tenant-traffic-drawer .el-drawer__close-btn) { width: var(--mobile-icon-btn, 34px); height: var(--mobile-icon-btn, 34px); }
   :global(.tenant-traffic-drawer .el-drawer__body) { padding: 14px 16px; }
   .traffic-card { padding: 14px; }
-  .traffic-drawer-footer { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); }
-  .traffic-drawer-footer :deep(.el-button) { width: 100%; min-height: 44px; margin-left: 0; }
+  .traffic-drawer-footer { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 10px 14px calc(10px + env(safe-area-inset-bottom)); }
+  .traffic-drawer-footer :deep(.el-button) { width: 100%; min-block-size: var(--mobile-btn-footer-h, 36px); margin-left: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
   :global(.tenant-traffic-drawer .el-drawer__close-btn),

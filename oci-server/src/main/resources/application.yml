@@ -39,8 +39,8 @@ spring:
 
   servlet:
     multipart:
-      max-file-size: 10MB
-      max-request-size: 20MB
+      max-file-size: 100MB
+      max-request-size: 105MB
 
   datasource:
     type: com.alibaba.druid.pool.DruidDataSource
@@ -126,16 +126,6 @@ logging:
 baseFile:
   filePath: ./data/upload/
 
-# OpenResty 管理 API（Nginx 反向代理模块）
-# - 运行时优先 system_config（页面生成 Token 会写入 DB）
-# - Docker 可用环境变量覆盖（无需改镜像内 yml）:
-#     OPENRESTY_API_BASE_URL=http://172.17.0.1:8080/api
-#     OPENRESTY_API_TOKEN=xxxx
-openresty:
-  api:
-    base-url: ${OPENRESTY_API_BASE_URL:http://127.0.0.1:8080/api}
-    token: ${OPENRESTY_API_TOKEN:}
-
 oci:
   version: 5.7.97
   ssh-version: v-5.7.97
@@ -154,3 +144,6 @@ sa-token:
   is-concurrent: false
   token-style: uuid
   is-log: false
+  cookie:
+    http-only: true
+    same-site: Lax

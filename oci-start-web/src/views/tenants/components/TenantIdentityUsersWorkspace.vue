@@ -15,7 +15,27 @@ import { useCompactViewport } from '@/composables/useCompactViewport'
 import '../tenants.scss'
 
 type Row = Record<string, any>
-type LoadKey = 'users' | 'groups' | 'notifications' | 'mfa' | 'policy'
+type LoadKey = 'users' | 'groups' | 'notifications' | 'mfa' | 'policy' | 'apiKeys'
+
+interface OciApiKeyItem {
+  keyId?: string
+  fingerprint: string
+  lifecycleState?: string
+  inactiveStatus?: number | null
+  timeCreated?: string | number | null
+  currentInUse: boolean
+  deletable: boolean
+}
+
+interface OciUserApiKeyData {
+  tenantId: string
+  userId: string
+  currentPanelUser: boolean
+  currentPanelFingerprint?: string | null
+  canDelete: boolean
+  totalCount: number
+  keys: OciApiKeyItem[]
+}
 
 const props = withDefaults(defineProps<{
   tenant: Row | null
@@ -44,12 +64,13 @@ const editor = ref('')
 const keyword = ref('')
 const userDrawerVisible = computed(() => canReadUsers.value && editor.value === 'user')
 const policyDrawerVisible = computed(() => canReadUsers.value && editor.value === 'policy')
+const apiKeysDrawerVisible = computed(() => canReadUsers.value && editor.value === 'apiKeys' && !!apiKeyUser.value)
 const busy = ref(false)
 const hasStateAction = computed(() => users.value.some(canChangeUserState))
 const actionsColumnStyle = computed(() => {
   const width = locale.value.startsWith('en')
-    ? (hasStateAction.value ? '268px' : '196px')
-    : (hasStateAction.value ? '230px' : '160px')
+    ? (hasStateAction.value ? '342px' : '268px')
+    : (hasStateAction.value ? '300px' : '232px')
   return { minWidth: width, width }
 })
 
@@ -59,6 +80,7 @@ const loading = reactive<Record<LoadKey, boolean>>({
   notifications: false,
   mfa: false,
   policy: false,
+  apiKeys: false,
 })
 const errors = reactive<Record<LoadKey, unknown>>({
   users: null,
@@ -66,6 +88,7 @@ const errors = reactive<Record<LoadKey, unknown>>({
   notifications: null,
   mfa: null,
   policy: null,
+  apiKeys: null,
 })
 
 const users = ref<Row[]>([])
@@ -105,6 +128,18 @@ const policyReady = ref(false)
 const policyForm = reactive({ enablePasswordExpiry: false, expiryDays: 120 })
 const credentials = ref<Row | null>(null)
 const passwordResetNotice = ref('')
+const apiKeyUser = ref<Row | null>(null)
+const apiKeyData = ref<OciUserApiKeyData | null>(null)
+const expandedKeyIds = reactive<Record<string, boolean>>({})
+const apiKeyCopyState = reactive<Record<string, { status: '' | 'copied' | 'failed'; message: string }>>({})
+const apiKeyCopyTimers = new Map<string, ReturnType<typeof setTimeout>>()
+let lastCopyAnnouncement = ''
+
+const apiKeys = computed(() => apiKeyData.value?.keys || [])
+const extraPanelKeyCount = computed(() => {
+  if (!apiKeyData.value?.currentPanelUser) return 0
+  return apiKeys.value.filter(item => !item.currentInUse && String(item.lifecycleState || '').toUpperCase() !== 'DELETED').length
+})
 
 const mfaFactors = computed(() => [
   {
@@ -356,14 +391,142 @@ function userStatus(value?: string) {
 function closeEditor() {
   editor.value = ''
   notificationEmail.value = ''
+  apiKeyUser.value = null
+  apiKeyData.value = null
+  errors.apiKeys = null
+  clearApiKeyCopyStates()
 }
 
 function guardDrawerClose(done: () => void) {
   if (!busy.value) done()
 }
 
-function handleDrawerClose(type: 'user' | 'policy') {
+function handleDrawerClose(type: 'user' | 'policy' | 'apiKeys') {
   if (!busy.value && editor.value === type) closeEditor()
+}
+
+function clearApiKeyCopyStates() {
+  apiKeyCopyTimers.forEach(timer => clearTimeout(timer))
+  apiKeyCopyTimers.clear()
+  Object.keys(apiKeyCopyState).forEach(key => {
+    delete apiKeyCopyState[key]
+  })
+  Object.keys(expandedKeyIds).forEach(key => {
+    delete expandedKeyIds[key]
+  })
+}
+
+function toggleKeyIdExpanded(fingerprint: string) {
+  expandedKeyIds[fingerprint] = !expandedKeyIds[fingerprint]
+}
+
+function openApiKeys(user: Row) {
+  if (!canReadUsers.value || !user?.id) return
+  apiKeyUser.value = user
+  apiKeyData.value = null
+  errors.apiKeys = null
+  clearApiKeyCopyStates()
+  editor.value = 'apiKeys'
+  void loadApiKeys()
+}
+
+function loadApiKeys() {
+  const user = apiKeyUser.value
+  if (!canReadUsers.value || !tenantId.value || !user?.id) return
+  return read(
+    'apiKeys',
+    async signal => {
+      const result = await tenantGet('/tenants/oracle-users/api-keys', {
+        tenantId: tenantId.value,
+        userId: user.id,
+      }, { signal })
+      if (result?.success === false) {
+        throw new Error(result.message || t('tenantIdentity.messages.error'))
+      }
+      return (result?.data || null) as OciUserApiKeyData | null
+    },
+    data => {
+      apiKeyData.value = data
+    },
+  )
+}
+
+async function deleteApiKey(item: OciApiKeyItem) {
+  const user = apiKeyUser.value
+  if (!user?.id || !item?.deletable || item.currentInUse) return
+  if (!await confirm(
+    t('tenantIdentity.confirmations.deleteApiKey', {
+      username: displayUsername(user.username),
+      fingerprint: item.fingerprint,
+    }),
+    t('tenantIdentity.actions.deleteApiKey'),
+  )) return
+  await mutate(
+    async () => {
+      const result = await tenantPost('/tenants/oracle-users/api-keys/delete', {
+        tenantId: tenantId.value,
+        userId: user.id,
+        fingerprint: item.fingerprint,
+      })
+      if (result?.success === false) {
+        throw new Error(result.message || t('tenantIdentity.messages.error'))
+      }
+      return result
+    },
+    async () => {
+      await loadApiKeys()
+    },
+    'tenantIdentity.messages.apiKeyDeleted',
+  )
+}
+
+async function copyApiKeyValue(stateKey: string, value: string) {
+  if (!value) return
+  let ok = false
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(value)
+      ok = true
+    } else {
+      throw new Error('clipboard unavailable')
+    }
+  } catch {
+    ok = false
+  }
+  const prevTimer = apiKeyCopyTimers.get(stateKey)
+  if (prevTimer) clearTimeout(prevTimer)
+  let message = t(ok ? 'tenantIdentity.messages.copied' : 'tenantIdentity.messages.copyFailed')
+  if (message === lastCopyAnnouncement) message += '\u00A0'
+  lastCopyAnnouncement = message
+  apiKeyCopyState[stateKey] = { status: ok ? 'copied' : 'failed', message }
+  apiKeyCopyTimers.set(stateKey, setTimeout(() => {
+    apiKeyCopyState[stateKey] = { status: '', message: '' }
+    apiKeyCopyTimers.delete(stateKey)
+  }, 2200))
+}
+
+function copyFingerprint(fingerprint: string) {
+  return copyApiKeyValue(`fp:${fingerprint}`, fingerprint)
+}
+
+function copyKeyId(fingerprint: string, keyId?: string) {
+  if (!keyId) return
+  return copyApiKeyValue(`id:${fingerprint}`, keyId)
+}
+
+function formatApiKeyTime(value?: string | number | null) {
+  if (value == null || value === '') return '—'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return String(value)
+  return date.toLocaleString(locale.value.startsWith('zh') ? 'zh-CN' : 'en-US', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  })
 }
 
 function loadPolicy() {
@@ -541,6 +704,9 @@ watch(() => tenantId.value, () => {
   credentials.value = null
   passwordResetNotice.value = ''
   notificationEmail.value = ''
+  apiKeyUser.value = null
+  apiKeyData.value = null
+  clearApiKeyCopyStates()
   if (canReadUsers.value) void loadUsers()
 }, { immediate: true })
 
@@ -562,11 +728,15 @@ watch(() => [route.query.mobileRecord, tenantId.value], () => {
 onBeforeUnmount(() => {
   generation += 1
   readController.abort()
+  clearApiKeyCopyStates()
 })
 
 defineExpose({
   addUser,
   openPolicy,
+  openApiKeys,
+  loadApiKeys,
+  deleteApiKey,
   createUser,
   savePolicy,
   handleDrawerClose,
@@ -748,6 +918,9 @@ defineExpose({
                         <div class="mobile-record-wide"><dt>{{ t('tenantIdentity.labels.lastLogin') }}</dt><dd>{{ row.lastSuccessfulLoginTime || '—' }}</dd></div>
                       </dl>
                       <template #footer>
+                        <el-button :disabled="busy || loading.users" @click="openApiKeys(row)">
+                          {{ t('tenantIdentity.actions.apiKeys') }}
+                        </el-button>
                         <el-button
                           v-if="canChangeUserState(row)"
                           :type="row.active ? 'warning' : 'primary'"
@@ -805,6 +978,9 @@ defineExpose({
                       <td><span class="created-at">{{ row.lastSuccessfulLoginTime || '—' }}</span></td>
                       <td class="row-actions-column identity-actions-col" :style="actionsColumnStyle">
                         <div class="table-actions">
+                          <el-button link :disabled="busy" @click="openApiKeys(row)">
+                            {{ t('tenantIdentity.actions.apiKeys') }}
+                          </el-button>
                           <el-button
                             v-if="canChangeUserState(row)"
                             link
@@ -820,7 +996,6 @@ defineExpose({
                           <el-button v-if="canDeleteUser(row)" link type="danger" :disabled="busy" @click="deleteUser(row)">
                             {{ t('tenantIdentity.actions.delete') }}
                           </el-button>
-                          <span v-if="!canChangeUserState(row) && !canResetUserPassword(row) && !canDeleteUser(row)" class="secondary">—</span>
                         </div>
                       </td>
                     </tr>
@@ -1123,6 +1298,204 @@ defineExpose({
           <el-button type="primary" :loading="busy" :disabled="!policyReady" @click="savePolicy">
             {{ t('tenantIdentity.actions.savePolicy') }}
           </el-button>
+        </div>
+      </template>
+    </el-drawer>
+
+    <el-drawer
+      :model-value="apiKeysDrawerVisible"
+      :title="t('tenantIdentity.labels.apiKeys')"
+      class="identity-drawer identity-apikeys-drawer"
+      direction="rtl"
+      :size="compact ? 'min(94vw, 480px)' : '560px'"
+      append-to-body
+      destroy-on-close
+      :close-on-click-modal="false"
+      :close-on-press-escape="!busy"
+      :show-close="!busy"
+      :before-close="guardDrawerClose"
+      @close="handleDrawerClose('apiKeys')"
+    >
+      <template #header>
+        <div class="identity-drawer-header">
+          <div class="identity-drawer-icon"><i class="i-mdi-key-variant" aria-hidden="true" /></div>
+          <div class="identity-drawer-heading">
+            <h3 class="identity-drawer-title">{{ t('tenantIdentity.labels.apiKeys') }}</h3>
+            <p class="identity-drawer-subtitle">
+              {{ displayUsername(apiKeyUser?.username) }} · {{ tenantName }}
+            </p>
+          </div>
+        </div>
+      </template>
+      <div
+        class="identity-drawer-body"
+        v-loading="loading.apiKeys"
+        :element-loading-text="t('tenantIdentity.loading.apiKeys')"
+      >
+        <PageErrorNotice v-if="errors.apiKeys">
+          <p>{{ errorMessage(errors.apiKeys) }}</p>
+          <el-button text @click="loadApiKeys">{{ t('tenantIdentity.actions.reload') }}</el-button>
+        </PageErrorNotice>
+
+        <el-alert
+          v-if="!errors.apiKeys && extraPanelKeyCount > 0"
+          :title="t('tenantIdentity.descriptions.extraKeysWarning', { count: extraPanelKeyCount })"
+          type="warning"
+          :closable="false"
+          show-icon
+          class="api-key-alert"
+        />
+
+        <el-alert
+          v-if="!errors.apiKeys && apiKeyData && !apiKeyData.canDelete"
+          :title="t('tenantIdentity.labels.managedReadOnly')"
+          type="info"
+          :closable="false"
+          show-icon
+          class="api-key-alert"
+        />
+
+        <div v-if="!errors.apiKeys && apiKeys.length" class="api-key-list">
+          <article
+            v-for="(item, idx) in apiKeys"
+            :key="item.fingerprint"
+            class="api-key-card"
+            :class="{ 'is-current': item.currentInUse }"
+          >
+            <div class="api-key-card-head">
+              <div class="api-key-badges">
+                <span
+                  class="api-key-status-pill"
+                  :class="String(item.lifecycleState || '').toUpperCase() === 'ACTIVE' ? 'is-active' : 'is-inactive'"
+                >
+                  <span class="api-key-status-dot" aria-hidden="true" />
+                  {{ userStatus(item.lifecycleState) }}
+                </span>
+                <span v-if="item.currentInUse" class="api-key-current-badge">
+                  <i class="i-mdi-check-decagram" aria-hidden="true" />
+                  {{ t('tenantIdentity.labels.currentInUse') }}
+                </span>
+              </div>
+              <el-button
+                v-if="item.deletable"
+                type="danger"
+                plain
+                size="small"
+                :disabled="busy || loading.apiKeys"
+                @click="deleteApiKey(item)"
+              >
+                {{ t('tenantIdentity.actions.deleteApiKey') }}
+              </el-button>
+              <span v-else-if="item.currentInUse" class="api-key-protected-hint">
+                <i class="i-mdi-lock-outline" aria-hidden="true" />
+                {{ t('tenantIdentity.labels.protectedKey') }}
+              </span>
+            </div>
+
+            <div class="api-key-fp-row">
+              <div class="api-key-fp-main">
+                <span class="api-key-fp-tag">{{ t('tenantIdentity.labels.fingerprint') }}</span>
+                <code class="api-key-code">{{ item.fingerprint }}</code>
+              </div>
+              <span class="api-key-copy-wrap">
+                <button
+                  type="button"
+                  class="api-key-copy-btn"
+                  :data-copied="apiKeyCopyState[`fp:${item.fingerprint}`]?.status === 'copied' ? '' : undefined"
+                  :data-failed="apiKeyCopyState[`fp:${item.fingerprint}`]?.status === 'failed' ? '' : undefined"
+                  :aria-label="t('tenantIdentity.actions.copyFingerprint', { fingerprint: item.fingerprint })"
+                  @click="copyFingerprint(item.fingerprint)"
+                >
+                  <i
+                    :class="apiKeyCopyState[`fp:${item.fingerprint}`]?.status === 'copied' ? 'i-mdi-check' : 'i-mdi-content-copy'"
+                    aria-hidden="true"
+                  />
+                </button>
+                <span
+                  class="api-key-copy-tip"
+                  :class="{ 'is-visible': !!apiKeyCopyState[`fp:${item.fingerprint}`]?.message }"
+                  role="status"
+                >
+                  {{ apiKeyCopyState[`fp:${item.fingerprint}`]?.message || '' }}
+                </span>
+              </span>
+            </div>
+
+            <div class="api-key-card-foot">
+              <span class="api-key-time">
+                <i class="i-mdi-clock-outline" aria-hidden="true" />
+                {{ formatApiKeyTime(item.timeCreated) }}
+              </span>
+              <div v-if="item.keyId" class="api-key-id-actions">
+                <span class="api-key-copy-wrap">
+                  <button
+                    type="button"
+                    class="api-key-inline-btn"
+                    :data-copied="apiKeyCopyState[`id:${item.fingerprint}`]?.status === 'copied' ? '' : undefined"
+                    :data-failed="apiKeyCopyState[`id:${item.fingerprint}`]?.status === 'failed' ? '' : undefined"
+                    @click="copyKeyId(item.fingerprint, item.keyId)"
+                  >
+                    <i
+                      :class="apiKeyCopyState[`id:${item.fingerprint}`]?.status === 'copied' ? 'i-mdi-check' : 'i-mdi-content-copy'"
+                      aria-hidden="true"
+                    />
+                    <span>{{ t('tenantIdentity.actions.copyKeyId') }}</span>
+                  </button>
+                  <span
+                    class="api-key-copy-tip"
+                    :class="{ 'is-visible': !!apiKeyCopyState[`id:${item.fingerprint}`]?.message }"
+                    role="status"
+                  >
+                    {{ apiKeyCopyState[`id:${item.fingerprint}`]?.message || '' }}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  class="api-key-inline-btn"
+                  :aria-expanded="!!expandedKeyIds[item.fingerprint]"
+                  :aria-controls="`api-key-id-panel-${idx}`"
+                  @click="toggleKeyIdExpanded(item.fingerprint)"
+                >
+                  <span>
+                    {{ expandedKeyIds[item.fingerprint] ? t('tenantIdentity.actions.collapseKeyId') : t('tenantIdentity.actions.expandKeyId') }}
+                  </span>
+                  <i
+                    class="i-mdi-chevron-down api-key-chevron"
+                    :class="{ 'is-open': !!expandedKeyIds[item.fingerprint] }"
+                    aria-hidden="true"
+                  />
+                </button>
+              </div>
+            </div>
+
+            <div
+              v-if="item.keyId && expandedKeyIds[item.fingerprint]"
+              :id="`api-key-id-panel-${idx}`"
+              class="api-key-id-panel"
+            >
+              <code class="api-key-id-code">{{ item.keyId }}</code>
+            </div>
+          </article>
+        </div>
+
+        <div v-else-if="!loading.apiKeys && !errors.apiKeys" class="tenant-empty api-key-empty" role="status">
+          <div class="empty-icon"><i class="i-mdi-key-off-outline" aria-hidden="true" /></div>
+          <h3>{{ t('tenantIdentity.empty.apiKeys') }}</h3>
+        </div>
+      </div>
+      <template #footer>
+        <div class="identity-drawer-footer api-key-drawer-footer">
+          <span class="secondary" aria-live="polite">
+            {{ t('tenantIdentity.counts.apiKeys', { count: apiKeys.length }) }}
+          </span>
+          <div class="api-key-footer-actions">
+            <el-button :disabled="busy || loading.apiKeys" @click="loadApiKeys">
+              {{ t('tenantIdentity.actions.refresh') }}
+            </el-button>
+            <el-button type="primary" :disabled="busy" @click="handleDrawerClose('apiKeys')">
+              {{ t('tenantIdentity.actions.close') }}
+            </el-button>
+          </div>
         </div>
       </template>
     </el-drawer>
@@ -1856,6 +2229,268 @@ defineExpose({
   color: var(--text-secondary);
 }
 
+.api-key-alert {
+  border-radius: var(--r-sm);
+}
+
+.api-key-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.api-key-card {
+  position: relative;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--r-card);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+}
+
+.api-key-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+.api-key-badges {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.api-key-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: var(--r-pill);
+  font-size: var(--font-size-caption);
+  font-weight: 500;
+  background: var(--bg-card-subtle);
+  color: var(--text-secondary);
+}
+
+.api-key-status-pill.is-active {
+  color: var(--text-primary);
+}
+
+.api-key-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-muted, #94a3b8);
+}
+
+.api-key-status-pill.is-active .api-key-status-dot {
+  background: var(--success, #16a34a);
+}
+
+.api-key-current-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--success, #16a34a) 12%, transparent);
+  color: var(--success, #15803d);
+  font-size: var(--font-size-caption);
+  font-weight: 600;
+}
+
+.api-key-protected-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--font-size-caption);
+  color: var(--text-secondary);
+}
+
+.api-key-fp-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 8px 7px 10px;
+  border-radius: var(--r-sm);
+  background: var(--bg-card-subtle);
+  border: 1px solid var(--border);
+}
+
+.api-key-fp-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.api-key-fp-tag {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  line-height: 1.2;
+}
+
+.api-key-code,
+.api-key-id-code {
+  font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-primary);
+  word-break: break-all;
+}
+
+.api-key-id-code {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.api-key-copy-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.api-key-copy-btn {
+  display: inline-grid;
+  place-items: center;
+  min-inline-size: 28px;
+  min-block-size: 28px;
+  padding: 4px;
+  border-radius: var(--r-xs);
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: color 150ms ease, background-color 150ms ease, border-color 150ms ease;
+}
+
+.api-key-copy-btn:hover,
+.api-key-copy-btn:focus-visible {
+  color: var(--brand);
+  border-color: var(--brand);
+  background: var(--bg-hover);
+}
+
+.api-key-copy-btn[data-copied],
+.api-key-inline-btn[data-copied] {
+  color: var(--success, #15803d);
+  border-color: color-mix(in srgb, var(--success, #16a34a) 50%, var(--border));
+}
+
+.api-key-copy-btn[data-failed],
+.api-key-inline-btn[data-failed] {
+  color: var(--danger, #dc2626);
+  border-color: color-mix(in srgb, var(--danger, #dc2626) 50%, var(--border));
+}
+
+.api-key-copy-tip {
+  position: absolute;
+  inset-block-end: calc(100% + 6px);
+  inset-inline-end: 0;
+  padding: 3px 8px;
+  border-radius: var(--r-xs);
+  background: var(--text-primary);
+  color: var(--bg-card);
+  font-size: 11px;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 150ms ease;
+  z-index: 2;
+}
+
+.api-key-copy-tip.is-visible {
+  opacity: 1;
+}
+
+.api-key-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding-top: 2px;
+}
+
+.api-key-time {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--font-size-caption);
+  color: var(--text-secondary);
+}
+
+.api-key-id-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.api-key-inline-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-block-size: 26px;
+  padding: 2px 8px;
+  border-radius: var(--r-xs);
+  border: 1px solid var(--border);
+  background: var(--bg-card-subtle);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.3;
+  cursor: pointer;
+  transition: color 150ms ease, background-color 150ms ease, border-color 150ms ease;
+}
+
+.api-key-inline-btn:hover,
+.api-key-inline-btn:focus-visible {
+  color: var(--brand);
+  border-color: color-mix(in srgb, var(--brand) 45%, var(--border));
+  background: var(--bg-hover);
+}
+
+.api-key-chevron {
+  font-size: 15px;
+  transition: transform 150ms ease;
+}
+
+.api-key-chevron.is-open {
+  transform: rotate(180deg);
+}
+
+.api-key-id-panel {
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  background: var(--bg-card-subtle);
+  border: 1px dashed var(--border);
+}
+
+.api-key-empty {
+  padding: 32px 16px;
+}
+
+.api-key-drawer-footer {
+  justify-content: space-between;
+}
+
+.api-key-footer-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
 .credential-panel :deep(.el-alert) {
   margin-bottom: 18px;
   border-radius: var(--r-sm);
@@ -1899,7 +2534,7 @@ defineExpose({
   }
 
   .identity-tab-btn {
-    min-height: 36px;
+    min-block-size: var(--mobile-btn-h, 34px);
     flex: 1 0 auto;
     justify-content: center;
   }
@@ -1924,7 +2559,7 @@ defineExpose({
   }
 
   .identity-mobile-list :deep(.el-button) {
-    min-height: 44px;
+    min-block-size: var(--mobile-btn-h, 34px);
     margin-left: 0;
   }
 
@@ -1963,8 +2598,8 @@ defineExpose({
   }
 
   :global(.identity-drawer .el-drawer__close-btn) {
-    width: 44px;
-    height: 44px;
+    width: var(--mobile-icon-btn, 34px);
+    height: var(--mobile-icon-btn, 34px);
   }
 
   :global(.identity-drawer .el-drawer__body) {
@@ -1976,7 +2611,7 @@ defineExpose({
   }
 
   .drawer-toggle-strip {
-    min-height: 44px;
+    min-height: 36px;
     display: flex;
     align-items: center;
   }
@@ -1984,23 +2619,36 @@ defineExpose({
   .policy-days-input {
     max-width: none;
     width: 100%;
-    --el-component-size: 44px;
+    --el-component-size: 36px;
   }
 
   .policy-days-input :deep(.el-input__wrapper) {
-    min-height: 44px;
+    min-height: var(--mobile-input-h, 36px);
   }
 
   .identity-drawer-footer {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 10px;
-    padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+    gap: 8px;
+    padding: 10px 14px calc(10px + env(safe-area-inset-bottom));
+  }
+
+  .api-key-drawer-footer {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .api-key-footer-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
   }
 
   .identity-drawer-footer :deep(.el-button) {
     width: 100%;
-    min-height: 44px;
+    min-block-size: var(--mobile-btn-footer-h, 36px);
     margin-left: 0;
   }
 }
@@ -2009,6 +2657,10 @@ defineExpose({
   .identity-panel-enter-active,
   .identity-panel-leave-active,
   .identity-tab-btn,
+  .api-key-copy-btn,
+  .api-key-inline-btn,
+  .api-key-chevron,
+  .api-key-copy-tip,
   :is(.identity-drawer-footer, .identity-drawer-body) :deep(.el-button),
   :global(.identity-drawer .el-drawer__close-btn) {
     transition: none;

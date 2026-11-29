@@ -11,7 +11,7 @@ export interface GoogleSecurityConfig {
 export interface MfaSecurityConfig { enabled: boolean; issuer: string; hasSecretKey: boolean }
 export interface TurnstileSecurityConfig { enabled: boolean; siteKey: string; hasSecretKey: boolean }
 export interface SecuritySettings {
-  currentUsername: string; siteLogoName: string
+  currentUsername: string; siteLogoName: string; loginTenancyName: string
   github: GithubSecurityConfig; google: GoogleSecurityConfig; mfa: MfaSecurityConfig
   turnstile: TurnstileSecurityConfig
 }
@@ -24,7 +24,7 @@ export interface GithubIdentity { id: string; login: string }
 export interface MfaEnrollment { secretKey: string | null; qrCode: string | null }
 export type SecuritySettingsErrorKey = 'invalidInput' | 'invalidResponse' | 'requestFailed' | 'timeout'
   | 'cancelled' | 'unauthorized' | 'forbidden' | 'notFound' | 'verifyFailed' | 'githubLookupFailed' | 'saveMismatch'
-  | 'currentPasswordIncorrect' | 'usernameExists'
+  | 'currentPasswordIncorrect' | 'usernameExists' | 'usernameSameAsTenancy'
 export class SecuritySettingsApiError extends Error {
   constructor(public key: SecuritySettingsErrorKey, public detail = '', public writeAttempted = false) {
     super(key)
@@ -51,6 +51,7 @@ function configs(value: Record<string, unknown>): SecuritySettings {
   // Explicit projection: never retain legacy secret fields even if an older server sends them.
   return {
     currentUsername: text(value.currentUsername), siteLogoName: text(value.siteLogoName),
+    loginTenancyName: text(value.loginTenancyName),
     github: { enabled: boolean(github.enabled), userName: text(github.userName), githubId,
       clientId: text(github.clientId), redirectUri: text(github.redirectUri), hasClientSecret: boolean(github.hasClientSecret) },
     google: { enabled: boolean(google.enabled), email: text(google.email), clientId: text(google.clientId),
@@ -116,6 +117,12 @@ export function normalizeMfaSecurity(input: MfaSecurityInput): MfaSecurityInput 
   if (/[\u0000-\u001f\u007f]/.test(issuer)) return badInput()
   return { enabled, issuer }
 }
+export function normalizeLoginTenancyName(value: string): string {
+  const name = stringInput(value).trim()
+  if (!name) return ''
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{1,31}$/.test(name)) return badInput()
+  return name
+}
 export function normalizeAccountSecurity(input: AccountSecurityInput): AccountSecurityInput {
   const currentPassword = stringInput(input.currentPassword)
   const newUsername = input.newUsername === undefined ? '' : stringInput(input.newUsername).trim()
@@ -148,7 +155,7 @@ export async function updateSecurityAccount(input: AccountSecurityInput): Promis
     // account change occurred. A general HTTP 400 is not proof of rollback.
     if (isAxiosError(cause) && cause.response?.status === 400 && object(rejection)
       && rejection.success === false && rejection.writeAttempted === false
-      && (rejection.errorKey === 'currentPasswordIncorrect' || rejection.errorKey === 'usernameExists')) {
+      && (rejection.errorKey === 'currentPasswordIncorrect' || rejection.errorKey === 'usernameExists' || rejection.errorKey === 'usernameSameAsTenancy')) {
       throw new SecuritySettingsApiError(rejection.errorKey, safeDetail(rejection.message, secrets), false)
     }
     const problem = securitySettingsError(cause, secrets)
@@ -161,6 +168,19 @@ export function updateSecurityLogo(logoName: string): Promise<void> {
   return mutation(() => tenantPost(`${BASE}/settings/logo`, new URLSearchParams({ logoName: name }), {
     ...writeOptions, headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
   }), body => { if (!object(body) || body.code !== 200 || body.msg !== 'success') return invalid() })
+}
+export function updateSecurityLoginTenancy(tenancyName: string): Promise<{ loginTenancyName: string }> {
+  const normalized = normalizeLoginTenancyName(tenancyName)
+  return mutation(
+    () => tenantPost(`${BASE}/settings/login-tenancy`, { tenancyName: normalized }, writeOptions),
+    body => ({ loginTenancyName: text(unwrap(body).loginTenancyName) }),
+  )
+}
+export async function loadLoginTenancyGateStatus(signal?: AbortSignal): Promise<boolean> {
+  try {
+    const data = unwrap(await tenantGet(`${BASE}/settings/login-tenancy-status`, undefined, { ...readOptions, signal }))
+    return boolean(data.configured)
+  } catch (cause) { throw securitySettingsError(cause) }
 }
 export function updateGithubSecurity(input: GithubSecurityInput): Promise<void> {
   return saveEmpty('updateGithubConfig', normalizeGithubSecurity(input), [input.clientSecret])

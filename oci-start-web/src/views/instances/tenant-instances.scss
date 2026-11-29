@@ -112,8 +112,8 @@
     .tenant-instances-context > span { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
     .tenant-instances-table { overflow-y: auto; overscroll-behavior: contain; }
     .tenant-instances-tabs { width: 100%; }
-    .tenant-instances-tabs button { flex: 1; min-height: 36px; padding-inline: 8px; white-space: normal; }
-    .tenant-instance-menu { width: 40px; height: 40px; }
+    .tenant-instances-tabs button { flex: 1; min-height: var(--mobile-btn-h, 34px); padding-inline: 8px; white-space: normal; }
+    .tenant-instance-menu { width: var(--mobile-icon-btn, 34px); height: var(--mobile-icon-btn, 34px); }
     .mobile-record-card .tenant-instance-state { display: inline-flex; }
     .tenant-instances-mobile-empty { margin: 0; padding: 28px 12px; text-align: center; color: var(--text-secondary); }
   }

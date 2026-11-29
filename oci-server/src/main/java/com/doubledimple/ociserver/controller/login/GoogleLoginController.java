@@ -9,6 +9,7 @@ import com.doubledimple.ociserver.service.impl.system.SystemConfigService;
 import com.doubledimple.ociserver.service.login.LoginUserService;
 import com.doubledimple.ociserver.service.login.LoginFailureGuard;
 import com.doubledimple.ociserver.service.login.GlobalLoginGuard;
+import com.doubledimple.ociserver.service.login.LoginTenancyGateService;
 import com.doubledimple.ociserver.config.exception.IpBannedException;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
@@ -65,6 +66,8 @@ public class GoogleLoginController extends BaseController {
     private LoginFailureGuard loginFailureGuard;
     @Resource
     private GlobalLoginGuard globalLoginGuard;
+    @Resource
+    private LoginTenancyGateService loginTenancyGateService;
 
     private static final Map<String, Long> STATE_CACHE = new ConcurrentHashMap<>();
 
@@ -75,9 +78,17 @@ public class GoogleLoginController extends BaseController {
      */
     @GetMapping("/api/google/login/url")
     @ResponseBody
-    public ResponseEntity<String> getGoogleLoginUrl(@RequestParam(name = "remember-me",required = false) String rememberMe) {
+    public ResponseEntity<String> getGoogleLoginUrl(
+            @RequestParam(name = "remember-me", required = false) String rememberMe,
+            HttpServletRequest request) {
         try {
             globalLoginGuard.assertAllowed();
+            if (!loginTenancyGateService.isSessionVerified(request)) {
+                String clientIp = loginFailureGuard.assertAllowed(request);
+                loginFailureGuard.failed(clientIp, "tenancy-gate", true);
+                return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                        .cacheControl(CacheControl.noStore()).body("请先完成云账户（租户）名称校验");
+            }
             GoogleConfig config = systemConfigService.getGoogleConfig();
             if (!config.isEnabled()) {
                 return ResponseEntity.badRequest().body("Google Sign-in is not enabled.");
@@ -117,16 +128,14 @@ public class GoogleLoginController extends BaseController {
             globalLoginGuard.assertAllowed();
             String clientIp = loginFailureGuard.assertAllowed(request);
             log.info("Receiving Google callback. Code len: {}, State: {}", code.length(), state);
-            Long expireTime = STATE_CACHE.get(state);
+            Long expireTime = STATE_CACHE.remove(state);
             if (expireTime == null) {
                 log.warn("非法登录请求：State 不存在或已被使用. State: {}", state);
                 throw new RuntimeException("Invalid request or the page has expired. Please refresh and try again.");
             }
             if (System.currentTimeMillis() > expireTime) {
-                STATE_CACHE.remove(state);
                 throw new RuntimeException("Login request timed out. Please log in again.");
             }
-            STATE_CACHE.remove(state);
             GoogleConfig config = systemConfigService.getGoogleConfig();
             if (!config.isEnabled()) {
                 throw new RuntimeException("Google Sign-in is not enabled.");

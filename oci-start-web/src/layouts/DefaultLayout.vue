@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { LAYOUT_HEADER_BACK_KEY } from '@/utils/headerBack'
-import { MENU, type NavItem } from '@/nav/menu'
+import { flattenNavItems, MENU, type NavItem } from '@/nav/menu'
 import { pagesWithOwnLayout } from '@/nav/pageLayout'
 import { useShellStore } from '@/stores/shell'
 import { useUserStore } from '@/stores/user'
@@ -22,13 +22,15 @@ import HeaderSearch from '@/components/header/HeaderSearch.vue'
 import HeaderMessages from '@/components/header/HeaderMessages.vue'
 import HeaderVersion from '@/components/header/HeaderVersion.vue'
 import ThemeDrawer from '@/components/ThemeDrawer.vue'
-import DefaultUsernameNotice from '@/components/DefaultUsernameNotice.vue'
+import SecurityOnboardingModal from '@/components/SecurityOnboardingModal.vue'
+import { useSecurityOnboarding } from '@/composables/useSecurityOnboarding'
 
 const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const shell = useShellStore()
 const user = useUserStore()
+const onboarding = useSecurityOnboarding()
 const { locale, setLocale, syncing: localeSyncing } = useLocale()
 const { prepare: preparePage, cancelIntent: cancelPagePreparation } = useRoutePreload(['/tenants/list', '/oci/list', '/vps/instances/list'])
 const version = ref<InstanceType<typeof HeaderVersion>>()
@@ -92,7 +94,7 @@ const mobilePageTitle = computed(() => {
   const detail = pageTitleKeys[currentPath.value] || pageTitleKeys[route.path]
   if (detail) return t(`mobileShell.titles.${detail}`)
   if (currentPath.value.startsWith('/oci/console/terminal')) return t('mobileShell.titles.console')
-  const items = MENU.flatMap(group => group.children)
+  const items = MENU.flatMap(group => flattenNavItems(group.children))
   const item = items.find(item => item.href === currentPath.value) || items.find(item => item.id === route.meta.id)
   return item ? t(item.labelKey) : String(route.meta.title || t('mobileShell.console'))
 })
@@ -183,32 +185,74 @@ watch(() => route.path, async () => {
   content.value?.scrollTo({ top: 0, left: 0 })
 })
 
+function filterNavItem(it: NavItem): NavItem | null {
+  if (compactViewport.value && /sysHelp|rescue/i.test(`${it.id} ${it.href}`)) return null
+  if (it.cloudTypes && !it.cloudTypes.includes(shell.cloudType)) return null
+  if (it.children?.length) {
+    const children = it.children.map(filterNavItem).filter((child): child is NavItem => child !== null)
+    return children.length ? { ...it, children } : null
+  }
+  return it
+}
+
 const menuGroups = computed(() => MENU.map((g) => ({
   ...g,
-  children: [...g.children, ...(compactViewport.value && g.id === 'tools' ? [{ id: 'mobile-telegram', href: '/m/ai', labelKey: 'mobileShell.titles.telegram', icon: 'i-mdi-robot-outline' } as NavItem] : [])].filter((it) => {
-    if (compactViewport.value && /sysHelp|rescue/i.test(`${it.id} ${it.href}`)) return false
-    if (it.cloudTypes && !it.cloudTypes.includes(shell.cloudType)) return false
-    return true
-  }),
+  children: [...g.children, ...(compactViewport.value && g.id === 'tools' ? [{ id: 'mobile-telegram', href: '/m/ai', labelKey: 'mobileShell.titles.telegram', icon: 'i-mdi-robot-outline' } as NavItem] : [])]
+    .map(filterNavItem)
+    .filter((it): it is NavItem => it !== null),
 })).filter((g) => g.children.length > 0))
 
 const menuQuery = computed(() => shell.menuQuery.trim().toLowerCase())
 const visibleGroups = computed(() => menuGroups.value.map(g => ({
   ...g,
-  children: g.children.filter(it => !menuQuery.value
-    || `${t(it.labelKey)} ${t(g.labelKey)} ${it.href}`.toLowerCase().includes(menuQuery.value)),
+  children: g.children.reduce<NavItem[]>((acc, it) => {
+    if (!menuQuery.value) {
+      acc.push(it)
+      return acc
+    }
+    const groupText = t(g.labelKey)
+    const itemText = `${t(it.labelKey)} ${groupText} ${it.href}`.toLowerCase()
+    if (it.children?.length) {
+      if (itemText.includes(menuQuery.value)) {
+        acc.push(it)
+      } else {
+        const matched = it.children.filter(sub =>
+          `${t(sub.labelKey)} ${t(it.labelKey)} ${groupText} ${sub.href}`.toLowerCase().includes(menuQuery.value))
+        if (matched.length) acc.push({ ...it, children: matched })
+      }
+    } else if (itemText.includes(menuQuery.value)) {
+      acc.push(it)
+    }
+    return acc
+  }, []),
 })).filter(g => g.children.length > 0))
 const currentGroupId = computed(() => menuGroups.value.find(g =>
-  g.children.some(it => canonicalPath(it.href) === currentPath.value || it.id === route.meta.id),
+  flattenNavItems(g.children).some(it => canonicalPath(it.href) === currentPath.value || it.id === route.meta.id),
 )?.id ?? null)
 const currentGroupLabel = computed(() => {
   const group = menuGroups.value.find(item => item.id === currentGroupId.value)
   return group ? t(group.labelKey) : ''
 })
+const currentParentItem = computed<NavItem | null>(() => {
+  for (const g of menuGroups.value) {
+    for (const it of g.children) {
+      if (it.children?.some(sub => canonicalPath(sub.href) === currentPath.value || sub.id === route.meta.id)) {
+        return it
+      }
+    }
+  }
+  return null
+})
+const currentParentLabel = computed(() => currentParentItem.value ? t(currentParentItem.value.labelKey) : '')
 const expandedGroupId = ref<string | null>(null)
+const expandedSubmenuId = ref<string | null>(null)
 
 watch([() => route.path, currentGroupId], () => {
   expandedGroupId.value = currentGroupId.value
+}, { immediate: true })
+
+watch([() => route.path, currentParentItem], () => {
+  if (currentParentItem.value) expandedSubmenuId.value = currentParentItem.value.id
 }, { immediate: true })
 
 function isGroupExpanded(groupId: string) {
@@ -219,6 +263,19 @@ function isGroupExpanded(groupId: string) {
 function toggleGroup(groupId: string) {
   if (menuQuery.value) return
   expandedGroupId.value = expandedGroupId.value === groupId ? null : groupId
+}
+
+function isSubmenuExpanded(itemId: string) {
+  return sidebarCollapsed.value || !!menuQuery.value || expandedSubmenuId.value === itemId
+}
+
+function toggleSubmenu(itemId: string) {
+  if (menuQuery.value) return
+  expandedSubmenuId.value = expandedSubmenuId.value === itemId ? null : itemId
+}
+
+function isParentActive(it: NavItem) {
+  return !!it.children?.some(sub => isActive(sub))
 }
 
 function openItem(it: NavItem, event: MouseEvent) {
@@ -248,7 +305,8 @@ async function signOut() {
 }
 
 function userCommand(value: unknown) {
-  if (value === 'auditLogs') void router.push('/system/auditLogs')
+  if (value === 'securityOnboarding') onboarding.openSecurityOnboardingModal()
+  else if (value === 'auditLogs') void router.push('/system/auditLogs')
   else if (value === 'about') version.value?.open()
   else if (value === 'logout') void signOut()
   else if (value === 'retry') void user.load(userRequest.signal)
@@ -297,27 +355,70 @@ function retryNavigation() {
             <i class="i-mdi-chevron-down" aria-hidden="true" />
           </button>
           <div v-show="isGroupExpanded(g.id)" :id="`nav-group-${g.id}`">
-            <a
-              v-for="it in g.children"
-              :key="it.id"
-              :href="router.resolve(itemHref(it)).href"
-              :target="it.newTab ? '_blank' : undefined"
-              :rel="it.newTab ? 'noopener' : undefined"
-              class="nav-item"
-              :class="{ active: isActive(it) }"
-              :title="t(it.labelKey)"
-              :aria-label="t(it.labelKey)"
-              :aria-current="currentPath === canonicalPath(it.href) ? 'page' : undefined"
-              :aria-busy="isActive(it) && navigationPending || undefined"
-              @pointerenter="preparePage(itemHref(it))"
-              @pointerleave="cancelPagePreparation"
-              @focus="preparePage(itemHref(it))"
-              @blur="cancelPagePreparation"
-              @click="openItem(it, $event)"
-            >
-              <i :class="it.icon" />
-              <span>{{ t(it.labelKey) }}</span>
-            </a>
+            <template v-for="it in g.children" :key="it.id">
+              <div v-if="it.children?.length" class="nav-branch">
+                <button
+                  v-if="!sidebarCollapsed"
+                  type="button"
+                  class="nav-item nav-parent"
+                  :class="{ expanded: isSubmenuExpanded(it.id), 'is-current': isParentActive(it) }"
+                  :title="t(it.labelKey)"
+                  :aria-expanded="isSubmenuExpanded(it.id)"
+                  :aria-controls="`nav-sub-${it.id}`"
+                  :disabled="!!menuQuery"
+                  @click="toggleSubmenu(it.id)"
+                >
+                  <i :class="it.icon" aria-hidden="true" />
+                  <span>{{ t(it.labelKey) }}</span>
+                  <em v-if="it.badge" class="nav-badge">{{ it.badge }}</em>
+                  <i class="nav-chevron i-mdi-chevron-down" aria-hidden="true" />
+                </button>
+                <div v-show="isSubmenuExpanded(it.id)" :id="`nav-sub-${it.id}`" class="nav-sublist">
+                  <a
+                    v-for="sub in it.children"
+                    :key="sub.id"
+                    :href="router.resolve(itemHref(sub)).href"
+                    :target="sub.newTab ? '_blank' : undefined"
+                    :rel="sub.newTab ? 'noopener' : undefined"
+                    class="nav-item nav-subitem"
+                    :class="{ active: isActive(sub) }"
+                    :title="t(sub.labelKey)"
+                    :aria-label="t(sub.labelKey)"
+                    :aria-current="currentPath === canonicalPath(sub.href) ? 'page' : undefined"
+                    :aria-busy="isActive(sub) && navigationPending || undefined"
+                    @pointerenter="preparePage(itemHref(sub))"
+                    @pointerleave="cancelPagePreparation"
+                    @focus="preparePage(itemHref(sub))"
+                    @blur="cancelPagePreparation"
+                    @click="openItem(sub, $event)"
+                  >
+                    <i :class="sub.icon" aria-hidden="true" />
+                    <span>{{ t(sub.labelKey) }}</span>
+                  </a>
+                </div>
+              </div>
+              <a
+                v-else
+                :href="router.resolve(itemHref(it)).href"
+                :target="it.newTab ? '_blank' : undefined"
+                :rel="it.newTab ? 'noopener' : undefined"
+                class="nav-item"
+                :class="{ active: isActive(it) }"
+                :title="t(it.labelKey)"
+                :aria-label="t(it.labelKey)"
+                :aria-current="currentPath === canonicalPath(it.href) ? 'page' : undefined"
+                :aria-busy="isActive(it) && navigationPending || undefined"
+                @pointerenter="preparePage(itemHref(it))"
+                @pointerleave="cancelPagePreparation"
+                @focus="preparePage(itemHref(it))"
+                @blur="cancelPagePreparation"
+                @click="openItem(it, $event)"
+              >
+                <i :class="it.icon" />
+                <span>{{ t(it.labelKey) }}</span>
+                <em v-if="it.badge" class="nav-badge">{{ it.badge }}</em>
+              </a>
+            </template>
           </div>
         </div>
         <div v-if="visibleGroups.length === 0" class="empty">{{ t('noMenu') }}</div>
@@ -347,6 +448,7 @@ function retryNavigation() {
         <nav v-if="!compactViewport" class="breadcrumbs" :aria-label="t('header.breadcrumbs')">
           <RouterLink to="/boot/dashboard">{{ siteLogoName || t('brand') }}</RouterLink>
           <template v-if="currentGroupLabel"><i class="breadcrumb-group-separator i-mdi-chevron-right" aria-hidden="true" /><span class="breadcrumb-group">{{ currentGroupLabel }}</span></template>
+          <template v-if="currentParentLabel"><i class="breadcrumb-group-separator i-mdi-chevron-right" aria-hidden="true" /><span class="breadcrumb-group">{{ currentParentLabel }}<em v-if="currentParentItem?.badge" class="breadcrumb-badge">{{ currentParentItem.badge }}</em></span></template>
           <i class="i-mdi-chevron-right" aria-hidden="true" /><span aria-current="page">{{ mobilePageTitle }}</span>
         </nav>
         <div class="desktop-search"><HeaderSearch /></div>
@@ -401,7 +503,12 @@ function retryNavigation() {
                 <el-dropdown-item disabled><span class="header-account-summary">{{ userLabel }}<small>{{ shell.cloudName }}</small></span></el-dropdown-item>
                 <el-dropdown-item v-if="user.loadFailed" command="retry" :disabled="user.loading"><i class="i-mdi-refresh" aria-hidden="true" />{{ t('header.retryUser') }}</el-dropdown-item>
                 <el-dropdown-item v-if="compactViewport" divided command="preferences"><i :class="themeIcon" aria-hidden="true" />{{ t('mobileShell.preferences') }}</el-dropdown-item>
-                <el-dropdown-item divided command="auditLogs"><i class="i-mdi-shield-check-outline" aria-hidden="true" />{{ t('header.auditLogs') }}</el-dropdown-item>
+                <el-dropdown-item divided command="securityOnboarding">
+                  <i :class="[onboarding.shieldIcon.value, `rw-shield-${onboarding.postureTone.value}`]" aria-hidden="true" />
+                  <span>{{ t('securitySettings.onboarding.navLabel') }}</span>
+                  <span class="rw-onboard-pill rw-menu-pill" :class="`is-${onboarding.postureTone.value}`">{{ onboarding.completedCount.value }}/{{ onboarding.totalSteps }}</span>
+                </el-dropdown-item>
+                <el-dropdown-item command="auditLogs"><i class="i-mdi-shield-check-outline" aria-hidden="true" />{{ t('header.auditLogs') }}</el-dropdown-item>
                 <el-dropdown-item command="about"><i class="i-mdi-information-outline" aria-hidden="true" />
                   {{ t(compactViewport && headerVersionSnapshot?.needUpdate ? 'headerVersion.updateAvailable' : 'about') }}
                 </el-dropdown-item>
@@ -426,7 +533,7 @@ function retryNavigation() {
         <a v-for="tab in mobileTabs" :key="tab.id" :href="router.resolve(tab.href).href" :class="{ active: activeMobileTab === tab.id }" :aria-current="activeMobileTab === tab.id ? 'page' : undefined" :aria-label="t(tab.labelKey)" @pointerenter="preparePage(tab.href)" @pointerleave="cancelPagePreparation" @focus="preparePage(tab.href)" @blur="cancelPagePreparation" @click="openItem(tab, $event)"><i :class="tab.icon" aria-hidden="true" /><span>{{ t(tab.labelKey) }}</span></a>
       </nav>
     </div>
-    <DefaultUsernameNotice :username="user.username" :ready="!user.loading && !user.loadFailed && !user.signingOut" />
+    <SecurityOnboardingModal :username="user.username" :ready="!user.loading && !user.loadFailed && !user.signingOut" />
     <ThemeDrawer v-model="themeDrawerOpen" />
     <el-dialog v-model="mobilePreferencesOpen" class="mobile-preferences-dialog" :title="t('mobileShell.preferences')" width="min(460px, calc(100vw - 24px))" align-center append-to-body>
       <div class="mobile-preferences">
@@ -604,6 +711,65 @@ function retryNavigation() {
   box-shadow: none;
   font-weight: 600;
 }
+.nav-parent {
+  width: 100%;
+  gap: 8px;
+  border: 0;
+  background: transparent;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.nav-parent:disabled { cursor: default; }
+.nav-parent.is-current { color: var(--text-on-dark); font-weight: 600; }
+.nav-badge {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: var(--r-pill);
+  border: 1px solid color-mix(in srgb, var(--nav-selected-fg) 34%, transparent);
+  background: var(--nav-selected-bg);
+  color: var(--nav-selected-fg);
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+.collapsed .nav-badge { display: none; }
+.nav-parent .nav-chevron {
+  margin-inline-start: auto;
+  font-size: 16px;
+  opacity: 0.72;
+  transform: rotate(-90deg);
+  transition: transform 180ms ease;
+}
+.nav-parent.expanded .nav-chevron { transform: rotate(0); }
+.nav-sublist {
+  margin: 2px 0 4px 19px;
+  padding-left: 10px;
+  border-left: 1px solid color-mix(in srgb, var(--text-on-dark) 16%, transparent);
+}
+.nav-subitem {
+  min-height: 33px;
+  padding: 6px 10px;
+  font-size: var(--font-size-secondary);
+}
+.nav-subitem i { font-size: 16px; }
+.collapsed .nav-sublist {
+  margin: 0;
+  padding-left: 0;
+  border-left: 0;
+}
+.collapsed .nav-subitem {
+  min-height: 36px;
+  padding: 8px 10px;
+}
+.collapsed .nav-subitem i { font-size: 18px; }
 .empty { color: var(--text-on-dark-muted); font-size: var(--font-size-secondary); padding: 12px; }
 .quote {
   margin: 12px 8px;
@@ -699,7 +865,23 @@ function retryNavigation() {
 .header-back-slot :deep(.page-back-button:not(:disabled):hover) { border-color: var(--border-strong); background: var(--bg-hover); }
 .breadcrumbs { display: flex; align-items: center; flex: 1; min-width: 0; gap: 6px; color: var(--text-secondary); font-size: var(--font-size-secondary); }
 .breadcrumbs a { flex: 0 1 auto; max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--brand); text-decoration: none; }
-.breadcrumb-group { white-space: nowrap; }
+.breadcrumb-group { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.breadcrumb-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: var(--r-pill);
+  border: 1px solid color-mix(in srgb, var(--brand) 34%, transparent);
+  background: var(--brand-subtle);
+  color: var(--brand);
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
 .breadcrumbs a:hover { text-decoration: underline; }
 .breadcrumbs a:focus-visible { outline: 2px solid var(--brand); outline-offset: 3px; }
 .breadcrumbs > i { flex: none; font-size: 16px; color: var(--text-muted); }
@@ -768,6 +950,7 @@ function retryNavigation() {
   .nav { min-height: 0; overscroll-behavior: contain; }
   .group-label { min-height: 44px; }
   .nav-item { min-height: 44px; white-space: normal; }
+  .nav-subitem { min-height: 42px; font-size: var(--font-size-body); }
   .nav-item span { max-width: none; }
   .mobile-menu-search { display: flex; flex: none; align-items: center; gap: 8px; min-height: 44px; margin-bottom: 8px; padding: 8px 12px; border: 1px solid color-mix(in srgb, var(--text-on-dark) 25%, transparent); border-radius: var(--r-pill); }
   .mobile-menu-search > i { flex: none; width: 18px; height: 18px; }
@@ -778,16 +961,16 @@ function retryNavigation() {
   .top { height: calc(60px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left)); gap: 8px; box-sizing: border-box; flex-wrap: nowrap; }
   .mobile-heading { display: flex; flex: 1; align-items: center; gap: 6px; min-width: 0; }
   .header-back-slot.is-mobile:has(.page-back-button) { display: inline-flex; padding-right: 0; margin-right: 0; border-right: 0; }
-  .header-back-slot.is-mobile :deep(.page-back-button) { width: 40px; height: 40px; min-height: 40px; padding: 0; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text-secondary); }
+  .header-back-slot.is-mobile :deep(.page-back-button) { width: var(--mobile-icon-btn, 34px); height: var(--mobile-icon-btn, 34px); min-block-size: var(--mobile-icon-btn, 34px); padding: 0; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text-secondary); }
   .header-back-slot.is-mobile :deep(.page-back-button:not(:disabled):hover) { background: var(--bg-hover); color: var(--text-primary); }
   .header-back-slot.is-mobile :deep(.page-back-button > span:not(.back-spinner)) { display: none; }
   .mobile-page-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-primary); font-size: var(--font-size-body); font-weight: 600; }
   .mobile-page-title > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .desktop-search, .desktop-tools { display: none; }
-  .top-right { gap: 8px; flex-wrap: nowrap; }
-  .top .icon-btn, .top :deep(.message-trigger) { width: 44px; height: 44px; }
+  .top-right { gap: 4px; flex-wrap: nowrap; }
+  .top .icon-btn, .top :deep(.message-trigger) { width: 36px; height: 36px; }
   .content { padding: 4px max(12px, env(safe-area-inset-right)) 12px max(12px, env(safe-area-inset-left)); }
-  .user-chip { justify-content: center; width: 44px; height: 44px; padding: 4px; }
+  .user-chip { justify-content: center; width: 36px; height: 36px; padding: 3px; }
   .user-chip > span, .user-chip > i { display: none; }
   .side-user { flex: none; }
   .quote { display: none; }
@@ -820,14 +1003,14 @@ function retryNavigation() {
 .header-account-summary small { display: block; color: var(--text-secondary); font-size: var(--font-size-secondary); }
 
 .mobile-account-menu { max-width: calc(100vw - 24px); }
-.mobile-account-menu .el-dropdown-menu__item { min-height: 44px; white-space: normal; font-size: var(--font-size-body); }
+.mobile-account-menu .el-dropdown-menu__item { min-height: 38px; white-space: normal; font-size: var(--font-size-body); }
 .mobile-preferences-dialog { max-width: calc(100vw - 24px); }
 .mobile-preferences-dialog .el-dialog__body { max-height: calc(100dvh - 160px); overflow-y: auto; overscroll-behavior: contain; }
-.mobile-preferences { display: flex; flex-direction: column; gap: 20px; color: var(--text-primary); font: var(--font-size-body)/1.5 var(--sans); }
+.mobile-preferences { display: flex; flex-direction: column; gap: 16px; color: var(--text-primary); font: var(--font-size-body)/1.5 var(--sans); }
 .mobile-preferences fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
-.mobile-preferences legend { padding: 0; margin-bottom: 10px; color: var(--text-primary); font-weight: 600; }
+.mobile-preferences legend { padding: 0; margin-bottom: 8px; color: var(--text-primary); font-weight: 600; }
 .mobile-preference-options { display: flex; flex-wrap: wrap; gap: 8px; }
-.mobile-preference-options button { display: flex; flex: 1; align-items: center; justify-content: center; gap: 5px; min-height: 44px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-card); color: var(--text-primary); font: var(--font-size-body)/1.4 var(--sans); cursor: pointer; }
+.mobile-preference-options button { display: flex; flex: 1; align-items: center; justify-content: center; gap: 5px; min-height: 38px; padding: 7px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-card); color: var(--text-primary); font: var(--font-size-secondary)/1.4 var(--sans); cursor: pointer; }
 .mobile-preference-options button[aria-pressed='true'] { border-color: var(--brand); background: var(--brand-subtle); }
 .mobile-preference-options button:disabled { opacity: .6; cursor: wait; }
 .mobile-preference-options button:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }

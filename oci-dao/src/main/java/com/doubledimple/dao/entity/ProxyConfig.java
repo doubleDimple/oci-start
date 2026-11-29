@@ -90,6 +90,93 @@ public class ProxyConfig {
     @Column(name = "cache_time")
     private Integer cacheTime;
 
+    // ===== Nginx 站点管理（2026-11）新增列：全部可空，读取时 null 取默认值 =====
+
+    /** PROXY / STATIC / REDIRECT，null 按 PROXY */
+    @Column(name = "site_type", length = 20)
+    private String siteType;
+
+    /** JSON 数组：额外 server_name */
+    @Column(name = "aliases", columnDefinition = "TEXT")
+    private String aliases;
+
+    @Column(name = "target_url", length = 1000)
+    private String targetUrl;
+
+    @Column(name = "host_header", length = 255)
+    private String hostHeader;
+
+    /** JSON 数组：附加 location */
+    @Column(name = "locations", columnDefinition = "TEXT")
+    private String locations;
+
+    /** JSON：负载均衡配置 */
+    @Column(name = "load_balance", columnDefinition = "TEXT")
+    private String loadBalance;
+
+    @Column(name = "static_root", length = 500)
+    private String staticRoot;
+
+    @Column(name = "static_index", length = 255)
+    private String staticIndex;
+
+    @Column(name = "spa_fallback")
+    private Boolean spaFallback;
+
+    @Column(name = "redirect_url", length = 1000)
+    private String redirectUrl;
+
+    @Column(name = "redirect_code")
+    private Integer redirectCode;
+
+    @Column(name = "redirect_keep_path")
+    private Boolean redirectKeepPath;
+
+    @Column(name = "force_https")
+    private Boolean forceHttps;
+
+    @Column(name = "hsts")
+    private Boolean hsts;
+
+    @Column(name = "cf_real_ip")
+    private Boolean cfRealIp;
+
+    @Column(name = "listen_port")
+    private Integer listenPort;
+
+    @Column(name = "https_port")
+    private Integer httpsPort;
+
+    @Column(name = "max_body_size", length = 20)
+    private String maxBodySize;
+
+    @Column(name = "proxy_timeout")
+    private Integer proxyTimeout;
+
+    @Column(name = "extra_config", columnDefinition = "TEXT")
+    private String extraConfig;
+
+    /** JSON 数组：IP / CIDR 白名单 */
+    @Column(name = "ip_allow", columnDefinition = "TEXT")
+    private String ipAllow;
+
+    /** JSON 数组：IP / CIDR 黑名单 */
+    @Column(name = "ip_deny", columnDefinition = "TEXT")
+    private String ipDeny;
+
+    /** JSON：{enabled, realm, users:[{username, hash}]}，hash 为 {SSHA}，不存明文 */
+    @Column(name = "basic_auth", columnDefinition = "TEXT")
+    private String basicAuth;
+
+    @Column(name = "cf_managed")
+    private Boolean cfManaged;
+
+    @Column(name = "cf_proxied")
+    private Boolean cfProxied;
+
+    @Column(name = "cf_zone_id", length = 64)
+    private String cfZoneId;
+
     @Column(name = "create_time")
     private LocalDateTime createTime;
 

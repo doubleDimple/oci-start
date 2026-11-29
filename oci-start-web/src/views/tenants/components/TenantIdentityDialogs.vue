@@ -545,19 +545,19 @@ onBeforeUnmount(() => {
 @media (max-width: 760px) {
   :global(.tenant-identity-dialog .el-dialog__body) { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-bottom: calc(8px + env(safe-area-inset-bottom)); }
   :global(.tenant-social-drawer .el-drawer__header) { padding: 16px 16px 14px; }
-  :global(.tenant-social-drawer .el-drawer__close-btn) { width: 44px; height: 44px; }
+  :global(.tenant-social-drawer .el-drawer__close-btn) { width: var(--mobile-icon-btn, 34px); height: var(--mobile-icon-btn, 34px); }
   :global(.tenant-social-drawer .el-drawer__body) { padding: 14px 16px; }
   .social-toolbar-card { padding: 12px; }
   .social-toolbar-card .actions { width: 100%; }
-  .social-toolbar-card .actions :deep(.el-button:not(.is-link)) { min-height: 44px; flex: 1 1 auto; }
+  .social-toolbar-card .actions :deep(.el-button:not(.is-link)) { min-block-size: var(--mobile-btn-h, 34px); flex: 1 1 auto; }
   .social-editor-card { padding: 14px; }
-  .social-console-link { width: 100%; min-height: 44px; }
-  .social-drawer-footer { padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); }
-  .social-drawer-footer.is-editing { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-  .social-drawer-footer :deep(.el-button) { width: 100%; min-height: 44px; }
+  .social-console-link { width: 100%; min-block-size: var(--mobile-btn-h, 34px); }
+  .social-drawer-footer { padding: 10px 14px calc(10px + env(safe-area-inset-bottom)); }
+  .social-drawer-footer.is-editing { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .social-drawer-footer :deep(.el-button) { width: 100%; min-block-size: var(--mobile-btn-footer-h, 36px); }
   .identity-mobile-list { padding: 0; max-height: 52dvh; overflow-y: auto; overscroll-behavior: contain; }
   .identity-mobile-empty { display: grid; place-items: center; min-height: 88px; margin: 0; color: var(--text-secondary); font-size: var(--font-size-body); }
-  .identity-mobile-list :deep(.el-button) { min-height: 44px; margin-left: 0; }
+  .identity-mobile-list :deep(.el-button) { min-block-size: var(--mobile-btn-h, 34px); margin-left: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
   :global(.tenant-social-drawer .el-drawer__close-btn),

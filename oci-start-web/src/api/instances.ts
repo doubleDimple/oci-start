@@ -139,7 +139,8 @@ export async function getInstanceParent(regionId: string, parents: InstanceTenan
   const region = body.find(value => object(value) && (value.idStr === regionId || value.id === regionId))
   if (!object(region)) return ''
   // The legacy entity's parenId is a numeric Long. Never round an unsafe ID.
-  const parentId = typeof region.parenId === 'string' ? region.parenId
+  const parentId = typeof region.parenIdStr === 'string' && region.parenIdStr ? region.parenIdStr
+    : typeof region.parenId === 'string' ? region.parenId
     : typeof region.parenId === 'number' && Number.isSafeInteger(region.parenId) ? String(region.parenId) : ''
   const byId = parents.find(parent => parent.id === parentId)
   if (byId) return byId.id

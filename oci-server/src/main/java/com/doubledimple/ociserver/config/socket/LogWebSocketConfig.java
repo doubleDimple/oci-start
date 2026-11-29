@@ -19,14 +19,19 @@ import org.springframework.web.socket.config.annotation.WebSocketHandlerRegistry
 public class LogWebSocketConfig implements WebSocketConfigurer {
 
     private final LogWebSocketHandler logWebSocketHandler;
+    private final WebSocketAuthHandshakeInterceptor authHandshakeInterceptor;
 
-    public LogWebSocketConfig(@Qualifier("logWebSocketHandler") LogWebSocketHandler logWebSocketHandler) {
+    public LogWebSocketConfig(
+            @Qualifier("logWebSocketHandler") LogWebSocketHandler logWebSocketHandler,
+            WebSocketAuthHandshakeInterceptor authHandshakeInterceptor) {
         this.logWebSocketHandler = logWebSocketHandler;
+        this.authHandshakeInterceptor = authHandshakeInterceptor;
     }
 
     @Override
     public void registerWebSocketHandlers(WebSocketHandlerRegistry registry) {
         registry.addHandler(logWebSocketHandler, "/log/ws")
+                .addInterceptors(authHandshakeInterceptor)
                 .setAllowedOrigins("*");
     }
 }

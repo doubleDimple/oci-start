@@ -17,10 +17,18 @@ const active = ref(0)
 const results = computed(() => {
   const query = shell.menuQuery.trim().toLowerCase()
   if (!query) return []
-  return MENU.flatMap(group => group.children
-    .filter(item => (!item.cloudTypes || item.cloudTypes.includes(shell.cloudType)) &&
-      `${t(item.labelKey)} ${t(group.labelKey)} ${item.href}`.toLowerCase().includes(query))
-    .map(item => ({ ...item, group: t(group.labelKey) })))
+  return MENU.flatMap(group => group.children.flatMap(item => {
+    if (item.cloudTypes && !item.cloudTypes.includes(shell.cloudType)) return []
+    if (item.children?.length) {
+      return item.children
+        .filter(sub => (!sub.cloudTypes || sub.cloudTypes.includes(shell.cloudType)) &&
+          `${t(sub.labelKey)} ${t(item.labelKey)} ${t(group.labelKey)} ${sub.href}`.toLowerCase().includes(query))
+        .map(sub => ({ ...sub, badge: sub.badge || item.badge, group: `${t(group.labelKey)} · ${t(item.labelKey)}` }))
+    }
+    return `${t(item.labelKey)} ${t(group.labelKey)} ${item.href}`.toLowerCase().includes(query)
+      ? [{ ...item, group: t(group.labelKey) }]
+      : []
+  }))
 })
 const showResults = computed(() => expanded.value && !!shell.menuQuery.trim())
 const { prepare: preparePage, cancelIntent: cancelPagePreparation } = useRoutePreload()
@@ -112,7 +120,7 @@ onBeforeUnmount(() => {
           <li v-for="(item, index) in results" :id="`header-result-${index}`" :key="item.id" role="option" :aria-selected="active === index"
             @pointermove="active = index" @mousedown.prevent @click="open(item)">
             <i :class="item.icon" aria-hidden="true" />
-            <span>{{ t(item.labelKey) }}<small>{{ item.group }}</small></span>
+            <span><span class="result-title">{{ t(item.labelKey) }}<em v-if="item.badge" class="result-badge">{{ item.badge }}</em></span><small>{{ item.group }}</small></span>
             <i v-if="item.newTab" class="i-mdi-open-in-new" role="img" :aria-label="t('header.newTab')" />
             <i v-else class="i-mdi-arrow-top-left" aria-hidden="true" />
           </li>
@@ -143,6 +151,23 @@ li { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-ra
 li[aria-selected="true"] { background: var(--bg-hover); }
 li > i:first-child { font-size: 18px; color: var(--brand); flex-shrink: 0; }
 li > span { flex: 1; min-width: 0; }
+.result-title { display: inline-flex; align-items: center; gap: 6px; }
+.result-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: var(--r-pill);
+  border: 1px solid color-mix(in srgb, var(--brand) 34%, transparent);
+  background: var(--brand-subtle);
+  color: var(--brand);
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
 li small { display: block; font-size: var(--font-size-secondary); color: var(--text-secondary); }
 li > i:last-child { color: var(--text-muted); flex-shrink: 0; }
 .search-results-enter-active, .search-results-leave-active { transition: opacity 140ms ease, transform 180ms cubic-bezier(.22,1,.36,1); }

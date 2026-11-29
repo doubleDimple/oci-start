@@ -181,10 +181,10 @@ onBeforeUnmount(() => {
 .network-drawer-footer :deep(.el-button + .el-button) { margin-left: 0; }
 @media (max-width: 760px) {
   :global(.instance-network-drawer .el-drawer__header) { padding: 16px 16px 14px; }
-  :global(.instance-network-drawer .el-drawer__close-btn) { width: 44px; height: 44px; }
+  :global(.instance-network-drawer .el-drawer__close-btn) { width: var(--mobile-icon-btn, 34px); height: var(--mobile-icon-btn, 34px); }
   :global(.instance-network-drawer .el-drawer__body) { padding: 14px 16px; }
-  .network-drawer-footer { display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); gap: 10px; padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); }
-  .network-drawer-footer :deep(button) { width: 100%; min-height: 44px; margin-left: 0; }
+  .network-drawer-footer { display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); gap: 8px; padding: 10px 14px calc(10px + env(safe-area-inset-bottom)); }
+  .network-drawer-footer :deep(button) { width: 100%; min-block-size: var(--mobile-btn-footer-h, 36px); margin-left: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
   :global(.instance-network-drawer .el-drawer__close-btn) { transition: none; }

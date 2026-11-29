@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { theme, themeMode, setTheme, type ThemePreference } from '@/composables/useTheme'
+import { uiSkin, isRedwoodSkin, setUiSkin, type UiSkinId } from '@/composables/useUiSkin'
 import {
   chrome,
   CONTENT_PRESETS,
@@ -41,6 +42,12 @@ const modeOptions: { key: ThemePreference; labelKey: string; icon: string }[] = 
 
 function onSelectMode(mode: ThemePreference) {
   setTheme(mode)
+}
+
+function onSelectSkin(skin: UiSkinId) {
+  if (uiSkin.value === skin) return
+  setUiSkin(skin)
+  ElMessage.success(t(skin === 'oci-redwood' ? 'redwood.skinSwitchedRedwood' : 'redwood.skinSwitchedDefault'))
 }
 
 function onSelectSidebar(item: SidebarTheme) {
@@ -93,6 +100,55 @@ function onReset() {
     </template>
 
     <div class="drawer-body">
+      <!-- Section 0: UI Skin Hot-Switcher (Default UI #1 vs OCI Redwood UI #2) -->
+      <section class="config-section">
+        <div class="section-title-wrap">
+          <i class="i-mdi-layers-outline section-icon" />
+          <h4 class="section-title">{{ t('redwood.skinSectionTitle') }}</h4>
+        </div>
+        <div class="skin-grid">
+          <button
+            type="button"
+            class="skin-card"
+            :class="{ active: uiSkin === 'oci-redwood' }"
+            :aria-pressed="uiSkin === 'oci-redwood'"
+            @click="onSelectSkin('oci-redwood')"
+          >
+            <div class="skin-mock skin-mock-redwood" aria-hidden="true">
+              <span class="skin-mock-rw-top" />
+              <span class="skin-mock-rw-body">
+                <span class="skin-mock-rw-rail" />
+                <span class="skin-mock-rw-stage" />
+              </span>
+            </div>
+            <div class="skin-foot">
+              <strong>{{ t('redwood.skinRedwoodName') }}</strong>
+              <i v-if="uiSkin === 'oci-redwood'" class="i-mdi-check check-badge" aria-hidden="true" />
+            </div>
+          </button>
+
+          <button
+            type="button"
+            class="skin-card"
+            :class="{ active: uiSkin === 'default' }"
+            :aria-pressed="uiSkin === 'default'"
+            @click="onSelectSkin('default')"
+          >
+            <div class="skin-mock skin-mock-default" aria-hidden="true">
+              <span class="skin-mock-side" />
+              <span class="skin-mock-main">
+                <span class="skin-mock-bar" />
+                <span class="skin-mock-card" />
+              </span>
+            </div>
+            <div class="skin-foot">
+              <strong>{{ t('redwood.skinDefaultName') }}</strong>
+              <i v-if="uiSkin === 'default'" class="i-mdi-check check-badge" aria-hidden="true" />
+            </div>
+          </button>
+        </div>
+      </section>
+
       <!-- Section 1: Appearance Mode -->
       <section class="config-section">
         <div class="section-title-wrap">
@@ -116,8 +172,13 @@ function onReset() {
         </div>
       </section>
 
-      <!-- Section 2: Sidebar Theme -->
-      <section class="config-section">
+      <div v-if="isRedwoodSkin" class="redwood-skin-note">
+        <i class="i-mdi-information-outline" aria-hidden="true" />
+        <span>{{ t('redwood.redwoodChromeNotice') }}</span>
+      </div>
+
+      <!-- Section 2: Sidebar Theme (UI #1 only) -->
+      <section v-if="!isRedwoodSkin" class="config-section">
         <div class="section-title-wrap">
           <i class="i-mdi-dock-left section-icon" />
           <h4 class="section-title">{{ t('chrome.sidebarTitle') }}</h4>
@@ -148,8 +209,8 @@ function onReset() {
         </div>
       </section>
 
-      <!-- Section 3: Content Area & Card Surfaces (Core) -->
-      <section class="config-section">
+      <!-- Section 3: Content Area & Card Surfaces (Core, UI #1 only) -->
+      <section v-if="!isRedwoodSkin" class="config-section">
         <div class="section-title-wrap">
           <i class="i-mdi-view-dashboard-variant-outline section-icon" />
           <div>
@@ -230,10 +291,11 @@ function onReset() {
 
     <template #footer>
       <div class="drawer-footer">
-        <button type="button" class="btn-reset" @click="onReset">
+        <button v-if="!isRedwoodSkin" type="button" class="btn-reset" @click="onReset">
           <i class="i-mdi-restore" />
           <span>{{ t('chrome.reset') }}</span>
         </button>
+        <span v-else />
         <button type="button" class="btn-done" @click="visible = false">
           {{ t('common.done', '完成') }}
         </button>
@@ -624,5 +686,125 @@ function onReset() {
 }
 .btn-done:hover {
   background: var(--brand-solid-hover);
+}
+
+/* UI Skin switcher cards */
+.skin-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+.skin-card {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  border: 1.5px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--bg-card);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+.skin-card:hover {
+  border-color: var(--border-strong);
+}
+.skin-card.active {
+  border-color: var(--brand);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--brand) 22%, transparent);
+}
+.skin-mock {
+  height: 62px;
+  display: flex;
+}
+.skin-mock-default {
+  gap: 5px;
+  padding: 6px;
+  background: #f4f5f7;
+}
+.skin-mock-side {
+  width: 18px;
+  border-radius: 4px;
+  background: #18181b;
+}
+.skin-mock-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.skin-mock-bar {
+  height: 7px;
+  border-radius: 3px;
+  background: #ffffff;
+}
+.skin-mock-card {
+  flex: 1;
+  border-radius: 6px;
+  background: #ffffff;
+  border: 1px solid #d5d7dc;
+}
+.skin-mock-redwood {
+  flex-direction: column;
+  background: #f5f4f2;
+}
+.skin-mock-rw-top {
+  height: 12px;
+  background: #312d2a;
+}
+.skin-mock-rw-body {
+  flex: 1;
+  display: flex;
+  gap: 4px;
+  padding: 5px;
+}
+.skin-mock-rw-rail {
+  width: 20px;
+  background: #ffffff;
+  border: 1px solid #dfddd9;
+  border-radius: 2px;
+}
+.skin-mock-rw-stage {
+  flex: 1;
+  background: #ffffff;
+  border: 1px solid #dfddd9;
+  border-radius: 2px;
+}
+.skin-foot {
+  padding: 9px 11px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.skin-foot strong {
+  font-size: var(--font-size-secondary);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.skin-foot .check-badge {
+  font-size: 16px;
+  color: var(--brand);
+}
+.redwood-skin-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-card-subtle);
+  color: var(--text-secondary);
+  font-size: var(--font-size-secondary);
+  line-height: 1.45;
+}
+.redwood-skin-note i {
+  font-size: 17px;
+  color: var(--brand);
+  flex-shrink: 0;
+  margin-top: 1px;
 }
 </style>

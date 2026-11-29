@@ -481,12 +481,12 @@ onBeforeUnmount(() => {
   :global(.tenant-quota-drawer .el-drawer__footer) { padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); }
   .quota-filter-card { padding: 12px; }
   .quota-filter-card .query-filters { flex-direction: column; align-items: stretch; }
-  .quota-filter-card .filter-submit :deep(.el-button), .quota-drawer-footer :deep(.el-button) { width: 100%; min-height: 44px; }
+  .quota-filter-card .filter-submit :deep(.el-button), .quota-drawer-footer :deep(.el-button) { width: 100%; min-block-size: var(--mobile-btn-footer-h, 36px); }
   .resource-body, .query-filters, .filter-grow { min-width: 0; }
   .resource-results { min-height: 100px; }
   .resource-mobile-list { padding: 0; max-height: 52dvh; overflow-y: auto; overscroll-behavior: contain; }
   .resource-mobile-empty { display: grid; place-items: center; min-height: 88px; margin: 0; color: var(--text-secondary); font-size: var(--font-size-body); }
-  .resource-mobile-list :deep(.el-button) { min-height: 44px; height: auto; max-width: 100%; white-space: normal; }
+  .resource-mobile-list :deep(.el-button) { min-block-size: var(--mobile-btn-h, 34px); height: auto; max-width: 100%; white-space: normal; }
   .result-caption { margin-bottom: 12px; overflow-wrap: anywhere; }
   .editor-actions { flex-wrap: wrap; }
 }

@@ -25,11 +25,37 @@ export function hasTenantPermission(tenant: PermissionSubject, permission: Tenan
   } catch { return false }
 }
 
+function decodeLargeIntegers(raw: unknown): unknown {
+  if (typeof raw !== 'string' || !raw.trim()) return raw
+  try {
+    return JSON.parse(
+      raw.replace(
+        /"(?:\\.|[^"\\])*"|(-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?)/g,
+        (token: string, number?: string) => (number && /^-?\d{16,}$/.test(number) ? JSON.stringify(number) : token),
+      ),
+    )
+  } catch {
+    return raw
+  }
+}
+
 export async function loadTenantPermissionContext(id: string, signal?: AbortSignal): Promise<TenantRow> {
-  const rows = await tenantGet<TenantRow[]>('/tenants/regionList/json', { tenantId: id }, { signal })
+  const rows = await tenantGet<TenantRow[]>(
+    '/tenants/regionList/json',
+    { tenantId: id },
+    { signal, transformResponse: [decodeLargeIntegers] },
+  )
   const row = Array.isArray(rows) ? rows.find(value => String(value.idStr || value.id) === id) : undefined
   if (!row) throw new Error('无法读取租户权限 / Unable to read tenant permissions')
-  return { ...row, id }
+  const safeParenId =
+    typeof row.parenIdStr === 'string' && row.parenIdStr
+      ? row.parenIdStr
+      : typeof row.parenId === 'string'
+        ? row.parenId
+        : typeof row.parenId === 'number' && Number.isSafeInteger(row.parenId)
+          ? String(row.parenId)
+          : undefined
+  return { ...row, id, ...(safeParenId !== undefined ? { parenId: safeParenId, parenIdStr: safeParenId } : {}) }
 }
 
 export async function loadInstancePermissionContext(instanceId: string, signal?: AbortSignal): Promise<TenantRow> {

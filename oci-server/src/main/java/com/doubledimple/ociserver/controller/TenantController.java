@@ -7,6 +7,7 @@ import com.doubledimple.ociserver.config.context.UserContext;
 import com.doubledimple.ociserver.config.exception.OciExceptionFactory;
 import com.doubledimple.ociserver.pojo.dto.TenantTransferRequest;
 import com.doubledimple.ociserver.pojo.request.AuditLogRequest;
+import com.doubledimple.ociserver.pojo.request.DeleteOciUserApiKeyRequest;
 import com.doubledimple.ociserver.pojo.request.DeleteOciUserRequest;
 import com.doubledimple.ociserver.pojo.request.ImageInfoReq;
 import com.doubledimple.ociserver.pojo.request.ResetOciPassRequest;
@@ -33,6 +34,7 @@ import com.doubledimple.ociserver.pojo.response.TenantResp;
 import com.doubledimple.ociserver.pojo.response.TrafficAlertResponse;
 import com.doubledimple.ociserver.pojo.response.UserRes;
 import com.doubledimple.ociserver.service.BootInstanceService;
+import com.doubledimple.ociserver.service.OciUserApiKeyService;
 import com.doubledimple.ociserver.service.SecurityRuleService;
 import com.doubledimple.ociserver.service.TenantService;
 import com.doubledimple.ociserver.service.TrafficAlertService;
@@ -82,6 +84,9 @@ public class TenantController extends BaseController{
 
     @Resource
     private TenantService tenantService;
+
+    @Resource
+    private OciUserApiKeyService ociUserApiKeyService;
 
     @Resource
     private BootInstanceService bootInstanceService;
@@ -373,10 +378,25 @@ public class TenantController extends BaseController{
     public ApiResponse saveBootInstance(@ModelAttribute BootInstance bootInstance) {
         try {
             bootInstanceService.saveBootInstance(bootInstance);
+        } catch (IllegalArgumentException e) {
+            return ApiResponse.error(e.getMessage());
         } catch (Exception e) {
             return OciExceptionFactory.buildException(e);
         }
         return ApiResponse.success("实例创建成功");
+    }
+
+    @GetMapping("/boot/volumeQuota")
+    @ResponseBody
+    public ApiResponse getBootVolumeQuota(@RequestParam String tenantId) {
+        try {
+            return ApiResponse.success(bootInstanceService.getBootVolumeQuota(tenantId));
+        } catch (IllegalArgumentException e) {
+            return ApiResponse.error(e.getMessage());
+        } catch (Exception e) {
+            log.warn("查询引导卷容量配额失败, tenantId={}: {}", tenantId, e.getMessage());
+            return ApiResponse.error("查询引导卷容量配额失败");
+        }
     }
 
     //获取租户下的系统镜像
@@ -627,6 +647,26 @@ public class TenantController extends BaseController{
     @ResponseBody
     public ApiResponse deleteUser(@RequestBody @Valid DeleteOciUserRequest request) {
         return tenantService.deleteUser(request);
+    }
+
+    /**
+     * 查询指定 OCI 用户的 API 密钥列表
+     */
+    @GetMapping("/oracle-users/api-keys")
+    @ResponseBody
+    public ApiResponse listUserApiKeys(@RequestParam String tenantId,
+                                       @RequestParam String userId) {
+        return ociUserApiKeyService.listUserApiKeys(tenantId, userId);
+    }
+
+    /**
+     * 删除指定 OCI 用户的非当前活跃 API 密钥
+     */
+    @PostMapping("/oracle-users/api-keys/delete")
+    @ResponseBody
+    @AuditLog(title = "删除 OCI 用户 API Key", saveResponse = false)
+    public ApiResponse deleteUserApiKey(@RequestBody @Valid DeleteOciUserApiKeyRequest request) {
+        return ociUserApiKeyService.deleteUserApiKey(request);
     }
 
     /**

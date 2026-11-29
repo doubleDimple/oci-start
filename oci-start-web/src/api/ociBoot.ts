@@ -3,6 +3,25 @@ import { i18n } from '@/i18n'
 import { tenantGet, tenantPost } from './tenant'
 
 export type BootArchitecture = 'ARM' | 'AMD' | 'ARM_PAID_A2' | 'AMD_PAID_E3' | 'AMD_PAID_E4' | 'AMD_PAID_E5'
+export type BootAccountPlan = 'FREE_TIER' | 'PAID' | 'TRIAL' | 'MULTI_REGION' | 'UNKNOWN'
+
+export const MIN_BOOT_VOLUME_GB = 47
+export const MAX_BOOT_VOLUME_GB = 32768
+export const FREE_TIER_BOOT_VOLUME_LIMIT_GB = 200
+
+export interface BootVolumeQuota {
+  tenantId: string
+  accountPlan: BootAccountPlan
+  freeTier: boolean
+  minBootVolumeGb: number
+  maxBootVolumeGb: number
+  freeTierTotalLimitGb: number
+  usedBootVolumeGb: number
+  remainingFreeGb: number | null
+  activeVolumeCount: number
+  source: 'cloud' | 'local'
+  cloudChecked: boolean
+}
 
 export interface BootRegion {
   id: string
@@ -155,10 +174,54 @@ function validDayGap(value: unknown): value is string {
   return start >= 0 && start <= 23 && end >= 1 && end <= 24 && start < end
 }
 
+function nonNegativeSafeInt(value: unknown): number {
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) return value
+  if (typeof value === 'string' && /^(0|[1-9]\d*)$/.test(value)) {
+    const parsed = Number(value)
+    if (Number.isSafeInteger(parsed)) return parsed
+  }
+  throw new BootValidationError('ociBoot.invalidResponse')
+}
+
+export async function getBootVolumeQuota(tenantId: string, signal?: AbortSignal): Promise<BootVolumeQuota> {
+  requireTenantId(tenantId)
+  const body = successfulBody(await tenantGet<unknown>('/tenants/boot/volumeQuota', { tenantId }, { signal }))
+  if (!isObject(body.data)) throw new BootValidationError('ociBoot.invalidResponse')
+  const raw = body.data
+  const rawPlan = typeof raw.accountPlan === 'string' ? raw.accountPlan.toUpperCase() : 'UNKNOWN'
+  const accountPlan: BootAccountPlan =
+    rawPlan === 'FREE_TIER' || rawPlan === 'PAID' || rawPlan === 'TRIAL' || rawPlan === 'MULTI_REGION'
+      ? rawPlan
+      : 'UNKNOWN'
+  const freeTier = raw.freeTier === true || accountPlan === 'FREE_TIER'
+  const usedBootVolumeGb = nonNegativeSafeInt(raw.usedBootVolumeGb ?? 0)
+  const freeTierTotalLimitGb = nonNegativeSafeInt(raw.freeTierTotalLimitGb ?? FREE_TIER_BOOT_VOLUME_LIMIT_GB)
+  const minBootVolumeGb = Math.max(MIN_BOOT_VOLUME_GB, nonNegativeSafeInt(raw.minBootVolumeGb ?? MIN_BOOT_VOLUME_GB))
+  const maxBootVolumeGb = nonNegativeSafeInt(raw.maxBootVolumeGb ?? (freeTier ? freeTierTotalLimitGb : MAX_BOOT_VOLUME_GB))
+  const remainingFreeGb = freeTier
+    ? (raw.remainingFreeGb == null ? Math.max(0, freeTierTotalLimitGb - usedBootVolumeGb) : nonNegativeSafeInt(raw.remainingFreeGb))
+    : null
+  return {
+    tenantId: isBootTenantId(raw.tenantId) ? raw.tenantId : tenantId,
+    accountPlan,
+    freeTier,
+    minBootVolumeGb,
+    maxBootVolumeGb,
+    freeTierTotalLimitGb,
+    usedBootVolumeGb,
+    remainingFreeGb,
+    activeVolumeCount: nonNegativeSafeInt(raw.activeVolumeCount ?? 0),
+    source: raw.source === 'cloud' ? 'cloud' : 'local',
+    cloudChecked: raw.cloudChecked === true,
+  }
+}
+
 export async function saveBootTask(input: BootTaskInput, signal?: AbortSignal): Promise<void> {
   requireTenantId(input.tenantId)
   if (
     ![input.ocpu, input.memory, input.disk, input.loopTime].every(positiveJavaInt)
+    || input.disk < MIN_BOOT_VOLUME_GB
+    || input.disk > MAX_BOOT_VOLUME_GB
     || !positiveJavaInt(input.instanceCount)
     || input.instanceCount > 100
     || !isArchitecture(input.architecture)

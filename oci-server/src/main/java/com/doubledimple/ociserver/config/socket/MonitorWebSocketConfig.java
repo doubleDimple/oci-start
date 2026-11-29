@@ -21,9 +21,13 @@ public class MonitorWebSocketConfig implements WebSocketConfigurer {
     @Resource
     private MonitorWebSocketHandler monitorWebSocketHandler;
 
+    @Resource
+    private WebSocketAuthHandshakeInterceptor authHandshakeInterceptor;
+
     @Override
     public void registerWebSocketHandlers(WebSocketHandlerRegistry registry) {
         registry.addHandler(monitorWebSocketHandler, "/ws/monitor")
+                .addInterceptors(authHandshakeInterceptor)
                 .setAllowedOrigins("*");
     }
 }

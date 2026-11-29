@@ -60,8 +60,18 @@ public class TenantTableExportHandler implements TableExportHandler {
             BasicFileAttributes after = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
             if (!after.isRegularFile() || before.size() != after.size() || !before.lastModifiedTime().equals(after.lastModifiedTime())
                     || !Objects.equals(before.fileKey(), after.fileKey())) throw new IllegalStateException();
+            byte[] rawBytes = contents.toByteArray();
+            if (com.doubledimple.ocicommon.vault.VaultCrypto.hasMagicHeader(rawBytes)) {
+                byte[] fileKey = com.doubledimple.ocicommon.vault.VaultKeyHolder.copyFileKey();
+                if (fileKey == null) throw new IllegalStateException();
+                try {
+                    rawBytes = com.doubledimple.ocicommon.vault.VaultCrypto.decryptFileBytes(rawBytes, fileKey);
+                } finally {
+                    com.doubledimple.ocicommon.vault.VaultCrypto.wipe(fileKey);
+                }
+            }
             String content = StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
-                    .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(contents.toByteArray())).toString();
+                    .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(rawBytes)).toString();
             if (content.trim().isEmpty()) throw new IllegalStateException();
             return content;
         } catch (Exception failure) {
@@ -120,7 +130,17 @@ public class TenantTableExportHandler implements TableExportHandler {
                         else if (status == STATUS_UNKNOWN) log.warn("导入事务结果未知，保留本次密钥文件待核对");
                     }
                 });
-                ByteBuffer bytes = ByteBuffer.wrap(content.getBytes(StandardCharsets.UTF_8));
+                byte[] payloadBytes = content.getBytes(StandardCharsets.UTF_8);
+                if (com.doubledimple.ocicommon.vault.VaultKeyHolder.isEnabled()) {
+                    byte[] fileKey = com.doubledimple.ocicommon.vault.VaultKeyHolder.copyFileKey();
+                    if (fileKey == null) throw new IllegalStateException();
+                    try {
+                        payloadBytes = com.doubledimple.ocicommon.vault.VaultCrypto.encryptFileBytes(payloadBytes, fileKey);
+                    } finally {
+                        com.doubledimple.ocicommon.vault.VaultCrypto.wipe(fileKey);
+                    }
+                }
+                ByteBuffer bytes = ByteBuffer.wrap(payloadBytes);
                 while (bytes.hasRemaining()) channel.write(bytes);
             }
             rowData.put(COL_KEY_FILE, candidate.toString());

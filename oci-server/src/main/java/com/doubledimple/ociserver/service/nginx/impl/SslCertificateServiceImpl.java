@@ -1,945 +1,1160 @@
 package com.doubledimple.ociserver.service.nginx.impl;
 
+import com.doubledimple.dao.entity.ProxyConfig;
 import com.doubledimple.dao.entity.SslCertificate;
+import com.doubledimple.dao.entity.SystemConfig;
 import com.doubledimple.dao.repository.ProxyConfigRepository;
 import com.doubledimple.dao.repository.SslCertificateRepository;
-import com.doubledimple.ociserver.pojo.request.nginx.CertificateDTO;
-import com.doubledimple.ociserver.pojo.request.nginx.SslCertificateRequestDto;
-import com.doubledimple.ocicommon.param.ApiResponse;
-import com.doubledimple.ociserver.service.nginx.NginxConfigService;
+import com.doubledimple.dao.repository.SystemConfigRepository;
+import com.doubledimple.ociserver.pojo.request.nginx.AcmeSettingsRequest;
+import com.doubledimple.ociserver.pojo.request.nginx.CertificateIssueRequest;
+import com.doubledimple.ociserver.pojo.request.nginx.CertificateUploadRequest;
+import com.doubledimple.ociserver.service.nginx.CloudflareEdgeClient;
+import com.doubledimple.ociserver.service.nginx.NginxManager;
+import com.doubledimple.ociserver.service.nginx.NginxSiteMapper;
 import com.doubledimple.ociserver.service.nginx.ProxyConfigService;
 import com.doubledimple.ociserver.service.nginx.SslCertificateService;
-import com.doubledimple.ociserver.third.dns.CloudflareService;
-import lombok.RequiredArgsConstructor;
+import com.doubledimple.ociserver.service.nginx.model.CertificateView;
+import com.doubledimple.ociserver.service.nginx.support.DomainMatcher;
+import com.doubledimple.ociserver.service.nginx.support.NginxTimes;
+import com.doubledimple.ociserver.service.nginx.support.NginxValidation;
+import com.doubledimple.ociserver.service.nginx.task.NginxTask;
+import com.doubledimple.ociserver.service.nginx.task.NginxTaskRegistry;
 import lombok.extern.slf4j.Slf4j;
-import org.shredzone.acme4j.*;
+import org.bouncycastle.asn1.pkcs.PrivateKeyInfo;
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
+import org.bouncycastle.openssl.PEMKeyPair;
+import org.bouncycastle.openssl.PEMParser;
+import org.bouncycastle.openssl.jcajce.JcaPEMKeyConverter;
+import org.shredzone.acme4j.Account;
+import org.shredzone.acme4j.AccountBuilder;
+import org.shredzone.acme4j.Authorization;
+import org.shredzone.acme4j.Certificate;
+import org.shredzone.acme4j.Order;
+import org.shredzone.acme4j.Session;
+import org.shredzone.acme4j.Status;
 import org.shredzone.acme4j.challenge.Dns01Challenge;
 import org.shredzone.acme4j.exception.AcmeException;
 import org.shredzone.acme4j.util.CSRBuilder;
 import org.shredzone.acme4j.util.KeyPairUtils;
-import org.springframework.beans.BeanUtils;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Lazy;
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.Pageable;
-import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import javax.annotation.PostConstruct;
 import javax.annotation.Resource;
-import java.io.*;
+import javax.naming.Context;
+import javax.naming.directory.Attribute;
+import javax.naming.directory.Attributes;
+import javax.naming.directory.DirContext;
+import javax.naming.directory.InitialDirContext;
+import javax.naming.ldap.LdapName;
+import javax.naming.ldap.Rdn;
+import javax.security.auth.x500.X500Principal;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileReader;
+import java.io.FileWriter;
+import java.io.IOException;
+import java.io.StringReader;
+import java.io.StringWriter;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.security.KeyPair;
+import java.security.PrivateKey;
+import java.security.SecureRandom;
+import java.security.Security;
+import java.security.Signature;
 import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.Hashtable;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
-import java.util.concurrent.CompletableFuture;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Consumer;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
 /**
- * SSL证书服务实现类 - 使用ACME4J和CloudflareService
+ * SSL 证书管理服务：
+ * - Let's Encrypt DNS-01（多域名 + 通配符，基于 Cloudflare DNS，多 TXT 批量写入后统一校验与清理）
+ * - Cloudflare Origin CA（15 年，EC256 / RSA2048）
+ * - 手动上传 PEM（解析 SAN / 颁发者 / 有效期，私钥签名验签配对检查）
+ * - 自动续期（仅 LE，剩余 <30 天，按证书/域名去重不自锁，续期后自动部署到引用站点）
  */
 @Slf4j
 @Service
 public class SslCertificateServiceImpl implements SslCertificateService {
 
+    private static final String LETS_ENCRYPT_URL = "acme://letsencrypt.org";
+    private static final String LETS_ENCRYPT_STAGING_URL = "acme://letsencrypt.org/staging";
+    private static final String CFG_ACME_EMAIL = "ssl.acme.email";
+    private static final String CFG_ACME_STAGING = "ssl.acme.staging";
+
+    private static final String[][] CERT_STEPS = new String[][]{
+            {"order", "创建证书订单"},
+            {"challenge", "写入 DNS 验证记录"},
+            {"propagation", "等待 DNS 传播"},
+            {"validate", "ACME 域名校验"},
+            {"finalize", "签发证书"},
+            {"deploy", "保存并部署"}
+    };
+
+    static {
+        if (Security.getProvider(BouncyCastleProvider.PROVIDER_NAME) == null) {
+            Security.addProvider(new BouncyCastleProvider());
+        }
+    }
+
     @Resource
-    SslCertificateRepository sslCertificateRepository;
+    private SslCertificateRepository sslCertificateRepository;
 
     @Resource
     private ProxyConfigRepository proxyConfigRepository;
 
     @Resource
+    private SystemConfigRepository systemConfigRepository;
+
+    @Resource
+    private CloudflareEdgeClient cloudflareEdgeClient;
+
+    @Resource
+    private NginxTaskRegistry taskRegistry;
+
+    @Resource
+    @Lazy
+    private NginxManager nginxManager;
+
+    @Resource
     @Lazy
     private ProxyConfigService proxyConfigService;
 
-    @Resource
-    private CloudflareService cloudflareService;
-
-    @Resource
-    @Lazy
-    NginxConfigService nginxConfigService;
-
-    @Resource
-    private ApplicationContext applicationContext;
-
-    /** 经 Spring 代理调用 @Async，避免同类自调用导致异步失效 */
-    private SslCertificateServiceImpl self() {
-        return applicationContext.getBean(SslCertificateServiceImpl.class);
-    }
-
-    @Value("${baseFile.filePath}")
+    @Value("${baseFile.filePath:./data/upload/}")
     private String basePath;
 
     @Value("${ssl.staging:false}")
-    private boolean useStaging;
+    private boolean defaultStaging;
 
-    private String certPath = "cert";
+    /** 正在申请/续期中的证书 ID -> taskId */
+    private final ConcurrentHashMap<Long, String> activeCertTasks = new ConcurrentHashMap<Long, String>();
+    /** 正在申请/续期中的域名集合（替代旧版跨线程持锁，避免死锁） */
+    private final Set<String> inFlightDomains = Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
 
-    /**
-     * 旧版本是 JVM 全局 AtomicBoolean —— 申请一张证书会卡住所有人最长 16 分钟。
-     * 改成按 domain 加锁,不同域名互不干扰。
-     */
-    private final ConcurrentHashMap<String, ReentrantLock> domainLocks = new ConcurrentHashMap<>();
-
-    private ReentrantLock lockForDomain(String domain) {
-        return domainLocks.computeIfAbsent(domain, k -> new ReentrantLock());
-    }
-
-    // Let's Encrypt URLs
-    private static final String LETS_ENCRYPT_URL = "acme://letsencrypt.org";
-    private static final String LETS_ENCRYPT_STAGING_URL = "acme://letsencrypt.org/staging";
+    private Path certBaseDir;
 
     @PostConstruct
     public void init() {
-        // 确保证书存储目录存在
-        String fullCertPath = basePath+ certPath;
-        File certDir = new File(fullCertPath);
-        if (!certDir.exists()) {
-            boolean created = certDir.mkdirs();
-            if (!created) {
-                log.warn("无法创建证书存储目录: {}", fullCertPath);
-            }
+        certBaseDir = Paths.get(basePath).toAbsolutePath().normalize().resolve("cert");
+        try {
+            Files.createDirectories(certBaseDir);
+        } catch (IOException e) {
+            log.warn("无法创建证书目录 {}: {}", certBaseDir, e.getMessage());
         }
-
-        log.debug("ACME4J SSL证书服务初始化完成，证书存储路径: {}, 环境: {}",
-                fullCertPath, useStaging ? "Staging" : "Production");
     }
 
     @Override
-    @Transactional
-    public SslCertificate requestCertificate(SslCertificateRequestDto dto) {
-        // 检查现有证书
-        Optional<SslCertificate> existingCert = sslCertificateRepository.findByDomain(dto.getDomain());
-        if (existingCert.isPresent() && existingCert.get().getStatus() == SslCertificate.CertificateStatus.VALID) {
-            log.info("域名已有有效证书，直接返回: {}", dto.getDomain());
-            return existingCert.get();
-        }
-        if (existingCert.isPresent() && existingCert.get().getStatus() == SslCertificate.CertificateStatus.PENDING) {
-            log.info("域名已有正在申请中的证书,复用记录: {}", dto.getDomain());
-            return existingCert.get();
-        }
-
-        // 按 domain 加锁,不再 JVM 全局串行
-        ReentrantLock lock = lockForDomain(dto.getDomain());
-        if (!lock.tryLock()) {
-            throw new RuntimeException("该域名正在申请证书,请稍候再试: " + dto.getDomain());
-        }
-        try {
-            return doRequestCertificate(dto, existingCert.orElse(null));
-        } finally {
-            lock.unlock();
-        }
-    }
-
-    private SslCertificate doRequestCertificate(SslCertificateRequestDto dto, SslCertificate existingCertOrNull) {
-
-        // 只支持Let's Encrypt证书
-        if (!"LETS_ENCRYPT".equals(dto.getCertificateType())) {
-            throw new RuntimeException("只支持Let's Encrypt证书申请");
-        }
-
-        // 验证DNS服务商配置
-        String dnsProvider = dto.getDnsProvider() != null ? dto.getDnsProvider() : "cf";
-        validateDnsProviderConfig(dnsProvider);
-
-        // 创建证书记录
-        SslCertificate certificate = new SslCertificate();
-        BeanUtils.copyProperties(dto, certificate);
-        certificate.setStatus(SslCertificate.CertificateStatus.PENDING);
-        certificate.setCertificateType(SslCertificate.CertificateType.LETS_ENCRYPT);
-
-        // 设置DNS服务商
-        try {
-            certificate.setDnsProvider(SslCertificate.DnsProvider.valueOf(dnsProvider.toUpperCase()));
-        } catch (IllegalArgumentException e) {
-            certificate.setDnsProvider(SslCertificate.DnsProvider.CLOUDFLARE);
-        }
-
-        certificate.setAutoRenew(dto.getAutoRenew() == null || Boolean.TRUE.equals(dto.getAutoRenew()));
-        certificate = sslCertificateRepository.save(certificate);
-
-        // 必须经代理调用，否则 @Async 不生效，申请会同步阻塞请求线程
-        self().processAcme4jRequestAsync(certificate);
-
-        return certificate;
-    }
-
-    /**
-     * 验证DNS服务商配置
-     */
-    private void validateDnsProviderConfig(String dnsProvider) {
-        switch (dnsProvider.toLowerCase()) {
-            case "cf":
-            case "cloudflare":
-                if (!cloudflareService.isCloudflareConfigValid()) {
-                    throw new RuntimeException("Cloudflare配置无效或未启用，请检查API Token和邮箱配置");
-                }
-                break;
-            default:
-                throw new RuntimeException("不支持的DNS服务商: " + dnsProvider + "，目前仅支持Cloudflare");
-        }
-    }
-
-    /**
-     * 异步处理证书申请。整个流程最长 ~20 分钟,因此用 domain 锁,不要拿 JVM 全局锁。
-     */
-    @Async
-    public CompletableFuture<Void> processAcme4jRequestAsync(SslCertificate certificate) {
-        ReentrantLock lock = lockForDomain(certificate.getDomain());
-        if (!lock.tryLock()) {
-            log.warn("证书申请已在进行中,跳过: {}", certificate.getDomain());
-            return CompletableFuture.completedFuture(null);
-        }
-        try {
-            log.info("开始ACME4J证书申请流程: {}", certificate.getDomain());
-
-            requestCertificateWithAcme4j(certificate);
-
-            // 更新证书状态为成功，从证书文件中读取真实过期时间
-            certificate.setStatus(SslCertificate.CertificateStatus.VALID);
-            certificate.setIssueDate(LocalDateTime.now());
-            certificate.setExpireDate(readCertificateExpiry(certificate.getCertificatePath()));
-            sslCertificateRepository.save(certificate);
-            log.info("ACME4J证书申请成功: {}", certificate.getDomain());
-
-            log.info("上传证书到OpenResty: {}", certificate.getDomain());
-            ApiResponse apiResponse = nginxConfigService.uploadSslCertificateToOpenResty(certificate);
-            if (!apiResponse.isSuccess()){
-                log.error("上传证书到OpenResty失败: {}", certificate.getDomain());
+    public List<CertificateView> listCertificates() {
+        List<SslCertificate> all = sslCertificateRepository.findAll();
+        Collections.sort(all, new Comparator<SslCertificate>() {
+            @Override
+            public int compare(SslCertificate a, SslCertificate b) {
+                return Long.compare(b.getId() != null ? b.getId() : 0L, a.getId() != null ? a.getId() : 0L);
             }
-        } catch (Exception e) {
-            log.error("ACME4J证书申请失败: {}", certificate.getDomain(), e);
-            certificate.setStatus(SslCertificate.CertificateStatus.ERROR);
-            sslCertificateRepository.save(certificate);
-        } finally {
-            // 关键：异步申请结束(不论成败)都同步一次 ProxyConfig 的 sslStatus,
-            // 让 UI 上"配置中"能转成"已配置/失败",而不是永远卡 PENDING
-            try {
-                proxyConfigService.syncProxySslStatusByCertificate(certificate.getId());
-            } catch (Exception ignore) { log.warn("同步 ProxyConfig SSL 状态失败: {}", ignore.getMessage()); }
-            lock.unlock();
+        });
+        Map<Long, List<ProxyConfig>> usageMap = buildUsageMap();
+        List<CertificateView> views = new ArrayList<CertificateView>();
+        for (SslCertificate cert : all) {
+            views.add(toView(cert, usageMap.get(cert.getId())));
         }
-        return CompletableFuture.completedFuture(null);
+        return views;
     }
 
     @Override
-    public void onCertificateStatusChanged(Long certificateId) {
-        // 任何写完 SslCertificate.status 的地方,都可以调一下让 ProxyConfig 同步
-        proxyConfigService.syncProxySslStatusByCertificate(certificateId);
+    public CertificateView getCertificate(Long id) {
+        SslCertificate cert = requireCert(id);
+        return toView(cert, proxyConfigRepository.findBySslCertificateId(id));
     }
 
-    /**
-     * 使用ACME4J申请证书的核心逻辑
-     */
-    private void requestCertificateWithAcme4j(SslCertificate certificate) throws Exception {
-        String domain = certificate.getDomain();
-        String email = certificate.getEmail();
-
-        log.info("创建ACME会话: {}", useStaging ? "Staging" : "Production");
-
-        // 1. 创建ACME会话
-        Session session = new Session(useStaging ? LETS_ENCRYPT_STAGING_URL : LETS_ENCRYPT_URL);
-
-        // 2. 生成或加载账户密钥对
-        KeyPair accountKeyPair = loadOrGenerateAccountKeyPair();
-
-        // 3. 创建或登录账户
-        Account account = createOrLoginAccount(session, accountKeyPair, email);
-        log.info("账户创建/登录成功");
-
-        // 4. 创建证书订单
-        log.info("创建证书订单: {}", domain);
-        Order order = account.newOrder().domain(domain).create();
-
-        // 5. 处理DNS挑战
-        for (Authorization auth : order.getAuthorizations()) {
-            log.info("处理域名授权: {}", auth.getIdentifier().getDomain());
-            processDnsChallenge(auth, certificate.getDnsProvider().toString().toLowerCase());
-        }
-
-        // 6. 生成域名密钥对和CSR
-        log.info("生成域名密钥对");
-        KeyPair domainKeyPair = KeyPairUtils.createKeyPair(2048);
-        CSRBuilder csrBuilder = new CSRBuilder();
-        csrBuilder.addDomain(domain);
-        csrBuilder.sign(domainKeyPair);
-
-        // 7. 提交CSR并等待证书生成
-        log.info("提交CSR并等待证书生成");
-        order.execute(csrBuilder.getEncoded());
-
-        // 8. 等待订单完成
-        waitForOrderCompletion(order);
-
-        // 9. 下载并保存证书
-        log.info("下载证书");
-        Certificate acmeCertificate = order.getCertificate();
-        saveCertificateFiles(certificate, acmeCertificate, domainKeyPair);
-
-        log.info("证书保存完成: {}", domain);
-    }
-
-    /**
-     * 加载或生成账户密钥对
-     */
-    private KeyPair loadOrGenerateAccountKeyPair() throws Exception {
-        String accountKeyPath = basePath + "account.key";
-        File keyFile = new File(accountKeyPath);
-
-        if (keyFile.exists()) {
-            log.info("加载现有账户密钥");
-            try (FileReader fr = new FileReader(keyFile)) {
-                return KeyPairUtils.readKeyPair(fr);
-            }
-        } else {
-            log.info("生成新的账户密钥对");
-            KeyPair keyPair = KeyPairUtils.createKeyPair(2048);
-
-            // 保存密钥对
-            try (FileWriter fw = new FileWriter(keyFile)) {
-                KeyPairUtils.writeKeyPair(keyPair, fw);
-            }
-
-            return keyPair;
-        }
-    }
-
-    /**
-     * 创建或登录账户
-     */
-    private Account createOrLoginAccount(Session session, KeyPair accountKeyPair, String email) throws Exception {
+    @Override
+    public Map<String, Object> issueCertificate(CertificateIssueRequest req) {
+        final PreparedIssue prepared = prepareIssue(req);
         try {
-            // 尝试使用现有密钥登录账户
-            return new AccountBuilder()
-                    .useKeyPair(accountKeyPair)
-                    .onlyExisting()  // 只查找现有账户
-                    .create(session);
-        } catch (AcmeException e) {
-            // 如果账户不存在，创建新账户
-            log.info("账户不存在，创建新的Let's Encrypt账户");
-            AccountBuilder accountBuilder = new AccountBuilder()
-                    .useKeyPair(accountKeyPair)
-                    .agreeToTermsOfService();
+            final NginxTask task = taskRegistry.create(NginxTaskRegistry.TYPE_CERTIFICATE,
+                    "申请证书: " + prepared.cert.getDomain(), CERT_STEPS);
+            activeCertTasks.put(prepared.cert.getId(), task.getId());
 
-            if (email != null && !email.trim().isEmpty()) {
-                accountBuilder.addContact("mailto:" + email.trim());
-            }
-
-            return accountBuilder.create(session);
-        }
-    }
-
-    /**
-     * 处理DNS挑战
-     */
-    private void processDnsChallenge(Authorization auth, String dnsProvider) throws Exception {
-        Dns01Challenge challenge = auth.findChallenge(Dns01Challenge.TYPE);
-        if (challenge == null) {
-            throw new AcmeException("找不到DNS挑战");
-        }
-
-        String domain = auth.getIdentifier().getDomain();
-        String recordName = "_acme-challenge." + domain;
-        String recordValue = challenge.getDigest();
-
-        log.info("添加DNS TXT记录: {} = {} (Provider: {})", recordName, recordValue, dnsProvider);
-
-        String recordId = null;
-        try {
-            // 添加DNS记录
-            recordId = addDnsRecord(dnsProvider, domain, recordName, recordValue);
-
-            // 等待DNS传播
-            log.info("等待DNS记录传播...");
-            waitForDnsPropagation(recordName, recordValue);
-
-            // 触发挑战验证
-            log.info("触发ACME挑战验证");
-            challenge.trigger();
-
-            // 等待验证完成
-            waitForChallengeCompletion(challenge);
-            log.info("DNS挑战验证成功");
-
-        } finally {
-            // 清理DNS记录
-            if (recordId != null) {
-                try {
-                    removeDnsRecord(dnsProvider, domain, recordId);
-                    log.info("清理DNS记录完成");
-                } catch (Exception e) {
-                    log.warn("清理DNS记录失败: {}", e.getMessage());
+            taskRegistry.submit(task, new NginxTaskRegistry.TaskBody() {
+                @Override
+                public void run(NginxTask t) throws Exception {
+                    executeIssueWorkflow(prepared.cert, prepared.domains, prepared.provider, prepared.keyType, t);
                 }
-            }
+            });
+
+            Map<String, Object> res = new LinkedHashMap<String, Object>();
+            res.put("certificate", toView(prepared.cert, Collections.<ProxyConfig>emptyList()));
+            res.put("taskId", task.getId());
+            return res;
+        } catch (RuntimeException e) {
+            activeCertTasks.remove(prepared.cert.getId());
+            releaseDomains(prepared.domains);
+            throw e;
         }
     }
 
-    /**
-     * 添加DNS记录
-     */
-    private String addDnsRecord(String dnsProvider, String domain, String recordName, String recordValue) throws Exception {
-        switch (dnsProvider.toLowerCase()) {
-            case "cf":
-            case "cloudflare":
-                return cloudflareService.addAcmeTxtRecord(domain, recordName, recordValue);
-            default:
-                throw new RuntimeException("不支持的DNS服务商: " + dnsProvider);
+    @Override
+    public SslCertificate issueForProvision(CertificateIssueRequest req, final NginxTask parentTask,
+                                            final String parentStepKey) {
+        final PreparedIssue prepared = prepareIssue(req);
+        final NginxTask child;
+        try {
+            child = taskRegistry.create(NginxTaskRegistry.TYPE_CERTIFICATE,
+                    "申请证书: " + prepared.cert.getDomain(), CERT_STEPS);
+            activeCertTasks.put(prepared.cert.getId(), child.getId());
+        } catch (RuntimeException e) {
+            activeCertTasks.remove(prepared.cert.getId());
+            releaseDomains(prepared.domains);
+            throw e;
         }
-    }
 
-    /**
-     * 删除DNS记录
-     */
-    private void removeDnsRecord(String dnsProvider, String domain, String recordId) throws Exception {
-        switch (dnsProvider.toLowerCase()) {
-            case "cf":
-            case "cloudflare":
-                cloudflareService.removeAcmeTxtRecord(domain, recordId);
-                break;
-            default:
-                log.warn("不支持的DNS服务商清理: {}", dnsProvider);
-        }
-    }
-
-    /**
-     * 等待DNS传播。改用 JDK 自带 JNDI 直接查 8.8.8.8 / 1.1.1.1 的 TXT 记录,
-     * 不再依赖本机 nslookup 命令(容器/精简镜像里可能没有)。
-     */
-    private void waitForDnsPropagation(String recordName, String expectedValue) throws Exception {
-        int maxAttempts = 24;
-        int attemptInterval = 15000;
-        // 直接查权威外部 resolver,绕过本机 DNS 缓存
-        String[] resolvers = {"dns://8.8.8.8", "dns://1.1.1.1"};
-
-        for (int i = 0; i < maxAttempts; i++) {
-            for (String resolver : resolvers) {
-                try {
-                    java.util.Hashtable<String, String> env = new java.util.Hashtable<>();
-                    env.put(javax.naming.Context.INITIAL_CONTEXT_FACTORY, "com.sun.jndi.dns.DnsContextFactory");
-                    env.put(javax.naming.Context.PROVIDER_URL, resolver);
-                    env.put("com.sun.jndi.dns.timeout.initial", "3000");
-                    env.put("com.sun.jndi.dns.timeout.retries", "2");
-
-                    javax.naming.directory.DirContext ctx = new javax.naming.directory.InitialDirContext(env);
-                    try {
-                        javax.naming.directory.Attributes attrs = ctx.getAttributes(recordName, new String[]{"TXT"});
-                        javax.naming.directory.Attribute txt = attrs.get("TXT");
-                        if (txt != null) {
-                            for (int k = 0; k < txt.size(); k++) {
-                                String value = String.valueOf(txt.get(k)).replace("\"", "").trim();
-                                if (value.contains(expectedValue)) {
-                                    log.info("DNS记录传播完成 (resolver={})", resolver);
-                                    return;
-                                }
-                            }
-                        }
-                    } finally {
-                        try { ctx.close(); } catch (Exception ignore) {}
+        if (parentTask != null && parentStepKey != null) {
+            child.setListener(new Consumer<NginxTask>() {
+                @Override
+                public void accept(NginxTask t) {
+                    String running = t.runningStepKey();
+                    if (running != null) {
+                        String d = t.stepDetail(running);
+                        parentTask.detail(parentStepKey, t.stepLabel(running) + (d != null ? "：" + d : ""));
                     }
-                } catch (Exception e) {
-                    log.debug("DNS检查失败 resolver={}, reason:{}", resolver, e.getMessage());
                 }
+            });
+        }
+
+        taskRegistry.runInline(child, new NginxTaskRegistry.TaskBody() {
+            @Override
+            public void run(NginxTask t) throws Exception {
+                executeIssueWorkflow(prepared.cert, prepared.domains, prepared.provider, prepared.keyType, t);
             }
+        });
 
-            if (i < maxAttempts - 1) {
-                log.info("等待DNS传播... ({}/{})", i + 1, maxAttempts);
-                Thread.sleep(attemptInterval);
-            }
+        if (!NginxTask.SUCCESS.equals(child.getStatus())) {
+            throw new IllegalStateException(child.getError() != null ? child.getError() : "证书申请失败");
         }
-
-        log.warn("DNS传播检查超时,继续证书申请流程(可能因传播延迟导致首次验证失败)");
-    }
-
-    /**
-     * 等待挑战完成
-     */
-    private void waitForChallengeCompletion(Dns01Challenge challenge) throws Exception {
-        int maxAttempts = 30; // 5分钟超时
-
-        for (int i = 0; i < maxAttempts; i++) {
-            challenge.update();
-
-            if (challenge.getStatus() == Status.VALID) {
-                return;
-            } else if (challenge.getStatus() == Status.INVALID) {
-                throw new AcmeException("DNS挑战验证失败: " + challenge.getError());
-            }
-
-            Thread.sleep(10000); // 等待10秒
-            log.info("等待挑战验证... ({}/{})", i + 1, maxAttempts);
-        }
-
-        throw new AcmeException("DNS挑战验证超时");
-    }
-
-    /**
-     * 等待订单完成
-     */
-    private void waitForOrderCompletion(Order order) throws Exception {
-        int maxAttempts = 30;
-
-        for (int i = 0; i < maxAttempts; i++) {
-            order.update();
-
-            if (order.getStatus() == Status.VALID) {
-                log.info("证书订单完成");
-                return;
-            } else if (order.getStatus() == Status.INVALID) {
-                throw new AcmeException("证书订单失败");
-            }
-
-            Thread.sleep(10000);
-            log.info("等待证书生成... ({}/{})", i + 1, maxAttempts);
-        }
-
-        throw new AcmeException("证书生成超时");
-    }
-
-    /**
-     * 保存证书文件
-     */
-    private void saveCertificateFiles(SslCertificate certificate, Certificate acmeCertificate, KeyPair domainKeyPair) throws Exception {
-        String domain = certificate.getDomain();
-        String destDir = basePath + certPath + "/" + domain;
-        File domainDir = new File(destDir);
-        if (!domainDir.exists()) {
-            domainDir.mkdirs();
-        }
-
-        // 保存证书文件（包含完整证书链）
-        Path certFile = Paths.get(destDir, "fullchain.pem");
-        try (FileWriter fw = new FileWriter(certFile.toFile())) {
-            acmeCertificate.writeCertificate(fw);
-        }
-
-        // 保存私钥文件
-        Path keyFile = Paths.get(destDir, "privkey.pem");
-        try (FileWriter fw = new FileWriter(keyFile.toFile())) {
-            KeyPairUtils.writeKeyPair(domainKeyPair, fw);
-        }
-
-        // 更新数据库记录
-        certificate.setCertificatePath(certFile.toString());
-        certificate.setPrivateKeyPath(keyFile.toString());
-
-        log.info("证书文件保存成功: {}", destDir);
+        return requireCert(prepared.cert.getId());
     }
 
     @Override
     @Transactional
-    public void renewCertificate(Long certificateId) {
-        SslCertificate certificate = sslCertificateRepository.findById(certificateId)
-                .orElseThrow(() -> new RuntimeException("证书不存在: " + certificateId));
+    public CertificateView uploadCertificate(CertificateUploadRequest req) {
+        NginxValidation.require(req != null, "请求不能为空");
+        NginxValidation.require(req.getCertPem() != null && !req.getCertPem().trim().isEmpty(), "证书 PEM 不能为空");
+        NginxValidation.require(req.getKeyPem() != null && !req.getKeyPem().trim().isEmpty(), "私钥 PEM 不能为空");
 
-        // 只支持Let's Encrypt证书续期
-        if (certificate.getCertificateType() != SslCertificate.CertificateType.LETS_ENCRYPT) {
-            throw new RuntimeException("只支持Let's Encrypt证书续期");
+        String certPem = req.getCertPem().trim() + "\n";
+        String keyPem = req.getKeyPem().trim() + "\n";
+
+        List<X509Certificate> chain = parseCertificateChain(certPem);
+        NginxValidation.require(!chain.isEmpty(), "无法解析 PEM 证书内容");
+        X509Certificate leaf = chain.get(0);
+
+        PrivateKey privateKey = parsePrivateKey(keyPem);
+        verifyKeyMatchesCertificate(leaf, privateKey);
+
+        List<String> domains = extractDomainsFromX509(leaf);
+        NginxValidation.require(!domains.isEmpty(), "证书中未包含有效的域名（SAN 或 CN）");
+
+        String issuer = extractIssuerCn(leaf);
+        LocalDateTime issueDate = toLocalDateTime(leaf.getNotBefore());
+        LocalDateTime expireDate = toLocalDateTime(leaf.getNotAfter());
+        String keyType = "EC".equalsIgnoreCase(leaf.getPublicKey().getAlgorithm()) ? "EC256" : "RSA2048";
+
+        SslCertificate cert = new SslCertificate();
+        cert.setDomain(domains.get(0));
+        cert.setDomains(String.join(",", domains));
+        cert.setCertificateType(SslCertificate.CertificateType.UPLOADED);
+        cert.setKeyType(keyType);
+        cert.setIssuer(issuer);
+        cert.setIssueDate(issueDate);
+        cert.setExpireDate(expireDate);
+        cert.setAutoRenew(false);
+        cert.setStatus(expireDate != null && expireDate.isBefore(LocalDateTime.now())
+                ? SslCertificate.CertificateStatus.EXPIRED : SslCertificate.CertificateStatus.VALID);
+        cert.setLastError(null);
+        cert = sslCertificateRepository.saveAndFlush(cert);
+
+        try {
+            saveRawPemFiles(cert, certPem, keyPem);
+            cert = sslCertificateRepository.saveAndFlush(cert);
+        } catch (IOException e) {
+            throw new IllegalStateException("保存上传证书文件失败: " + e.getMessage(), e);
         }
 
-        // 同 domain 锁占用就拒绝,不再卡 JVM 全局
-        if (lockForDomain(certificate.getDomain()).isLocked()) {
-            throw new RuntimeException("该域名证书正在申请/续期中,请稍候: " + certificate.getDomain());
+        return toView(cert, Collections.<ProxyConfig>emptyList());
+    }
+
+    @Override
+    public Map<String, Object> renewCertificate(Long certificateId) {
+        final SslCertificate cert = requireCert(certificateId);
+        NginxValidation.require(cert.getCertificateType() == SslCertificate.CertificateType.LETS_ENCRYPT,
+                "仅 Let's Encrypt 证书支持续期");
+        String cfProblem = cloudflareEdgeClient.checkConfigProblem();
+        if (cfProblem != null) {
+            throw new IllegalStateException(cfProblem);
         }
 
-        certificate.setStatus(SslCertificate.CertificateStatus.PENDING);
-        sslCertificateRepository.save(certificate);
+        final List<String> domains = NginxSiteMapper.extractCertDomains(cert);
+        reserveDomains(domains);
+        try {
+            final String keyType = (cert.getKeyType() != null && !cert.getKeyType().trim().isEmpty())
+                    ? cert.getKeyType() : "EC256";
+            cert.setStatus(SslCertificate.CertificateStatus.PENDING);
+            cert.setLastError(null);
+            sslCertificateRepository.save(cert);
 
-        // 异步处理续期 - 续期实际上就是重新申请（经代理走 @Async）
-        self().processAcme4jRequestAsync(certificate);
+            final NginxTask task = taskRegistry.create(NginxTaskRegistry.TYPE_CERTIFICATE,
+                    "续期证书: " + cert.getDomain(), CERT_STEPS);
+            activeCertTasks.put(cert.getId(), task.getId());
 
-        log.info("开始Let's Encrypt证书续期: {}", certificate.getDomain());
+            taskRegistry.submit(task, new NginxTaskRegistry.TaskBody() {
+                @Override
+                public void run(NginxTask t) throws Exception {
+                    executeIssueWorkflow(cert, domains, "LETS_ENCRYPT", keyType, t);
+                }
+            });
+
+            Map<String, Object> res = new LinkedHashMap<String, Object>();
+            res.put("taskId", task.getId());
+            return res;
+        } catch (RuntimeException e) {
+            activeCertTasks.remove(cert.getId());
+            releaseDomains(domains);
+            throw e;
+        }
+    }
+
+    @Override
+    @Transactional
+    public void toggleAutoRenew(Long certificateId, boolean enabled) {
+        SslCertificate cert = requireCert(certificateId);
+        if (enabled && cert.getCertificateType() != SslCertificate.CertificateType.LETS_ENCRYPT) {
+            throw new IllegalArgumentException("仅 Let's Encrypt 证书支持自动续期");
+        }
+        cert.setAutoRenew(enabled);
+        sslCertificateRepository.save(cert);
     }
 
     @Override
     @Transactional
     public void deleteCertificate(Long certificateId) {
-        SslCertificate certificate = sslCertificateRepository.findById(certificateId)
-                .orElseThrow(() -> new RuntimeException("证书不存在: " + certificateId));
-
-        // 引用检查:不允许删掉正在被 ProxyConfig 引用的证书,
-        // 否则下次 generateNginxConfig 会因为找不到证书直接抛错
-        if (proxyConfigRepository.existsBySslCertificateId(certificateId)) {
-            List<com.doubledimple.dao.entity.ProxyConfig> refs = proxyConfigRepository.findBySslCertificateId(certificateId);
-            String domains = refs.stream().map(com.doubledimple.dao.entity.ProxyConfig::getDomain)
-                    .reduce((a, b) -> a + ", " + b).orElse("");
-            throw new RuntimeException("证书正在被反向代理使用,请先解除关联或停用代理: " + domains);
-        }
-
-        // 如果是Let's Encrypt证书且状态有效，先撤销证书
-        if (certificate.getCertificateType() == SslCertificate.CertificateType.LETS_ENCRYPT
-                && certificate.getStatus() == SslCertificate.CertificateStatus.VALID) {
-            try {
-                revokeCertificateWithAcme4j(certificate);
-                log.info("Let's Encrypt证书撤销成功: {}", certificate.getDomain());
-            } catch (Exception e) {
-                log.warn("Let's Encrypt证书撤销失败，继续删除本地文件: {} - {}",
-                        certificate.getDomain(), e.getMessage());
+        SslCertificate cert = requireCert(certificateId);
+        List<ProxyConfig> refs = proxyConfigRepository.findBySslCertificateId(certificateId);
+        if (!refs.isEmpty()) {
+            List<String> domains = new ArrayList<String>();
+            for (ProxyConfig p : refs) {
+                domains.add(p.getDomain());
             }
+            throw new IllegalStateException("证书正在被以下站点引用，无法删除：" + String.join(", ", domains));
         }
 
-        // 删除证书文件
-        try {
-            String certDir = basePath+ certPath + "/" + certificate.getDomain();
-            File domainDir = new File(certDir);
-            if (domainDir.exists() && domainDir.isDirectory()) {
-                deleteDirectory(domainDir);
-                log.info("删除证书目录: {}", certDir);
-            }
-        } catch (Exception e) {
-            log.warn("删除证书文件失败: {}", e.getMessage());
-        }
-
-        // 删除数据库记录
-        sslCertificateRepository.delete(certificate);
-        log.info("删除证书记录: {}", certificate.getDomain());
-    }
-
-    /**
-     * 使用ACME4J撤销证书
-     */
-    private void revokeCertificateWithAcme4j(SslCertificate certificate) throws Exception {
-        String domain = certificate.getDomain();
-        String certFilePath = certificate.getCertificatePath();
-
-        // 检查证书文件是否存在
-        if (certFilePath == null || !new File(certFilePath).exists()) {
-            throw new RuntimeException("证书文件不存在，无法撤销: " + certFilePath);
-        }
-
-        log.info("使用ACME4J撤销证书: {}", domain);
-
-        try {
-            // 创建ACME会话
-            Session session = new Session(useStaging ? LETS_ENCRYPT_STAGING_URL : LETS_ENCRYPT_URL);
-
-            // 加载账户密钥对
-            KeyPair accountKeyPair = loadOrGenerateAccountKeyPair();
-
-            // 登录账户获取Account URL
-            Account account = new AccountBuilder()
-                    .useKeyPair(accountKeyPair)
-                    .onlyExisting()
-                    .create(session);
-
-            // 读取证书文件并解析为X509Certificate
-            X509Certificate mainCert = readCertificateFromPem(certFilePath);
-
-            // 创建Login对象
-            Login login = new Login(account.getLocation(), accountKeyPair, session);
-
-            // 使用静态方法撤销证书
-            Certificate.revoke(login, mainCert, RevocationReason.UNSPECIFIED);
-
-            log.info("ACME4J证书撤销成功: {}", domain);
-
-        } catch (Exception e) {
-            log.error("ACME4J证书撤销失败: {} - {}", domain, e.getMessage());
-            throw new RuntimeException("证书撤销失败: " + e.getMessage());
-        }
-    }
-
-    /**
-     * 从PEM文件读取X509证书
-     */
-    private X509Certificate readCertificateFromPem(String certPath) throws Exception {
-        try (FileInputStream fis = new FileInputStream(certPath)) {
-            CertificateFactory cf = CertificateFactory.getInstance("X.509");
-            return (X509Certificate) cf.generateCertificate(fis);
-        }
-    }
-
-    /**
-     * 从证书文件读取实际过期时间，读取失败时回退到90天
-     */
-    private LocalDateTime readCertificateExpiry(String certFilePath) {
-        if (certFilePath == null) {
-            return LocalDateTime.now().plusDays(90);
-        }
-        try {
-            X509Certificate x509 = readCertificateFromPem(certFilePath);
-            return x509.getNotAfter().toInstant()
-                    .atZone(java.time.ZoneId.systemDefault())
-                    .toLocalDateTime();
-        } catch (Exception e) {
-            log.warn("读取证书过期时间失败，使用默认90天: {}", e.getMessage());
-            return LocalDateTime.now().plusDays(90);
-        }
-    }
-
-    @Override
-    @Transactional
-    public void toggleAutoRenew(Long certificateId, Boolean enabled) {
-        SslCertificate certificate = sslCertificateRepository.findById(certificateId)
-                .orElseThrow(() -> new RuntimeException("证书不存在: " + certificateId));
-
-        certificate.setAutoRenew(enabled);
-        sslCertificateRepository.save(certificate);
-
-        log.info("切换自动续期状态: {} -> {}", certificate.getDomain(), enabled);
-    }
-
-    @Override
-    public Page<SslCertificate> getCertificates(Pageable pageable) {
-        return sslCertificateRepository.findAll(pageable);
-    }
-
-    @Override
-    public List<SslCertificate> checkExpiringCertificates() {
-        LocalDateTime thirtyDaysFromNow = LocalDateTime.now().plusDays(30);
-        return sslCertificateRepository.findExpiringCertificates(thirtyDaysFromNow);
-    }
-
-    @Override
-    public void processAutoRenewal() {
-        // 现在改成按 domain 加锁,可以并发跑多张续期了。
-        // 仍按到期时间 ASC 排序(repository 已加),先到期的优先续。
-        LocalDateTime sevenDaysFromNow = LocalDateTime.now().plusDays(7);
-        List<SslCertificate> certificatesForRenewal =
-                sslCertificateRepository.findCertificatesForAutoRenewal(sevenDaysFromNow);
-
-        if (certificatesForRenewal.isEmpty()) return;
-        log.info("准备自动续期 {} 张证书", certificatesForRenewal.size());
-
-        for (SslCertificate certificate : certificatesForRenewal) {
-            try {
-                if (certificate.getCertificateType() == SslCertificate.CertificateType.LETS_ENCRYPT) {
-                    // 每张证书都尝试续期;同 domain 已在申请会被锁住返回,不会重复触发
-                    ReentrantLock lock = lockForDomain(certificate.getDomain());
-                    if (!lock.tryLock()) {
-                        log.info("自动续期跳过(domain 锁占用中): {}", certificate.getDomain());
-                        continue;
-                    }
-                    try {
-                        renewCertificate(certificate.getId());
-                        log.info("自动续期证书已提交: {}", certificate.getDomain());
-                    } finally {
-                        lock.unlock();
-                    }
-                }
-            } catch (Exception e) {
-                log.error("自动续期失败: {} - {}", certificate.getDomain(), e.getMessage());
-            }
-        }
-    }
-
-    /**
-     * 递归删除目录
-     */
-    private void deleteDirectory(File directory) {
-        if (directory.isDirectory()) {
-            File[] files = directory.listFiles();
-            if (files != null) {
-                for (File file : files) {
-                    deleteDirectory(file);
-                }
-            }
-        }
-        directory.delete();
+        // 删除磁盘证书目录
+        deleteCertFilesQuietly(cert);
+        sslCertificateRepository.delete(cert);
     }
 
     @Override
     public Map<String, Object> downloadCertificate(Long certificateId) throws Exception {
-        SslCertificate certificate = sslCertificateRepository.findById(certificateId)
-                .orElseThrow(() -> new RuntimeException("证书不存在: " + certificateId));
-
-        String certFilePath = certificate.getCertificatePath();
-        String keyPath = certificate.getPrivateKeyPath();
-
-        // 检查证书文件是否存在
-        if (certFilePath == null || !new File(certFilePath).exists()) {
-            throw new RuntimeException("证书文件不存在");
+        SslCertificate cert = requireCert(certificateId);
+        String certFilePath = cert.getCertificatePath();
+        String keyPath = cert.getPrivateKeyPath();
+        if (certFilePath == null || !new File(certFilePath).isFile()) {
+            throw new IllegalStateException("证书文件不存在");
         }
-        if (keyPath == null || !new File(keyPath).exists()) {
-            throw new RuntimeException("私钥文件不存在");
+        if (keyPath == null || !new File(keyPath).isFile()) {
+            throw new IllegalStateException("私钥文件不存在");
         }
 
-        log.info("开始打包证书文件: {}", certificate.getDomain());
-
-        // 使用ByteArrayOutputStream创建ZIP
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         try (ZipOutputStream zos = new ZipOutputStream(baos)) {
-
-            // 添加证书文件
             addFileToZip(zos, new File(certFilePath), "fullchain.pem");
-
-            // 添加私钥文件
             addFileToZip(zos, new File(keyPath), "privkey.pem");
-
-            // 添加README说明文件
-            addReadmeToZip(zos, certificate);
+            addReadmeToZip(zos, cert);
         }
 
-        byte[] zipContent = baos.toByteArray();
-        String zipFileName = certificate.getDomain().replace(".", "_") + "_ssl_certificate.zip";
-
-        log.info("证书文件打包完成: {}", zipFileName);
-
-        Map<String, Object> result = new HashMap<>();
-        result.put("content", zipContent);
-        result.put("fileName", zipFileName);
+        String safeName = cert.getDomain().replace("*", "wildcard").replace(".", "_");
+        Map<String, Object> result = new LinkedHashMap<String, Object>();
+        result.put("content", baos.toByteArray());
+        result.put("fileName", safeName + "_ssl_certificate.zip");
         result.put("contentType", "application/zip");
-
         return result;
     }
 
-    /**
-     * 添加文件到ZIP
-     */
-    private void addFileToZip(ZipOutputStream zos, File file, String entryName) throws IOException {
-        ZipEntry entry = new ZipEntry(entryName);
-        zos.putNextEntry(entry);
+    @Override
+    public List<CertificateView> matchCertificates(String domain) {
+        String norm = NginxValidation.normalizeDomain(domain);
+        if (norm == null || norm.isEmpty()) {
+            return Collections.emptyList();
+        }
+        Map<Long, List<ProxyConfig>> usageMap = buildUsageMap();
+        List<CertificateView> out = new ArrayList<CertificateView>();
+        for (SslCertificate cert : sslCertificateRepository.findAll()) {
+            String st = NginxSiteMapper.deriveCertStatus(cert);
+            if (!"VALID".equals(st) && !"EXPIRING_SOON".equals(st)) {
+                continue;
+            }
+            List<String> certDomains = NginxSiteMapper.extractCertDomains(cert);
+            if (DomainMatcher.coversAny(certDomains, norm)) {
+                out.add(toView(cert, usageMap.get(cert.getId())));
+            }
+        }
+        return out;
+    }
 
-        try (FileInputStream fis = new FileInputStream(file)) {
-            byte[] buffer = new byte[1024];
+    @Override
+    public Map<String, Object> getAcmeSettings() {
+        String email = systemConfigRepository.findByKey(CFG_ACME_EMAIL).map(SystemConfig::getValue).orElse(null);
+        if (email != null && email.trim().isEmpty()) {
+            email = null;
+        }
+        Boolean staging = systemConfigRepository.findByKey(CFG_ACME_STAGING)
+                .map(c -> "true".equalsIgnoreCase(c.getValue()))
+                .orElse(defaultStaging);
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("email", email);
+        out.put("staging", staging);
+        return out;
+    }
+
+    @Override
+    @Transactional
+    public Map<String, Object> updateAcmeSettings(AcmeSettingsRequest req) {
+        NginxValidation.require(req != null, "设置不能为空");
+        String email = req.getEmail() == null ? "" : req.getEmail().trim();
+        boolean staging = Boolean.TRUE.equals(req.getStaging());
+        saveSystemConfig(CFG_ACME_EMAIL, email);
+        saveSystemConfig(CFG_ACME_STAGING, String.valueOf(staging));
+        return getAcmeSettings();
+    }
+
+    @Override
+    public void processAutoRenewal() {
+        LocalDateTime threshold = LocalDateTime.now().plusDays(30);
+        List<SslCertificate> candidates = sslCertificateRepository.findCertificatesForAutoRenewal(threshold);
+        if (candidates.isEmpty()) {
+            return;
+        }
+        log.info("自动续期扫描到 {} 张即将到期证书", candidates.size());
+        for (SslCertificate cert : candidates) {
+            if (cert.getCertificateType() != SslCertificate.CertificateType.LETS_ENCRYPT) {
+                continue;
+            }
+            if (isTaskRunning(cert.getId())) {
+                continue;
+            }
+            try {
+                renewCertificate(cert.getId());
+                log.info("已提交自动续期任务: certId={}, domain={}", cert.getId(), cert.getDomain());
+            } catch (Exception e) {
+                log.warn("自动续期跳过 certId={}, domain={}: {}", cert.getId(), cert.getDomain(), e.getMessage());
+            }
+        }
+    }
+
+    // =================== 内部流程 ===================
+
+    private static class PreparedIssue {
+        SslCertificate cert;
+        List<String> domains;
+        String provider;
+        String keyType;
+    }
+
+    private PreparedIssue prepareIssue(CertificateIssueRequest req) {
+        NginxValidation.require(req != null, "证书申请参数不能为空");
+        List<String> domains = NginxValidation.normalizeDomains(req.getDomains(), "证书域名");
+        NginxValidation.require(!domains.isEmpty(), "至少需要填写 1 个域名");
+
+        String provider = (req.getProvider() == null || req.getProvider().trim().isEmpty())
+                ? "LETS_ENCRYPT" : req.getProvider().trim().toUpperCase(Locale.ROOT);
+        NginxValidation.require("LETS_ENCRYPT".equals(provider) || "CF_ORIGIN".equals(provider),
+                "证书签发方必须为 LETS_ENCRYPT 或 CF_ORIGIN");
+
+        String keyType = (req.getKeyType() == null || req.getKeyType().trim().isEmpty())
+                ? "EC256" : req.getKeyType().trim().toUpperCase(Locale.ROOT);
+        NginxValidation.require("EC256".equals(keyType) || "RSA2048".equals(keyType),
+                "密钥算法仅支持 EC256 或 RSA2048");
+
+        String cfProblem = cloudflareEdgeClient.checkConfigProblem();
+        if (cfProblem != null) {
+            throw new IllegalStateException(cfProblem);
+        }
+
+        String email = (req.getEmail() != null && !req.getEmail().trim().isEmpty())
+                ? req.getEmail().trim()
+                : (String) getAcmeSettings().get("email");
+        if ("LETS_ENCRYPT".equals(provider) && (email == null || email.trim().isEmpty())) {
+            email = cloudflareEdgeClient.getConfig().getEmail();
+        }
+
+        reserveDomains(domains);
+        try {
+            SslCertificate cert = new SslCertificate();
+            cert.setDomain(domains.get(0));
+            cert.setDomains(String.join(",", domains));
+            cert.setCertificateType("CF_ORIGIN".equals(provider)
+                    ? SslCertificate.CertificateType.CLOUDFLARE : SslCertificate.CertificateType.LETS_ENCRYPT);
+            cert.setKeyType(keyType);
+            cert.setEmail(email != null && !email.trim().isEmpty() ? email.trim() : null);
+            cert.setValidationMethod(SslCertificate.ValidationMethod.DNS);
+            cert.setDnsProvider(SslCertificate.DnsProvider.CLOUDFLARE);
+            cert.setAutoRenew("LETS_ENCRYPT".equals(provider) && (req.getAutoRenew() == null || Boolean.TRUE.equals(req.getAutoRenew())));
+            cert.setStatus(SslCertificate.CertificateStatus.PENDING);
+            cert.setLastError(null);
+            cert = sslCertificateRepository.saveAndFlush(cert);
+
+            PreparedIssue out = new PreparedIssue();
+            out.cert = cert;
+            out.domains = domains;
+            out.provider = provider;
+            out.keyType = keyType;
+            return out;
+        } catch (RuntimeException e) {
+            releaseDomains(domains);
+            throw e;
+        }
+    }
+
+    private void executeIssueWorkflow(SslCertificate cert, List<String> domains, String provider,
+                                      String keyType, NginxTask task) throws Exception {
+        try {
+            if ("CF_ORIGIN".equals(provider)) {
+                issueWithCloudflareOrigin(cert, domains, keyType, task);
+            } else {
+                issueWithLetsEncrypt(cert, domains, keyType, task);
+            }
+            task.putResult("certificateId", cert.getId());
+            task.putResult("domains", domains);
+        } catch (Exception e) {
+            cert.setStatus(SslCertificate.CertificateStatus.ERROR);
+            cert.setLastError(e.getMessage());
+            sslCertificateRepository.save(cert);
+            try {
+                proxyConfigService.syncProxySslStatusByCertificate(cert.getId());
+            } catch (Exception ignore) {
+                // ignore
+            }
+            throw e;
+        } finally {
+            activeCertTasks.remove(cert.getId());
+            releaseDomains(domains);
+        }
+    }
+
+    private void issueWithCloudflareOrigin(SslCertificate cert, List<String> domains, String keyType, NginxTask task)
+            throws Exception {
+        task.start("order", "生成密钥对与 CSR (" + keyType + ")");
+        KeyPair domainKeyPair = createDomainKeyPair(keyType);
+        CSRBuilder csrBuilder = new CSRBuilder();
+        csrBuilder.addDomains(domains);
+        csrBuilder.sign(domainKeyPair);
+        StringWriter csrWriter = new StringWriter();
+        csrBuilder.write(csrWriter);
+        String csrPem = csrWriter.toString();
+        task.succeed("order", "CSR 已生成（" + domains.size() + " 个域名）");
+
+        task.skip("challenge", "Cloudflare Origin CA 无需 DNS-01 校验");
+        task.skip("propagation", "Cloudflare Origin CA 无需等待传播");
+        task.skip("validate", "Cloudflare Origin CA 无需 ACME 校验");
+
+        task.start("finalize", "请求 Cloudflare Origin CA 签发 15 年证书");
+        String certPem = cloudflareEdgeClient.createOriginCertificate(domains, keyType, csrPem);
+        task.succeed("finalize", "Origin CA 证书已签发");
+
+        task.start("deploy", "保存证书并更新关联站点");
+        StringWriter keyWriter = new StringWriter();
+        KeyPairUtils.writeKeyPair(domainKeyPair, keyWriter);
+        saveAndDeployCertificate(cert, certPem, keyWriter.toString(), task);
+        task.succeed("deploy", "证书已保存并就绪");
+    }
+
+    private void issueWithLetsEncrypt(SslCertificate cert, List<String> domains, String keyType, NginxTask task)
+            throws Exception {
+        boolean staging = Boolean.TRUE.equals(getAcmeSettings().get("staging"));
+        task.start("order", (staging ? "Let's Encrypt Staging" : "Let's Encrypt 正式环境") + " 创建订单");
+        Session session = new Session(staging ? LETS_ENCRYPT_STAGING_URL : LETS_ENCRYPT_URL);
+        KeyPair accountKeyPair = loadOrGenerateAccountKeyPair(staging);
+        Account account = createOrLoginAccount(session, accountKeyPair, cert.getEmail());
+        Order order = account.newOrder().domains(domains).create();
+        task.succeed("order", "订单已创建，共 " + order.getAuthorizations().size() + " 项授权");
+
+        List<PendingDnsChallenge> pending = new ArrayList<PendingDnsChallenge>();
+        try {
+            task.start("challenge", "写入 Cloudflare DNS TXT 记录");
+            for (Authorization auth : order.getAuthorizations()) {
+                if (auth.getStatus() == Status.VALID) {
+                    task.log("授权已有效，跳过：" + auth.getIdentifier().getDomain());
+                    continue;
+                }
+                Dns01Challenge ch = auth.findChallenge(Dns01Challenge.TYPE);
+                if (ch == null) {
+                    throw new AcmeException("ACME 未提供 DNS-01 校验方式: " + auth.getIdentifier().getDomain());
+                }
+                String baseDomain = auth.getIdentifier().getDomain();
+                String recordName = "_acme-challenge." + baseDomain;
+                String digest = ch.getDigest();
+                CloudflareEdgeClient.TxtRecordRef ref = cloudflareEdgeClient.addAcmeTxtRecord(baseDomain, recordName, digest);
+                pending.add(new PendingDnsChallenge(ch, ref, digest));
+                task.log("已添加 TXT 记录: " + recordName);
+            }
+            task.succeed("challenge", pending.isEmpty() ? "所有授权已缓存有效" : "已写入 " + pending.size() + " 条 TXT 记录");
+
+            if (pending.isEmpty()) {
+                task.skip("propagation", "无需等待传播");
+                task.skip("validate", "所有授权已有效");
+            } else {
+                task.start("propagation", "等待公共 DNS (8.8.8.8 / 1.1.1.1) 同步");
+                waitForAllDnsPropagation(pending, task);
+                task.succeed("propagation", "DNS TXT 记录已生效");
+
+                task.start("validate", "触发 ACME DNS-01 校验");
+                for (PendingDnsChallenge p : pending) {
+                    p.challenge.trigger();
+                }
+                waitForAllChallenges(pending, task);
+                task.succeed("validate", "全部域名校验通过");
+            }
+        } finally {
+            for (PendingDnsChallenge p : pending) {
+                cloudflareEdgeClient.deleteDnsRecordQuietly(p.ref.getZoneId(), p.ref.getRecordId());
+            }
+            if (!pending.isEmpty()) {
+                task.log("已清理 " + pending.size() + " 条临时 TXT 验证记录");
+            }
+        }
+
+        task.start("finalize", "提交 CSR 并等待签发 (" + keyType + ")");
+        KeyPair domainKeyPair = createDomainKeyPair(keyType);
+        CSRBuilder csrBuilder = new CSRBuilder();
+        csrBuilder.addDomains(domains);
+        csrBuilder.sign(domainKeyPair);
+        order.execute(csrBuilder.getEncoded());
+        waitForOrderCompletion(order, task);
+        Certificate acmeCert = order.getCertificate();
+        if (acmeCert == null) {
+            throw new AcmeException("ACME 订单已完成但未返回证书");
+        }
+        StringWriter certWriter = new StringWriter();
+        acmeCert.writeCertificate(certWriter);
+        StringWriter keyWriter = new StringWriter();
+        KeyPairUtils.writeKeyPair(domainKeyPair, keyWriter);
+        task.succeed("finalize", "证书已签发");
+
+        task.start("deploy", "保存证书并部署到 Nginx");
+        saveAndDeployCertificate(cert, certWriter.toString(), keyWriter.toString(), task);
+        task.succeed("deploy", "证书已保存并完成部署");
+    }
+
+    private void saveAndDeployCertificate(SslCertificate cert, String certPem, String keyPem, NginxTask task)
+            throws IOException {
+        saveRawPemFiles(cert, certPem, keyPem);
+
+        List<X509Certificate> chain = parseCertificateChain(certPem);
+        if (!chain.isEmpty()) {
+            X509Certificate leaf = chain.get(0);
+            cert.setIssuer(extractIssuerCn(leaf));
+            cert.setIssueDate(toLocalDateTime(leaf.getNotBefore()));
+            cert.setExpireDate(toLocalDateTime(leaf.getNotAfter()));
+        } else {
+            cert.setIssueDate(LocalDateTime.now());
+            cert.setExpireDate(LocalDateTime.now().plusDays(90));
+        }
+        cert.setStatus(SslCertificate.CertificateStatus.VALID);
+        cert.setLastError(null);
+        sslCertificateRepository.saveAndFlush(cert);
+
+        proxyConfigService.syncProxySslStatusByCertificate(cert.getId());
+
+        // 若有启用站点引用该证书，自动触发 Nginx 生效
+        List<ProxyConfig> refs = proxyConfigRepository.findBySslCertificateId(cert.getId());
+        boolean usedByEnabledSite = false;
+        for (ProxyConfig p : refs) {
+            if (p.getConfigStatus() != ProxyConfig.ConfigStatus.DISABLED && Boolean.TRUE.equals(p.getEnableSsl())) {
+                usedByEnabledSite = true;
+                break;
+            }
+        }
+        if (usedByEnabledSite) {
+            try {
+                nginxManager.apply("证书更新: " + cert.getDomain());
+                task.log("已自动同步新证书到 Nginx");
+            } catch (Exception e) {
+                task.log("自动重载 Nginx 提示（证书已成功保存）：" + e.getMessage());
+            }
+        }
+    }
+
+    private void saveRawPemFiles(SslCertificate cert, String certPem, String keyPem) throws IOException {
+        Path dir = certBaseDir.resolve("cert-" + cert.getId());
+        Files.createDirectories(dir);
+        Path certFile = dir.resolve("fullchain.pem");
+        Path keyFile = dir.resolve("privkey.pem");
+        com.doubledimple.ocicommon.vault.VaultFileStore.writeString(certFile, certPem);
+        com.doubledimple.ocicommon.vault.VaultFileStore.writeString(keyFile, keyPem);
+        NginxManager.chmod600Quietly(keyFile);
+        cert.setCertificatePath(certFile.toString());
+        cert.setPrivateKeyPath(keyFile.toString());
+    }
+
+    private KeyPair createDomainKeyPair(String keyType) {
+        if ("EC256".equalsIgnoreCase(keyType)) {
+            return KeyPairUtils.createECKeyPair("secp256r1");
+        }
+        return KeyPairUtils.createKeyPair(2048);
+    }
+
+    private KeyPair loadOrGenerateAccountKeyPair(boolean staging) throws IOException {
+        Path keyFile = Paths.get(basePath).toAbsolutePath().normalize()
+                .resolve(staging ? "acme-account-staging.key" : "account.key");
+        if (keyFile.getParent() != null) {
+            Files.createDirectories(keyFile.getParent());
+        }
+        if (Files.isRegularFile(keyFile)) {
+            String pem = com.doubledimple.ocicommon.vault.VaultFileStore.readDecryptedString(keyFile);
+            try (java.io.StringReader sr = new java.io.StringReader(pem)) {
+                return KeyPairUtils.readKeyPair(sr);
+            }
+        }
+        KeyPair kp = KeyPairUtils.createKeyPair(2048);
+        java.io.StringWriter sw = new java.io.StringWriter();
+        KeyPairUtils.writeKeyPair(kp, sw);
+        com.doubledimple.ocicommon.vault.VaultFileStore.writeString(keyFile, sw.toString());
+        NginxManager.chmod600Quietly(keyFile);
+        return kp;
+    }
+
+    private Account createOrLoginAccount(Session session, KeyPair accountKeyPair, String email) throws AcmeException {
+        try {
+            return new AccountBuilder().useKeyPair(accountKeyPair).onlyExisting().create(session);
+        } catch (AcmeException e) {
+            AccountBuilder builder = new AccountBuilder()
+                    .useKeyPair(accountKeyPair)
+                    .agreeToTermsOfService();
+            if (email != null && !email.trim().isEmpty()) {
+                builder.addContact("mailto:" + email.trim());
+            }
+            return builder.create(session);
+        }
+    }
+
+    private void waitForAllDnsPropagation(List<PendingDnsChallenge> pending, NginxTask task) throws InterruptedException {
+        int maxAttempts = 24;
+        long intervalMs = 10000L;
+        String[] resolvers = new String[]{"dns://8.8.8.8", "dns://1.1.1.1"};
+
+        for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+            boolean allMatched = true;
+            for (PendingDnsChallenge p : pending) {
+                if (!isTxtVisible(p.ref.getRecordName(), p.digest, resolvers)) {
+                    allMatched = false;
+                    break;
+                }
+            }
+            if (allMatched) {
+                return;
+            }
+            task.detail("propagation", "等待 DNS 传播 (" + attempt + "/" + maxAttempts + ")");
+            if (attempt < maxAttempts) {
+                Thread.sleep(intervalMs);
+            }
+        }
+        task.log("DNS 传播等待超时，继续尝试触发 ACME 校验");
+    }
+
+    private boolean isTxtVisible(String recordName, String expectedDigest, String[] resolvers) {
+        for (String resolver : resolvers) {
+            Hashtable<String, String> env = new Hashtable<String, String>();
+            env.put(Context.INITIAL_CONTEXT_FACTORY, "com.sun.jndi.dns.DnsContextFactory");
+            env.put(Context.PROVIDER_URL, resolver);
+            env.put("com.sun.jndi.dns.timeout.initial", "3000");
+            env.put("com.sun.jndi.dns.timeout.retries", "2");
+            DirContext ctx = null;
+            try {
+                ctx = new InitialDirContext(env);
+                Attributes attrs = ctx.getAttributes(recordName, new String[]{"TXT"});
+                Attribute txt = attrs.get("TXT");
+                if (txt != null) {
+                    for (int i = 0; i < txt.size(); i++) {
+                        String val = String.valueOf(txt.get(i)).replace("\"", "").trim();
+                        if (val.contains(expectedDigest)) {
+                            return true;
+                        }
+                    }
+                }
+            } catch (Exception ignore) {
+                // continue next resolver
+            } finally {
+                if (ctx != null) {
+                    try {
+                        ctx.close();
+                    } catch (Exception ignore) {
+                        // ignore
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private void waitForAllChallenges(List<PendingDnsChallenge> pending, NginxTask task) throws Exception {
+        int maxAttempts = 30;
+        for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+            boolean allValid = true;
+            for (PendingDnsChallenge p : pending) {
+                if (p.challenge.getStatus() == Status.VALID) {
+                    continue;
+                }
+                p.challenge.update();
+                if (p.challenge.getStatus() == Status.INVALID) {
+                    throw new AcmeException("ACME DNS-01 校验失败 (" + p.ref.getRecordName() + "): "
+                            + p.challenge.getError());
+                }
+                if (p.challenge.getStatus() != Status.VALID) {
+                    allValid = false;
+                }
+            }
+            if (allValid) {
+                return;
+            }
+            task.detail("validate", "等待 ACME 校验 (" + attempt + "/" + maxAttempts + ")");
+            Thread.sleep(5000L);
+        }
+        throw new AcmeException("ACME DNS-01 校验超时");
+    }
+
+    private void waitForOrderCompletion(Order order, NginxTask task) throws Exception {
+        int maxAttempts = 30;
+        for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+            order.update();
+            if (order.getStatus() == Status.VALID) {
+                return;
+            }
+            if (order.getStatus() == Status.INVALID) {
+                throw new AcmeException("ACME 证书订单失败: " + order.getError());
+            }
+            task.detail("finalize", "等待签发 (" + attempt + "/" + maxAttempts + ")");
+            Thread.sleep(5000L);
+        }
+        throw new AcmeException("等待 ACME 签发证书超时");
+    }
+
+    private void reserveDomains(List<String> domains) {
+        List<String> acquired = new ArrayList<String>();
+        for (String d : domains) {
+            String key = d.toLowerCase(Locale.ROOT);
+            if (!inFlightDomains.add(key)) {
+                releaseDomains(acquired);
+                throw new IllegalStateException("域名 " + d + " 正在申请或续期证书中，请稍候");
+            }
+            acquired.add(key);
+        }
+    }
+
+    private void releaseDomains(List<String> domains) {
+        if (domains == null) {
+            return;
+        }
+        for (String d : domains) {
+            inFlightDomains.remove(d.toLowerCase(Locale.ROOT));
+        }
+    }
+
+    private boolean isTaskRunning(Long certId) {
+        String tid = activeCertTasks.get(certId);
+        if (tid == null) {
+            return false;
+        }
+        NginxTask task = taskRegistry.get(tid);
+        return task != null && NginxTask.RUNNING.equals(task.getStatus());
+    }
+
+    // =================== X.509 / PEM 工具 ===================
+
+    public static List<X509Certificate> parseCertificateChain(String certPem) {
+        try {
+            CertificateFactory cf = CertificateFactory.getInstance("X.509");
+            Collection<? extends java.security.cert.Certificate> certs =
+                    cf.generateCertificates(new ByteArrayInputStream(certPem.getBytes(StandardCharsets.UTF_8)));
+            List<X509Certificate> out = new ArrayList<X509Certificate>();
+            for (java.security.cert.Certificate c : certs) {
+                if (c instanceof X509Certificate) {
+                    out.add((X509Certificate) c);
+                }
+            }
+            return out;
+        } catch (Exception e) {
+            throw new IllegalArgumentException("证书 PEM 格式不正确: " + e.getMessage(), e);
+        }
+    }
+
+    public static PrivateKey parsePrivateKey(String keyPem) {
+        try (PEMParser parser = new PEMParser(new StringReader(keyPem))) {
+            Object obj = parser.readObject();
+            if (obj == null) {
+                throw new IllegalArgumentException("无法解析私钥 PEM 内容");
+            }
+            JcaPEMKeyConverter converter = new JcaPEMKeyConverter().setProvider(BouncyCastleProvider.PROVIDER_NAME);
+            if (obj instanceof PEMKeyPair) {
+                return converter.getKeyPair((PEMKeyPair) obj).getPrivate();
+            }
+            if (obj instanceof PrivateKeyInfo) {
+                return converter.getPrivateKey((PrivateKeyInfo) obj);
+            }
+            throw new IllegalArgumentException("不支持的私钥格式（请提供未加密的 RSA 或 EC PEM 私钥）: "
+                    + obj.getClass().getSimpleName());
+        } catch (IllegalArgumentException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IllegalArgumentException("解析私钥 PEM 失败: " + e.getMessage(), e);
+        }
+    }
+
+    public static void verifyKeyMatchesCertificate(X509Certificate leaf, PrivateKey privateKey) {
+        try {
+            String pubAlg = leaf.getPublicKey().getAlgorithm();
+            String sigAlg;
+            if ("RSA".equalsIgnoreCase(pubAlg)) {
+                sigAlg = "SHA256withRSA";
+            } else if ("EC".equalsIgnoreCase(pubAlg) || "ECDSA".equalsIgnoreCase(pubAlg)) {
+                sigAlg = "SHA256withECDSA";
+            } else {
+                throw new IllegalArgumentException("不支持的证书公钥算法: " + pubAlg);
+            }
+            byte[] nonce = new byte[32];
+            new SecureRandom().nextBytes(nonce);
+            Signature signer = Signature.getInstance(sigAlg);
+            signer.initSign(privateKey);
+            signer.update(nonce);
+            byte[] sig = signer.sign();
+
+            Signature verifier = Signature.getInstance(sigAlg);
+            verifier.initVerify(leaf.getPublicKey());
+            verifier.update(nonce);
+            if (!verifier.verify(sig)) {
+                throw new IllegalArgumentException("证书与私钥不匹配");
+            }
+        } catch (IllegalArgumentException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IllegalArgumentException("证书与私钥不匹配: " + e.getMessage(), e);
+        }
+    }
+
+    public static List<String> extractDomainsFromX509(X509Certificate leaf) {
+        Set<String> domains = new LinkedHashSet<String>();
+        try {
+            Collection<List<?>> sans = leaf.getSubjectAlternativeNames();
+            if (sans != null) {
+                for (List<?> entry : sans) {
+                    if (entry != null && entry.size() >= 2 && Integer.valueOf(2).equals(entry.get(0))) {
+                        String d = NginxValidation.normalizeDomain(String.valueOf(entry.get(1)));
+                        if (d != null && !d.isEmpty()) {
+                            domains.add(d);
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignore) {
+            // fallback to subject CN
+        }
+        if (domains.isEmpty()) {
+            String cn = extractRdnValue(leaf.getSubjectX500Principal(), "CN");
+            String norm = NginxValidation.normalizeDomain(cn);
+            if (norm != null && !norm.isEmpty()) {
+                domains.add(norm);
+            }
+        }
+        return new ArrayList<String>(domains);
+    }
+
+    public static String extractIssuerCn(X509Certificate leaf) {
+        String cn = extractRdnValue(leaf.getIssuerX500Principal(), "CN");
+        if (cn != null && !cn.isEmpty()) {
+            return cn;
+        }
+        String org = extractRdnValue(leaf.getIssuerX500Principal(), "O");
+        return org != null ? org : leaf.getIssuerX500Principal().getName();
+    }
+
+    private static String extractRdnValue(X500Principal principal, String key) {
+        if (principal == null) {
+            return null;
+        }
+        try {
+            LdapName ldap = new LdapName(principal.getName(X500Principal.RFC2253));
+            for (Rdn rdn : ldap.getRdns()) {
+                if (key.equalsIgnoreCase(rdn.getType())) {
+                    return String.valueOf(rdn.getValue());
+                }
+            }
+        } catch (Exception ignore) {
+            // ignore
+        }
+        return null;
+    }
+
+    private static LocalDateTime toLocalDateTime(java.util.Date date) {
+        return date == null ? null : date.toInstant().atZone(ZoneId.systemDefault()).toLocalDateTime();
+    }
+
+    private CertificateView toView(SslCertificate cert, List<ProxyConfig> usedByList) {
+        CertificateView v = new CertificateView();
+        v.setId(cert.getId());
+        List<String> domains = NginxSiteMapper.extractCertDomains(cert);
+        v.setDomain(domains.isEmpty() ? cert.getDomain() : domains.get(0));
+        v.setDomains(domains);
+        v.setType(cert.getCertificateType() != null ? cert.getCertificateType().name() : null);
+        v.setKeyType(cert.getKeyType());
+        v.setStatus(NginxSiteMapper.deriveCertStatus(cert));
+        v.setIssuer(cert.getIssuer());
+        v.setIssueDate(NginxTimes.format(cert.getIssueDate()));
+        v.setExpireDate(NginxTimes.format(cert.getExpireDate()));
+        v.setDaysLeft(NginxSiteMapper.computeDaysLeft(cert));
+        v.setAutoRenew(Boolean.TRUE.equals(cert.getAutoRenew()));
+        v.setEmail(cert.getEmail());
+        v.setLastError(cert.getLastError());
+
+        String tid = activeCertTasks.get(cert.getId());
+        if (tid != null) {
+            NginxTask t = taskRegistry.get(tid);
+            v.setTaskId(t != null && NginxTask.RUNNING.equals(t.getStatus()) ? tid : null);
+        }
+
+        List<Map<String, Object>> used = new ArrayList<Map<String, Object>>();
+        if (usedByList != null) {
+            for (ProxyConfig p : usedByList) {
+                Map<String, Object> item = new LinkedHashMap<String, Object>();
+                item.put("id", p.getId());
+                item.put("domain", p.getDomain());
+                used.add(item);
+            }
+        }
+        v.setUsedBy(used);
+        v.setCreateTime(NginxTimes.format(cert.getCreateTime()));
+        v.setUpdateTime(NginxTimes.format(cert.getUpdateTime()));
+        return v;
+    }
+
+    private Map<Long, List<ProxyConfig>> buildUsageMap() {
+        Map<Long, List<ProxyConfig>> map = new LinkedHashMap<Long, List<ProxyConfig>>();
+        for (ProxyConfig p : proxyConfigRepository.findAll()) {
+            if (p.getSslCertificateId() != null) {
+                List<ProxyConfig> list = map.get(p.getSslCertificateId());
+                if (list == null) {
+                    list = new ArrayList<ProxyConfig>();
+                    map.put(p.getSslCertificateId(), list);
+                }
+                list.add(p);
+            }
+        }
+        return map;
+    }
+
+    private SslCertificate requireCert(Long id) {
+        return sslCertificateRepository.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("证书不存在: " + id));
+    }
+
+    private void saveSystemConfig(String key, String value) {
+        SystemConfig cfg = systemConfigRepository.findByKey(key).orElseGet(SystemConfig::new);
+        cfg.setKey(key);
+        cfg.setValue(value);
+        systemConfigRepository.save(cfg);
+    }
+
+    private void deleteCertFilesQuietly(SslCertificate cert) {
+        try {
+            Path idDir = certBaseDir.resolve("cert-" + cert.getId());
+            if (Files.isDirectory(idDir)) {
+                deleteDirectory(idDir.toFile());
+            }
+            if (cert.getCertificatePath() != null) {
+                Path p = Paths.get(cert.getCertificatePath()).toAbsolutePath().normalize().getParent();
+                if (p != null && p.startsWith(certBaseDir) && Files.isDirectory(p)) {
+                    deleteDirectory(p.toFile());
+                }
+            }
+            Path managedSslDir = nginxManager.getManagedDir().resolve("ssl").resolve(String.valueOf(cert.getId()));
+            if (Files.isDirectory(managedSslDir)) {
+                deleteDirectory(managedSslDir.toFile());
+            }
+        } catch (Exception e) {
+            log.warn("删除证书本地文件失败: {}", e.getMessage());
+        }
+    }
+
+    private void deleteDirectory(File dir) {
+        File[] list = dir.listFiles();
+        if (list != null) {
+            for (File f : list) {
+                if (f.isDirectory()) {
+                    deleteDirectory(f);
+                } else {
+                    f.delete();
+                }
+            }
+        }
+        dir.delete();
+    }
+
+    private void addFileToZip(ZipOutputStream zos, File file, String entryName) throws IOException {
+        zos.putNextEntry(new ZipEntry(entryName));
+        try (java.io.InputStream fis = com.doubledimple.ocicommon.vault.VaultFileStore.openDecryptedStream(file.toPath())) {
+            byte[] buffer = new byte[4096];
             int length;
             while ((length = fis.read(buffer)) > 0) {
                 zos.write(buffer, 0, length);
             }
         }
-
         zos.closeEntry();
     }
 
-    /**
-     * 添加README说明文件到ZIP
-     */
-    private void addReadmeToZip(ZipOutputStream zos, SslCertificate certificate) throws IOException {
-        StringBuilder readme = new StringBuilder();
-        readme.append("SSL Certificate Package\n");
-        readme.append("========================\n\n");
-        readme.append("Domain: ").append(certificate.getDomain()).append("\n");
-        readme.append("Issue Date: ").append(certificate.getIssueDate()).append("\n");
-        readme.append("Expire Date: ").append(certificate.getExpireDate()).append("\n");
-        readme.append("Certificate Type: ").append(certificate.getCertificateType()).append("\n\n");
-        readme.append("Files:\n");
-        readme.append("- fullchain.pem: Full certificate chain (certificate + intermediate certificates)\n");
-        readme.append("- privkey.pem: Private key file\n\n");
-        readme.append("Usage in Nginx:\n");
-        readme.append("ssl_certificate /path/to/fullchain.pem;\n");
-        readme.append("ssl_certificate_key /path/to/privkey.pem;\n\n");
-        readme.append("WARNING: Keep the private key file secure and never share it!\n");
-
-        ZipEntry entry = new ZipEntry("README.txt");
-        zos.putNextEntry(entry);
-        zos.write(readme.toString().getBytes());
+    private void addReadmeToZip(ZipOutputStream zos, SslCertificate cert) throws IOException {
+        StringBuilder sb = new StringBuilder();
+        sb.append("SSL Certificate Package\n");
+        sb.append("========================\n\n");
+        sb.append("Domains: ").append(String.join(", ", NginxSiteMapper.extractCertDomains(cert))).append("\n");
+        sb.append("Type: ").append(cert.getCertificateType()).append("\n");
+        sb.append("Issuer: ").append(cert.getIssuer()).append("\n");
+        sb.append("Issue Date: ").append(NginxTimes.format(cert.getIssueDate())).append("\n");
+        sb.append("Expire Date: ").append(NginxTimes.format(cert.getExpireDate())).append("\n\n");
+        sb.append("Files:\n- fullchain.pem\n- privkey.pem\n");
+        zos.putNextEntry(new ZipEntry("README.txt"));
+        zos.write(sb.toString().getBytes(StandardCharsets.UTF_8));
         zos.closeEntry();
     }
 
-    /**
-     * 根据域名查找匹配的证书
-     * 支持精确匹配和通配符匹配
-     *
-     * @param domain 域名,例如: api.example.com
-     * @return 匹配的证书列表
-     */
-    public List<CertificateDTO> findCertificatesByDomain(String domain) {
-        if (domain == null || domain.trim().isEmpty()) {
-            return new ArrayList<>();
+    private static class PendingDnsChallenge {
+        final Dns01Challenge challenge;
+        final CloudflareEdgeClient.TxtRecordRef ref;
+        final String digest;
+
+        PendingDnsChallenge(Dns01Challenge challenge, CloudflareEdgeClient.TxtRecordRef ref, String digest) {
+            this.challenge = challenge;
+            this.ref = ref;
+            this.digest = digest;
         }
-
-        // 规范化域名(转小写,去除前后空格)
-        domain = domain.trim().toLowerCase();
-
-        // 从数据库获取所有有效的证书
-        List<SslCertificate> allCertificates = sslCertificateRepository.findAllActive();
-
-        List<CertificateDTO> matchedCertificates = new ArrayList<>();
-
-        for (SslCertificate cert : allCertificates) {
-            if (isDomainMatch(domain, cert.getDomain())) {
-                CertificateDTO dto = new CertificateDTO();
-                dto.setId(cert.getId());
-                dto.setName(cert.getDomain());
-                dto.setDomain(cert.getDomain());
-                dto.setCertPath(cert.getCertificatePath());
-                dto.setKeyPath(cert.getPrivateKeyPath());
-                dto.setExpiryDate(cert.getExpireDate());
-                matchedCertificates.add(dto);
-            }
-        }
-
-        return matchedCertificates;
-    }
-
-    /**
-     * 判断域名是否匹配证书
-     * 支持以下匹配规则:
-     * 1. 精确匹配: example.com 匹配 example.com
-     * 2. 通配符匹配: *.example.com 匹配 api.example.com, www.example.com
-     * 3. 多域名证书: 一个证书可能包含多个域名
-     *
-     * @param requestDomain 请求的域名
-     * @param certDomain 证书中的域名(可能包含通配符)
-     * @return 是否匹配
-     */
-    private boolean isDomainMatch(String requestDomain, String certDomain) {
-        if (certDomain == null || certDomain.trim().isEmpty()) {
-            return false;
-        }
-        if (requestDomain == null || requestDomain.trim().isEmpty()) {
-            return false;
-        }
-
-        requestDomain = requestDomain.trim().toLowerCase();
-        certDomain = certDomain.trim().toLowerCase();
-
-        log.debug("域名匹配检查: request=[{}], cert=[{}]", requestDomain, certDomain);
-
-        // 精确匹配
-        if (requestDomain.equals(certDomain)) {
-            log.debug("匹配方式: 精确匹配");
-            return true;
-        }
-
-        // 通配符匹配
-        if (certDomain.startsWith("*.")) {
-            String baseDomain = certDomain.substring(2);
-            String expectedEnding = "." + baseDomain;
-            boolean endsWithBase = requestDomain.endsWith(expectedEnding);
-
-            if (endsWithBase) {
-                int subDomainLength = requestDomain.length() - baseDomain.length() - 1;
-                String subDomain = requestDomain.substring(0, subDomainLength);
-                boolean hasMultipleLevel = subDomain.contains(".");
-
-                if (!hasMultipleLevel) {
-                    log.debug("匹配方式: 通配符匹配(一级子域名), subDomain=[{}]", subDomain);
-                    return true;
-                }
-                return false;
-            }
-
-            // 检查是否匹配基础域名本身
-            if (requestDomain.equals(baseDomain)) {
-                log.debug("匹配方式: 通配符匹配(基础域名)");
-                return true;
-            }
-        }
-
-        // 多域名证书
-        if (certDomain.contains(",")) {
-            String[] domains = certDomain.split(",");
-            for (String domain : domains) {
-                if (isDomainMatch(requestDomain, domain.trim())) {
-                    return true;
-                }
-            }
-        }
-
-        return false;
     }
 }

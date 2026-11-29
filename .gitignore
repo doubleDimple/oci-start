@@ -57,6 +57,7 @@ tasks/
 plan.md
 .plans/
 .grok/
+/design/
 
 # Claude Code internals
 .claude/

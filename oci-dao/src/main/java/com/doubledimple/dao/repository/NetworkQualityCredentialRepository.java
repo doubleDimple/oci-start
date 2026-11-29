@@ -7,6 +7,8 @@ import javax.persistence.LockModeType;
 import java.util.Optional;
 
 public interface NetworkQualityCredentialRepository extends JpaRepository<NetworkQualityCredential, Long> {
+    @Query("select c from NetworkQualityCredential c where c.tokenHash = :hash or c.pendingHash = :hash")
+    Optional<NetworkQualityCredential> findByHash(@Param("hash") String hash);
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select c from NetworkQualityCredential c where c.tokenHash = :hash or c.pendingHash = :hash")
     Optional<NetworkQualityCredential> lockByHash(@Param("hash") String hash);

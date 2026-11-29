@@ -5,7 +5,8 @@ import {
 } from '@/api/objectStorage'
 
 /** OCI supplies cursors, not totals. Only commit navigation after a successful read. */
-export function useStorageBrowser() {
+export function useStorageBrowser(options: { preserveExternalTenant?: boolean } = {}) {
+  const preserveExternalTenant = options.preserveExternalTenant === true
   const tenantId = ref('')
   const selectedBucket = shallowRef<StorageBucket | null>(null)
   const tenants = shallowReactive({ rows: [] as StorageTenant[], loading: false, problem: null as unknown })
@@ -34,7 +35,7 @@ export function useStorageBrowser() {
       const rows = await listStorageTenants(request.signal)
       if (disposed || request !== tenantRequest) return
       tenants.rows = rows
-      if (tenantId.value && !rows.some(row => row.id === tenantId.value)) tenantId.value = ''
+      if (!preserveExternalTenant && tenantId.value && !rows.some(row => row.id === tenantId.value)) tenantId.value = ''
     } catch (cause) {
       if (!disposed && request === tenantRequest && !request.signal.aborted) tenants.problem = cause
     } finally { if (!disposed && request === tenantRequest) tenants.loading = false }

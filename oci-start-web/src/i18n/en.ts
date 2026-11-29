@@ -15,6 +15,7 @@ import dashboardBusiness from './monitor/business'
 import domainProviders from './settings/domainProviders'
 import cloudflareDns from './dns/cloudflare'
 import edgeoneDns from './dns/edgeone'
+import nginxManagement from './nginx/management'
 import vps from './vps/list'
 import vpsDetails from './vps/resourceDetails'
 import networkQuality from './settings/networkQuality'
@@ -58,8 +59,10 @@ import { mobileTenantToolsMessages } from './mobileTenantTools'
 import { mobileShellMessages } from './mobileShell'
 import { mobileRecordsMessages } from './mobileRecords'
 import { pageLayoutMessages } from './pageLayout'
+import { redwoodMessages } from './redwood'
 
 export default {
+  redwood: redwoodMessages.en,
   dashboardMonitor: dashboardMonitor.en,
   dashboardBusiness: dashboardBusiness.en,
   pageLayout: pageLayoutMessages.en,
@@ -85,6 +88,7 @@ export default {
   domainProviders: domainProviders.en,
   cloudflareDns: cloudflareDns.en,
   edgeoneDns: edgeoneDns.en,
+  nginxManagement: nginxManagement.en,
   vps: vps.en,
   vpsDetails: vpsDetails.en,
   networkQuality: networkQuality.en,
@@ -242,6 +246,10 @@ export default {
     cf: 'Cloudflare',
     eo: 'EdgeOne',
     nginx: 'Nginx',
+    nginxSites: 'Sites',
+    nginxCerts: 'SSL Certs',
+    nginxStreams: 'Streams',
+    nginxService: 'Service & Config',
     vps: 'VPS',
     vpsList: 'Instances',
     system: 'System',

@@ -68,8 +68,8 @@
 .boot-error-notice { margin: 12px 18px 0; }
 .boot-load-notice { margin: 24px; }
 .boot-image-error { margin-top: 12px; }
-.boot-columns { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); align-items: stretch; }
-.template-section, .settings-section { min-width: 0; padding: 22px 24px; }
+.boot-columns { display: grid; grid-template-columns: minmax(0, .92fr) minmax(0, 1.08fr); align-items: stretch; }
+.template-section, .settings-section { min-width: 0; padding: 20px 24px 36px; }
 .template-section { border-right: 1px solid var(--border); }
 .section-heading { margin-bottom: 16px; }
 .section-heading h2 { margin: 0; color: var(--text-primary); font-size: var(--font-size-section); font-weight: 600; }
@@ -92,6 +92,18 @@
 .is-selected .template-check { border-color: var(--brand); background: var(--brand); }
 .is-selected .template-check > i { opacity: 1; }
 .template-specs { color: var(--text-secondary); font-size: var(--font-size-secondary); line-height: 1.75; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.template-spec-pills { display: flex; flex-wrap: wrap; gap: 5px; }
+.spec-pill {
+  display: inline-flex; align-items: center; padding: 2px 7px; border-radius: 5px;
+  border: 1px solid var(--border); background: var(--bg-search); color: var(--text-secondary);
+  font-size: var(--font-size-caption); font-weight: 500; line-height: 1.45; white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.is-selected .spec-pill {
+  border-color: color-mix(in srgb, var(--brand) 28%, var(--border));
+  background: color-mix(in srgb, var(--brand) 7%, var(--bg-card));
+  color: var(--text-primary);
+}
 .template-paid-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; }
 .paid-badge { align-self: flex-start; padding: 2px 6px; border-radius: 5px; background: var(--status-warn-bg); color: var(--status-warn); font-size: var(--font-size-caption); font-weight: 500; line-height: 1.5; }
 .template-price-tag { font-size: var(--font-size-caption); font-weight: 600; color: var(--brand); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
@@ -176,9 +188,50 @@
     &:disabled { cursor: default; opacity: .6; }
   }
 }
-.field-error, .field-hint { margin: 6px 0 0; font-size: var(--font-size-secondary); line-height: 1.6; overflow-wrap: anywhere; }
+.field-error, .field-hint, .field-warn { margin: 6px 0 0; font-size: var(--font-size-secondary); line-height: 1.6; overflow-wrap: anywhere; }
 .field-error { color: var(--status-danger); }
+.field-warn { color: var(--status-warn); }
 .field-hint { color: var(--text-secondary); }
+.quick-quota-error { margin-top: 14px; padding: 10px 12px; border-radius: 8px; background: var(--status-danger-bg); }
+.boot-disk-field { padding-top: 14px; border-top: 1px dashed var(--border); }
+.disk-field-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 10px; margin-bottom: 8px; }
+.disk-field-head > label { margin-bottom: 0; color: var(--text-primary); font-size: var(--font-size-body); font-weight: 500; }
+.disk-quota-meta { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.quota-pill {
+  display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--bg-search); color: var(--text-secondary);
+  font-size: var(--font-size-caption); font-weight: 500; line-height: 1.5; font-variant-numeric: tabular-nums;
+  &.is-free { border-color: color-mix(in srgb, var(--brand) 32%, var(--border)); background: var(--brand-subtle); color: var(--brand); }
+  &.is-over { border-color: color-mix(in srgb, var(--status-danger) 42%, var(--border)); background: var(--status-danger-bg); color: var(--status-danger); }
+}
+.quota-source-tag {
+  padding: 2px 6px; border-radius: 4px; border: 1px solid var(--border); background: var(--bg-card);
+  color: var(--text-muted); font-size: 11px; line-height: 1.4;
+}
+.quota-refresh-btn {
+  display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0;
+  border: 1px solid var(--border); border-radius: 6px; background: var(--bg-card); color: var(--text-secondary); cursor: pointer;
+  &:hover:not(:disabled) { border-color: var(--brand); color: var(--brand); }
+  &:disabled { opacity: .5; cursor: default; }
+  > i { font-size: 14px; }
+}
+.free-quota-box {
+  margin-top: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--bg-search); display: flex; flex-direction: column; gap: 7px;
+  &.is-over { border-color: color-mix(in srgb, var(--status-danger) 42%, var(--border)); background: var(--status-danger-bg); }
+}
+.free-quota-bar {
+  display: flex; width: 100%; height: 7px; border-radius: 999px; overflow: hidden;
+  background: color-mix(in srgb, var(--border) 75%, transparent);
+  .bar-used { height: 100%; background: var(--text-muted); transition: width 200ms ease; }
+  .bar-req { height: 100%; background: var(--brand); transition: width 200ms ease; }
+  .bar-req.is-over { background: var(--status-danger); }
+}
+.free-quota-text {
+  margin: 0; font-size: var(--font-size-caption); color: var(--text-secondary);
+  line-height: 1.5; font-variant-numeric: tabular-nums;
+}
+.free-quota-box.is-over .free-quota-text { color: var(--status-danger); font-weight: 500; }
 .inline-state {
   display: flex; align-items: flex-start; gap: 9px; padding: 13px; border-radius: 10px; background: var(--bg-search); color: var(--text-secondary); font-size: var(--font-size-body);
   > i { flex: none; margin-top: 2px; font-size: 18px; }
@@ -235,9 +288,9 @@ button:focus-visible, input[type='checkbox']:focus-visible { outline: 2px solid 
 }
 @media (max-width: 760px) {
   .boot-toolbar-actions { align-items: center; }
-  .boot-toolbar-actions :deep(button.btn:not(.page-back-button)) { min-height: 40px; height: 40px; padding: 0 12px; font-size: var(--font-size-body); }
-  .boot-toolbar-actions .text-button { display: inline-flex; align-items: center; min-height: 40px; padding-inline: 8px; }
-  .boot-risk-trigger { width: 40px; height: 40px; }
+  .boot-toolbar-actions :deep(button.btn:not(.page-back-button)) { min-block-size: var(--mobile-btn-h, 34px); height: auto; padding: 5px 10px; font-size: var(--font-size-secondary); }
+  .boot-toolbar-actions .text-button { display: inline-flex; align-items: center; min-block-size: var(--mobile-btn-h, 34px); padding-inline: 8px; }
+  .boot-risk-trigger { width: var(--mobile-icon-btn, 34px); height: var(--mobile-icon-btn, 34px); }
 }
 @media (max-width: 600px) {
   .boot-toolbar { gap: 8px; padding: 10px 12px; }

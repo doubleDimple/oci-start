@@ -18,8 +18,8 @@ const proxyPaths = [
 ]
 
 const proxy: Record<string, ProxyOptions> = {}
-// Documentation is served by Spring, including browser navigation and its assets.
-for (const path of ['/swagger-ui', '/v3/api-docs']) {
+// Documentation and pre-boot Data Vault unlock gate are served directly by Spring / gate server.
+for (const path of ['/swagger-ui', '/v3/api-docs', '/vault-unlock']) {
   proxy[path] = { target: backend, changeOrigin: true }
 }
 for (const path of proxyPaths) {

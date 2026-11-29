@@ -4,6 +4,7 @@
 # 这些变量将由 Java 后端动态替换
 SERVER_URL={{SERVER_URL}}
 TOKEN={{TOKEN}}
+AUTH_TOKEN={{AUTH_TOKEN}}
 INTERVAL={{INTERVAL}}
 DEBUG=false
 # ===========================================
@@ -141,7 +142,11 @@ EOF
             echo "$JSON_DATA"
         else
             # -k 允许不安全HTTPS, -s 静默模式, --connect-timeout 设置超时
-            curl -k -H "Content-Type: application/json" -X POST -d "$JSON_DATA" --connect-timeout 5 -m 5 -s "$SERVER_URL" > /dev/null
+            if [ -n "$AUTH_TOKEN" ]; then
+                curl -k -H "Content-Type: application/json" -H "Authorization: Bearer $AUTH_TOKEN" -X POST -d "$JSON_DATA" --connect-timeout 5 -m 5 -s "$SERVER_URL" > /dev/null
+            else
+                curl -k -H "Content-Type: application/json" -X POST -d "$JSON_DATA" --connect-timeout 5 -m 5 -s "$SERVER_URL" > /dev/null
+            fi
         fi
 
         sleep $INTERVAL

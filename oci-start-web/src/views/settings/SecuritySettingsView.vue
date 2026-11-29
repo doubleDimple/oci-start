@@ -1,35 +1,61 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
-import { onBeforeRouteLeave, useRouter } from 'vue-router'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import PageErrorNotice from '@/components/PageErrorNotice.vue'
 import PageBackButton from '@/components/PageBackButton.vue'
 import PrimaryBtn from '@/components/PrimaryBtn.vue'
 import GhostBtn from '@/components/GhostBtn.vue'
 import { setSiteLogoName } from '@/composables/useSiteBrand'
-import { normalizeAccountSecurity, normalizeGithubSecurity, normalizeGoogleSecurity, normalizeMfaSecurity,
-  normalizeTurnstileSecurity, type SecuritySettingsApiError } from '@/api/securitySettings'
+import { normalizeAccountSecurity, normalizeGithubSecurity, normalizeGoogleSecurity, normalizeLoginTenancyName,
+  normalizeMfaSecurity, normalizeTurnstileSecurity, type SecuritySettingsApiError } from '@/api/securitySettings'
 import SecuritySecretInput from './security/SecuritySecretInput.vue'
+import SecurityVaultPanel from './security/SecurityVaultPanel.vue'
+import SecurityIpWhitelistPanel from './security/SecurityIpWhitelistPanel.vue'
+import { refreshSecurityOnboardingStatus } from '@/composables/useSecurityOnboarding'
 import { useSecuritySettings, type SecurityMutationKind } from './security/useSecuritySettings'
 import './security/security-settings.scss'
 
-type Section = 'account' | 'github' | 'google' | 'mfa' | 'turnstile'
+type Section = 'account' | 'tenancy' | 'vault' | 'ipWhitelist' | 'github' | 'google' | 'mfa' | 'turnstile'
 type SecretMode = 'keep' | 'replace' | 'clear'
 const sections: { id: Section; icon: string }[] = [
-  { id: 'account', icon: 'i-mdi-account-outline' }, { id: 'github', icon: 'i-mdi-github' },
-  { id: 'google', icon: 'i-mdi-google' }, { id: 'mfa', icon: 'i-mdi-shield-key-outline' },
-  { id: 'turnstile', icon: 'i-mdi-shield-check-outline' },
+  { id: 'account', icon: 'i-mdi-account-outline' }, { id: 'tenancy', icon: 'i-mdi-domain' },
+  { id: 'vault', icon: 'i-mdi-lock-outline' }, { id: 'ipWhitelist', icon: 'i-mdi-ip-network-outline' },
+  { id: 'github', icon: 'i-mdi-github' }, { id: 'google', icon: 'i-mdi-google' },
+  { id: 'mfa', icon: 'i-mdi-shield-key-outline' }, { id: 'turnstile', icon: 'i-mdi-shield-check-outline' },
 ]
 const { t, locale } = useI18n()
+const route = useRoute()
 const router = useRouter()
 const page = useSecuritySettings()
 const { settings, loading, loaded, problem, lastUpdated, mutation, contextLocked, canMutate, requiresReview,
   reviewReady, needRelogin, githubLookup, mfaEnrollment, mfaLoading, mfaProblem, verification } = page
-const active = ref<Section>('account')
+const initialSection = typeof route.query.section === 'string' && sections.some(s => s.id === route.query.section)
+  ? (route.query.section as Section)
+  : 'account'
+const active = ref<Section>(initialSection)
+watch(
+  () => route.query.section,
+  (section) => {
+    if (typeof section === 'string' && sections.some(s => s.id === section) && section !== active.value) {
+      active.value = section as Section
+    }
+  },
+)
 const formHeading = ref<HTMLElement>()
 const scrollArea = ref<HTMLElement>()
+const vaultPanelRef = ref<InstanceType<typeof SecurityVaultPanel> | null>(null)
+const vaultEnabled = computed(() => Boolean(vaultPanelRef.value?.isEnabled))
+const vaultLoaded = computed(() => Boolean(vaultPanelRef.value?.loaded))
+const ipWhitelistPanelRef = ref<InstanceType<typeof SecurityIpWhitelistPanel> | null>(null)
+const ipWhitelistEnabled = computed(() => Boolean(ipWhitelistPanelRef.value?.isEffectiveEnabled))
+const ipWhitelistLoaded = computed(() => Boolean(ipWhitelistPanelRef.value?.loaded))
+const ipWhitelistDirty = computed(() => Boolean(ipWhitelistPanelRef.value?.isDirty))
 const account = reactive({ currentPassword: '', newUsername: '', newPassword: '', confirmPassword: '' })
 const siteName = ref('')
+const loginTenancy = ref('')
+const tenancyCopied = ref(false)
+const tenancyCopyError = ref(false)
 const github = reactive({ enabled: false, userName: '', githubId: '', clientId: '', clientSecret: '', redirectUri: '' })
 const google = reactive({ enabled: false, email: '', clientId: '', clientSecret: '', redirectUri: '' })
 const mfa = reactive({ enabled: false, issuer: '' })
@@ -43,15 +69,19 @@ let discardAction: (() => void) | undefined
 let cancelNavigation: (() => void) | undefined
 let disposed = false
 // Baselines hold only metadata and empty secret drafts, never saved secrets.
-const baseline = reactive<Record<Section, string>>({ account: '', github: '', google: '', mfa: '', turnstile: '' })
+const baseline = reactive<Record<Section, string>>({ account: '', tenancy: '', vault: '', ipWhitelist: '', github: '', google: '', mfa: '', turnstile: '' })
 function snapshot(section: Section): string {
+  if (section === 'vault' || section === 'ipWhitelist') return ''
   if (section === 'account') return JSON.stringify({ ...account, siteName: siteName.value })
+  if (section === 'tenancy') return JSON.stringify({ loginTenancy: loginTenancy.value.trim() })
   if (section === 'github') return JSON.stringify({ ...github, mode: modes.github })
   if (section === 'google') return JSON.stringify({ ...google, mode: modes.google })
   if (section === 'turnstile') return JSON.stringify({ ...turnstile, mode: modes.turnstile })
   return JSON.stringify(mfa)
 }
-const dirty = computed(() => loaded.value && snapshot(active.value) !== baseline[active.value])
+const dirty = computed(() => active.value === 'ipWhitelist'
+  ? ipWhitelistDirty.value
+  : loaded.value && snapshot(active.value) !== baseline[active.value])
 const accountChanged = computed(() => !!(account.newUsername.trim() || account.newPassword))
 const activeChanged = computed(() => active.value === 'account' ? accountChanged.value : dirty.value)
 const disabled = computed(() => !loaded.value || loading.value || contextLocked.value || needRelogin.value || requiresReview.value || !!confirmation.value)
@@ -81,19 +111,35 @@ const enabled = computed({
 const updatedLabel = computed(() => lastUpdated.value ? t('securitySettings.lastUpdated', {
   time: new Intl.DateTimeFormat(locale.value, { hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(lastUpdated.value),
 }) : t('securitySettings.notLoaded'))
+const tenancyBookmarkUrl = computed(() => {
+  const name = loginTenancy.value.trim()
+  if (!name) return ''
+  const origin = typeof window !== 'undefined' ? window.location.origin : ''
+  return `${origin}/login?tenant=${encodeURIComponent(name)}`
+})
+const tenancyEnabled = computed(() => !!(settings.value?.loginTenancyName || '').trim())
 const confirmTitle = computed(() => confirmation.value ? t(`securitySettings.confirmTitles.${confirmation.value}`) : '')
 const confirmHint = computed(() => {
   const kind = confirmation.value
   if (kind === 'account') return t('securitySettings.confirmAccount')
   if (kind === 'logo') return t('securitySettings.confirmLogo', { name: siteName.value.trim() })
+  if (kind === 'tenancy') {
+    const trimmed = loginTenancy.value.trim()
+    return trimmed ? t('securitySettings.confirmTenancyEnable', { name: trimmed }) : t('securitySettings.confirmTenancyDisable')
+  }
   if (kind === 'regenerateMfa') return t('securitySettings.confirmRegenerate')
   if (kind === 'deleteMfa') return t('securitySettings.confirmDelete')
   if (kind === 'mfa') return t(`securitySettings.${mfa.enabled ? 'confirmMfaEnable' : 'confirmMfaDisable'}`)
   return t(`securitySettings.${enabled.value ? 'confirmEnable' : 'confirmDisable'}`, { feature: t(`securitySettings.sections.${active.value}`) })
 })
 const clearsSecret = computed(() => confirmation.value !== null && ['github', 'google', 'turnstile'].includes(confirmation.value) && secretMode.value === 'clear')
-const successLabel = computed(() => t(`securitySettings.${mutation.value.kind === 'logo' ? 'siteSaved'
-  : mutation.value.kind === 'regenerateMfa' ? 'mfaGenerated' : mutation.value.kind === 'deleteMfa' ? 'mfaDeleted' : 'saved'}`))
+const successLabel = computed(() => {
+  if (mutation.value.kind === 'logo') return t('securitySettings.siteSaved')
+  if (mutation.value.kind === 'tenancy') return t(mutation.value.result?.loginTenancyName ? 'securitySettings.tenancySaved' : 'securitySettings.tenancyDisabled')
+  if (mutation.value.kind === 'regenerateMfa') return t('securitySettings.mfaGenerated')
+  if (mutation.value.kind === 'deleteMfa') return t('securitySettings.mfaDeleted')
+  return t('securitySettings.saved')
+})
 function errorLabel(error: SecuritySettingsApiError | null): string { return error ? t(`securitySettings.errors.${error.key}`) : '' }
 function clearAccount() { Object.assign(account, { currentPassword: '', newUsername: '', newPassword: '', confirmPassword: '' }) }
 function clearEphemeral() {
@@ -104,6 +150,7 @@ function resetSection(section: Section) {
   const saved = settings.value
   if (!saved) return
   if (section === 'account') { clearAccount(); siteName.value = saved.siteLogoName }
+  if (section === 'tenancy') { loginTenancy.value = saved.loginTenancyName; tenancyCopied.value = false; tenancyCopyError.value = false }
   if (section === 'github') {
     Object.assign(github, saved.github, { clientSecret: '' }); modes.github = saved.github.hasClientSecret ? 'keep' : 'replace'
   }
@@ -131,9 +178,23 @@ function cancelDiscard() {
 }
 function acceptDiscard() {
   const action = discardAction; discardAction = undefined; cancelNavigation = undefined
-  discardVisible.value = false; resetAll(); action?.()
+  discardVisible.value = false
+  if (active.value === 'ipWhitelist') ipWhitelistPanelRef.value?.discardDraft()
+  resetAll(); action?.()
+}
+function handleIpWhitelistSaved() {
+  void refreshSecurityOnboardingStatus({ openIfIncomplete: false })
 }
 function requestRefresh() {
+  if (active.value === 'vault') {
+    void vaultPanelRef.value?.refresh()
+    return
+  }
+  if (active.value === 'ipWhitelist') {
+    if (ipWhitelistDirty.value) requestDiscard(() => { void ipWhitelistPanelRef.value?.refresh() })
+    else void ipWhitelistPanelRef.value?.refresh()
+    return
+  }
   if (contextLocked.value || confirmation.value || needRelogin.value) return
   if (dirty.value) requestDiscard(() => { void refresh() })
   else void refresh()
@@ -183,10 +244,36 @@ async function verify() {
   await page.verifyMfa(submittedCode)
 }
 function hideMfa() { page.clearMfaEnrollment(); code.value = ''; page.clearVerification() }
+function clearLoginTenancyDraft() {
+  loginTenancy.value = ''
+  validation.value = ''
+  tenancyCopied.value = false
+  tenancyCopyError.value = false
+}
+async function copyTenancyBookmark() {
+  const url = tenancyBookmarkUrl.value
+  if (!url) return
+  tenancyCopyError.value = false
+  try {
+    await navigator.clipboard.writeText(url)
+    tenancyCopied.value = true
+    window.setTimeout(() => { if (!disposed) tenancyCopied.value = false }, 2000)
+  } catch {
+    tenancyCopyError.value = true
+  }
+}
 function prepare(kind: SecurityMutationKind) {
   if (!canMutate.value || confirmation.value) return
   validation.value = ''
   if (kind === 'account' && account.newPassword !== account.confirmPassword) { validation.value = 'passwordMismatch'; return }
+  if (kind === 'account' && account.newUsername.trim() && settings.value?.loginTenancyName
+    && account.newUsername.trim().toLowerCase() === settings.value.loginTenancyName.trim().toLowerCase()) {
+    validation.value = 'usernameSameAsTenancy'; return
+  }
+  if (kind === 'tenancy' && loginTenancy.value.trim() && settings.value?.currentUsername
+    && loginTenancy.value.trim().toLowerCase() === settings.value.currentUsername.trim().toLowerCase()) {
+    validation.value = 'tenancySameAsUsername'; return
+  }
   if (kind === 'logo' && siteName.value.trim() === settings.value?.siteLogoName) return
   if (kind === 'logo' && (!siteName.value.trim() || siteName.value.trim().length > 15)) { validation.value = 'site'; return }
   if (['github', 'google', 'turnstile'].includes(kind)
@@ -194,23 +281,25 @@ function prepare(kind: SecurityMutationKind) {
       && !(kind === 'turnstile' ? turnstile.secretKey : oauthDraft.value.clientSecret).trim()))) { validation.value = 'secret'; return }
   try {
     if (kind === 'account') normalizeAccountSecurity(account)
+    if (kind === 'tenancy') normalizeLoginTenancyName(loginTenancy.value)
     if (kind === 'github') normalizeGithubSecurity({ ...github, keepSecret: modes.github === 'keep' })
     if (kind === 'google') normalizeGoogleSecurity({ ...google, keepSecret: modes.google === 'keep' })
     if (kind === 'turnstile') normalizeTurnstileSecurity({ ...turnstile, keepSecret: modes.turnstile === 'keep' })
     if (kind === 'mfa') normalizeMfaSecurity(mfa)
   } catch {
-    validation.value = kind === 'account' ? 'account' : kind === 'mfa' ? 'mfa' : kind === 'turnstile' ? 'turnstile' : 'oauth'
+    validation.value = kind === 'account' ? 'account' : kind === 'tenancy' ? 'tenancy' : kind === 'mfa' ? 'mfa' : kind === 'turnstile' ? 'turnstile' : 'oauth'
     return
   }
   page.cancelGithubLookup(); page.clearVerification(); confirmation.value = kind
 }
-function prepareActive() { prepare(active.value) }
+function prepareActive() { if (active.value !== 'vault' && active.value !== 'ipWhitelist') prepare(active.value) }
 function closeConfirmation() { if (!contextLocked.value) confirmation.value = null }
 async function submit() {
   const kind = confirmation.value
   if (!kind || !canMutate.value) return
   if (kind === 'account') await page.saveAccount(account)
   else if (kind === 'logo') await page.saveLogo(siteName.value)
+  else if (kind === 'tenancy') await page.saveLoginTenancy(loginTenancy.value)
   else if (kind === 'github') await page.saveGithub({ ...github, keepSecret: modes.github === 'keep' })
   else if (kind === 'google') await page.saveGoogle({ ...google, keepSecret: modes.google === 'keep' })
   else if (kind === 'mfa') await page.saveMfa(mfa)
@@ -271,6 +360,7 @@ onBeforeUnmount(() => {
     <div class="security-workspace">
       <nav class="security-nav" :aria-label="t('securitySettings.title')">
         <button v-for="section in sections" :key="section.id" type="button" :class="{ 'is-active': active === section.id }"
+          :title="t(`securitySettings.sections.${section.id}`)"
           :aria-current="active === section.id ? 'page' : undefined" :disabled="contextLocked || needRelogin || !!confirmation" @click="selectSection(section.id)">
           <i :class="section.icon" aria-hidden="true" /><span>{{ t(`securitySettings.sections.${section.id}`) }}</span>
         </button>
@@ -295,9 +385,27 @@ onBeforeUnmount(() => {
               <span class="security-section-icon" aria-hidden="true"><i :class="sections.find(item => item.id === active)?.icon || 'i-mdi-shield-outline'" /></span>
               <div><h2 ref="formHeading" tabindex="-1">{{ t(`securitySettings.sections.${active}`) }}</h2><p>{{ t(`securitySettings.descriptions.${active}`) }}</p></div>
             </div>
-            <label v-if="active !== 'account'" class="security-toggle"><span>{{ loaded ? t(`securitySettings.${enabled ? 'enabled' : 'disabled'}`) : '—' }}</span><input v-model="enabled" type="checkbox" role="switch" :aria-label="t('securitySettings.enable')" :disabled="disabled" /><span class="security-switch" aria-hidden="true" /></label>
+            <span v-if="active === 'tenancy'" class="security-status-pill" :class="{ 'is-active': loaded && tenancyEnabled }">
+              <span class="security-status-dot" aria-hidden="true" />
+              {{ loaded ? t(`securitySettings.${tenancyEnabled ? 'tenancyActive' : 'tenancyInactive'}`) : '—' }}
+            </span>
+            <span v-else-if="active === 'vault'" class="security-status-pill" :class="{ 'is-active': vaultLoaded && vaultEnabled }">
+              <span class="security-status-dot" aria-hidden="true" />
+              {{ vaultLoaded ? t(`securitySettings.vault.${vaultEnabled ? 'stateEnabled' : 'stateDisabled'}`) : '—' }}
+            </span>
+            <span v-else-if="active === 'ipWhitelist'" class="security-status-pill" :class="{ 'is-active': ipWhitelistLoaded && ipWhitelistEnabled }">
+              <span class="security-status-dot" aria-hidden="true" />
+              {{ ipWhitelistLoaded ? t(`securitySettings.ipWhitelist.${ipWhitelistEnabled ? 'stateEnabled' : 'stateDisabled'}`) : '—' }}
+            </span>
+            <label v-else-if="active !== 'account'" class="security-toggle"><span>{{ loaded ? t(`securitySettings.${enabled ? 'enabled' : 'disabled'}`) : '—' }}</span><input v-model="enabled" type="checkbox" role="switch" :aria-label="t('securitySettings.enable')" :disabled="disabled" /><span class="security-switch" aria-hidden="true" /></label>
           </div>
-          <form id="security-settings-form" class="security-form" :aria-busy="loading || contextLocked" @submit.prevent="prepareActive">
+          <div v-if="active === 'vault'" class="security-form">
+            <SecurityVaultPanel ref="vaultPanelRef" />
+          </div>
+          <div v-else-if="active === 'ipWhitelist'" class="security-form">
+            <SecurityIpWhitelistPanel ref="ipWhitelistPanelRef" @saved="handleIpWhitelistSaved" />
+          </div>
+          <form v-else id="security-settings-form" class="security-form" :aria-busy="loading || contextLocked" @submit.prevent="prepareActive">
             <fieldset :disabled="disabled">
               <div v-if="active === 'account'" class="security-cards">
                 <div class="security-card">
@@ -309,6 +417,51 @@ onBeforeUnmount(() => {
                   <div class="security-field"><label for="security-new-username">{{ t('securitySettings.newUsername') }}</label><input id="security-new-username" v-model="account.newUsername" type="text" autocomplete="username" :placeholder="settings?.currentUsername" autocapitalize="off" :spellcheck="false" /></div>
                   <div class="security-pair"><SecuritySecretInput id="security-new-password" v-model="account.newPassword" :disabled="disabled" :label="t('securitySettings.newPassword')" /><SecuritySecretInput id="security-confirm-password" v-model="account.confirmPassword" :disabled="disabled" :label="t('securitySettings.confirmPassword')" /></div>
                   <p class="security-help">{{ t('securitySettings.accountHint') }}</p>
+                </div>
+              </div>
+              <div v-else-if="active === 'tenancy'" class="security-cards">
+                <div class="security-card">
+                  <div class="security-field">
+                    <label for="security-login-tenancy">{{ t('securitySettings.tenancyLabel') }}</label>
+                    <div class="security-input-action">
+                      <input
+                        id="security-login-tenancy"
+                        v-model="loginTenancy"
+                        type="text"
+                        maxlength="32"
+                        autocomplete="off"
+                        autocapitalize="off"
+                        :spellcheck="false"
+                        :placeholder="t('securitySettings.tenancyPlaceholder')"
+                      />
+                      <GhostBtn v-if="loginTenancy.trim()" :disabled="disabled" @click="clearLoginTenancyDraft">
+                        <i class="i-mdi-close-circle-outline" aria-hidden="true" />{{ t('securitySettings.tenancyClear') }}
+                      </GhostBtn>
+                    </div>
+                    <small>{{ t('securitySettings.tenancyFormatHint') }}</small>
+                  </div>
+                </div>
+                <div class="security-card">
+                  <div class="security-field">
+                    <label for="security-tenancy-bookmark">{{ t('securitySettings.tenancyBookmarkLabel') }}</label>
+                    <div class="security-input-action">
+                      <input
+                        id="security-tenancy-bookmark"
+                        :value="tenancyBookmarkUrl"
+                        type="text"
+                        readonly
+                        :placeholder="t('securitySettings.tenancyBookmarkPlaceholder')"
+                      />
+                      <GhostBtn :disabled="disabled || !tenancyBookmarkUrl" @click="copyTenancyBookmark">
+                        <i :class="tenancyCopied ? 'i-mdi-check' : 'i-mdi-content-copy'" aria-hidden="true" />
+                        {{ tenancyCopied ? t('securitySettings.copied') : t('securitySettings.tenancyCopy') }}
+                      </GhostBtn>
+                    </div>
+                    <small v-if="tenancyCopyError" class="security-inline-error" role="alert">{{ t('securitySettings.copyFailed') }}</small>
+                    <small v-else>{{ t('securitySettings.tenancyBookmarkHint') }}</small>
+                  </div>
+                  <div class="security-divider" />
+                  <p class="security-help">{{ t('securitySettings.tenancyGuardNote') }}</p>
                 </div>
               </div>
               <div v-else-if="active === 'github' || active === 'google'" class="security-cards">
@@ -362,7 +515,7 @@ onBeforeUnmount(() => {
             <p v-if="validation" class="security-inline-error" role="alert">{{ t(`securitySettings.validation.${validation}`) }}</p>
           </form>
         </div>
-        <footer class="security-footer"><span role="status">{{ contextLocked ? t('securitySettings.submitting') : dirty ? t('securitySettings.dirty') : '' }}</span><PrimaryBtn type="submit" form="security-settings-form" :loading="contextLocked" :disabled="!canMutate || !activeChanged || !!confirmation"><i class="i-mdi-check" aria-hidden="true" />{{ t(`securitySettings.${active === 'account' ? 'accountSave' : 'save'}`) }}</PrimaryBtn></footer>
+        <footer v-if="active !== 'vault' && active !== 'ipWhitelist'" class="security-footer"><span role="status">{{ contextLocked ? t('securitySettings.submitting') : dirty ? t('securitySettings.dirty') : '' }}</span><PrimaryBtn type="submit" form="security-settings-form" :loading="contextLocked" :disabled="!canMutate || !activeChanged || !!confirmation"><i class="i-mdi-check" aria-hidden="true" />{{ t(`securitySettings.${active === 'account' ? 'accountSave' : 'save'}`) }}</PrimaryBtn></footer>
       </div>
     </div>
     <el-dialog :model-value="!!confirmation" class="security-confirm-dialog" :title="confirmTitle" width="520px" append-to-body :close-on-click-modal="false" :close-on-press-escape="!contextLocked" :show-close="!contextLocked" :before-close="closeConfirmation">

@@ -139,18 +139,21 @@ public class ConsoleWebSocketHandler extends TextWebSocketHandler {
         final WebsockifyConfig.LocalVncPortReservation portReservation;
         final AtomicBoolean listenerReady;
         final AtomicReference<String> lastError;
+        final com.doubledimple.ocicommon.vault.VaultFileStore.TempKeyHandle tempKeyHandle;
         final AtomicBoolean destroyed = new AtomicBoolean();
         volatile Thread exitMonitor;
 
         SshTunnelProcess(Process process, Thread stdoutReader, Thread stderrReader,
                          WebsockifyConfig.LocalVncPortReservation portReservation,
-                         AtomicBoolean listenerReady, AtomicReference<String> lastError) {
+                         AtomicBoolean listenerReady, AtomicReference<String> lastError,
+                         com.doubledimple.ocicommon.vault.VaultFileStore.TempKeyHandle tempKeyHandle) {
             this.process = process;
             this.stdoutReader = stdoutReader;
             this.stderrReader = stderrReader;
             this.portReservation = portReservation;
             this.listenerReady = listenerReady;
             this.lastError = lastError;
+            this.tempKeyHandle = tempKeyHandle;
         }
 
         void destroy() {
@@ -159,6 +162,9 @@ public class ConsoleWebSocketHandler extends TextWebSocketHandler {
             if (stderrReader != null) stderrReader.interrupt();
             if (exitMonitor != null && exitMonitor != Thread.currentThread()) exitMonitor.interrupt();
             stopVncProcessAndReleasePort(process, portReservation);
+            if (tempKeyHandle != null) {
+                tempKeyHandle.close();
+            }
         }
 
         String failureMessage() {
@@ -556,8 +562,8 @@ public class ConsoleWebSocketHandler extends TextWebSocketHandler {
 
             log.info("正在保存私钥到: {}", keyFilePath);
 
-            // 保存文件
-            Files.write(keyFilePath, privateKey.getBytes());
+            // 保存文件（启用数据保险库时自动加密落盘）
+            com.doubledimple.ocicommon.vault.VaultFileStore.writeString(keyFilePath, privateKey);
 
             // 获取文件对象并验证
             File keyFile = keyFilePath.toFile();
@@ -669,6 +675,7 @@ public class ConsoleWebSocketHandler extends TextWebSocketHandler {
         Process process = null;
         SshTunnelProcess tunnel = null;
         WebsockifyConfig.LocalVncPortReservation portReservation = null;
+        com.doubledimple.ocicommon.vault.VaultFileStore.TempKeyHandle tempKeyHandle = null;
         boolean retained = false;
         try {
             ConsolePreparation preparation = requireConsoleActive(webSocketSession);
@@ -681,6 +688,8 @@ public class ConsoleWebSocketHandler extends TextWebSocketHandler {
                 sendMessage(webSocketSession, "密钥文件不存在或无法读取: " + absoluteKeyFilePath + "\r\n");
                 return false;
             }
+            tempKeyHandle = com.doubledimple.ocicommon.vault.VaultFileStore.materializeForExternalProcess(
+                    Paths.get(absoluteKeyFilePath), "console-ssh");
 
             String connectionId = connectionIds.get(webSocketSession.getId());
             String proxyHost = plan.getProxyHost() == null ? plan.getOuterHost() : plan.getProxyHost();
@@ -708,7 +717,8 @@ public class ConsoleWebSocketHandler extends TextWebSocketHandler {
             // Both SSH hops share a console-scoped trust store, never the
             // server operator's personal known_hosts. Keep verification on.
             List<String> tunnelArguments = buildVncTunnelArguments(
-                    absoluteKeyFilePath, connectionId, plan, localVncPort);
+                    tempKeyHandle.getPath().toString(), Paths.get(absoluteKeyFilePath).getParent(),
+                    connectionId, plan, localVncPort);
             String vncTunnelCommand = shellCommand(tunnelArguments);
 
             log.info("生成的VNC隧道命令: {}", vncTunnelCommand);
@@ -725,7 +735,7 @@ public class ConsoleWebSocketHandler extends TextWebSocketHandler {
             Thread[] readers = readProcessOutput(webSocketSession, process, lastTunnelError,
                     localVncPort, listenerReady);
             tunnel = new SshTunnelProcess(process, readers[0], readers[1], portReservation,
-                    listenerReady, lastTunnelError);
+                    listenerReady, lastTunnelError, tempKeyHandle);
             synchronized (preparation) {
                 requireConsoleActive(webSocketSession);
                 // Register before waiting, so close can stop the live process.
@@ -780,6 +790,9 @@ public class ConsoleWebSocketHandler extends TextWebSocketHandler {
                     tunnel.destroy();
                 } else {
                     stopVncProcessAndReleasePort(process, portReservation);
+                    if (tempKeyHandle != null) {
+                        tempKeyHandle.close();
+                    }
                 }
             }
         }
@@ -989,6 +1002,12 @@ public class ConsoleWebSocketHandler extends TextWebSocketHandler {
     /** Build both automatic and manual tunnels with identical host verification. */
     private List<String> buildVncTunnelArguments(String keyPath, String connectionId,
                                                 VncConnectionPlan plan, int localPort) throws IOException {
+        Path keyFile = Paths.get(keyPath).toAbsolutePath().normalize();
+        return buildVncTunnelArguments(keyPath, keyFile.getParent(), connectionId, plan, localPort);
+    }
+
+    private List<String> buildVncTunnelArguments(String keyPath, Path knownHostsDir, String connectionId,
+                                                VncConnectionPlan plan, int localPort) throws IOException {
         if (connectionId == null || !connectionId.matches("ocid1\\.instanceconsoleconnection\\.[A-Za-z0-9._-]+")
                 || plan == null
                 || localPort < 1 || localPort > 65535) {
@@ -996,7 +1015,8 @@ public class ConsoleWebSocketHandler extends TextWebSocketHandler {
         }
         String scope = consoleTrustScope(connectionId);
         Path keyFile = Paths.get(keyPath).toAbsolutePath().normalize();
-        Path knownHosts = keyFile.getParent().resolve("known_hosts-" + scope);
+        Path hostDir = knownHostsDir != null ? knownHostsDir.toAbsolutePath().normalize() : keyFile.getParent();
+        Path knownHosts = hostDir.resolve("known_hosts-" + scope);
         sshPath(keyFile);
         sshPath(knownHosts);
         try {

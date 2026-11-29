@@ -33,6 +33,14 @@
           var bootLang = ['zh', 'zh_CN', 'zh_TW', 'en', 'en_US'].includes(queryLang) ? queryLang : localStorage.getItem('lang')
           document.documentElement.lang = bootLang === 'en' || bootLang === 'en_US' ? 'en' : 'zh-CN'
         } catch (e) {}
+        try {
+          var bootSkin = localStorage.getItem('oci_ui_skin') === 'default' ? 'default' : 'oci-redwood'
+          if (bootSkin === 'oci-redwood') {
+            document.documentElement.setAttribute('data-ui-skin', 'oci-redwood')
+          } else {
+            document.documentElement.removeAttribute('data-ui-skin')
+          }
+        } catch (e) {}
       })()
     </script>
   </head>

@@ -8,13 +8,19 @@ import { hasTenantPermission, loadTenantPermissionContext, loadInstancePermissio
 import { sessionExpired } from '@/utils/session'
 import { createAuthenticationGuard } from './authGuard'
 
-const layout = () => import('@/layouts/DefaultLayout.vue')
+const layout = () => import('@/layouts/ShellHost.vue')
 
 const children: RouteRecordRaw[] = [
   { path: 'about/author', meta: { title: '关于 Oci-Start', titleKey: 'headerVersion.about' }, component: () => import('@/views/common/AboutView.vue') },
   { path: 'boot/dashboard', meta: { title: '系统资源监控', id: 'api-dashboard' }, component: () => import('@/views/dashboard/DashboardView.vue') },
   { path: 'resource/list', meta: { title: 'OCI 区域管理', id: 'api-records' }, component: () => import('@/views/regions/RegionsView.vue') },
   { path: 'tenants/list', meta: { title: 'OCI 租户管理', id: 'api-management' }, component: () => import('@/views/tenants/TenantsView.vue') },
+  { path: 'redwood/tenant/:id', meta: { title: '租户工作台', id: 'api-management' }, component: () => import('@/skins/oci-redwood/views/RedwoodTenantDetailView.vue') },
+  { path: 'redwood/instance/:id', meta: { title: '实例详情', id: 'api-ociMachineList' }, component: () => import('@/skins/oci-redwood/views/RedwoodInstanceDetailView.vue') },
+  { path: 'redwood/billing/invoices', meta: { title: '付款与发票', id: 'api-management' }, component: () => import('@/skins/oci-redwood/views/RedwoodBillingInvoicesView.vue') },
+  { path: 'redwood/billing/credits', meta: { title: '我的赠金', id: 'api-management' }, component: () => import('@/skins/oci-redwood/views/RedwoodBillingCreditsView.vue') },
+  { path: 'redwood/network', meta: { title: '网络管理', id: 'api-management' }, component: () => import('@/skins/oci-redwood/views/RedwoodNetworkView.vue') },
+  { path: 'redwood/announcements', meta: { title: '公告管理', id: 'api-management' }, component: () => import('@/skins/oci-redwood/views/RedwoodAnnouncementsView.vue') },
   { path: 'tenants/regionList', meta: { title: '区域列表', id: 'api-management' }, component: () => import('@/views/tenants/TenantRegionsView.vue') },
   { path: 'tenants/auditPage', meta: { title: '审计日志', id: 'api-management' }, component: () => import('@/views/tenants/TenantAuditView.vue') },
   { path: 'tenants/users', meta: { title: '用户与安全', id: 'api-management' }, component: () => import('@/views/tenants/TenantIdentityView.vue') },
@@ -42,7 +48,25 @@ const children: RouteRecordRaw[] = [
   { path: 'system/domainSettings', meta: { title: '密钥配置', id: 'domain-settings' }, component: () => import('@/views/settings/DomainSettingsView.vue') },
   { path: 'dns/cloudflare', meta: { title: 'CF 管理', id: 'cloudflare-servers' }, component: () => import('@/views/dns/CloudflareView.vue') },
   { path: 'dns/edgeone', meta: { title: 'EO 管理', id: 'edgeOne-servers' }, component: () => import('@/views/dns/EdgeOneView.vue') },
-  { path: 'ssl/nginx/management', meta: { title: 'Nginx 管理', id: 'nginx-management' }, component: () => import('@/views/nginx/NginxView.vue') },
+  {
+    path: 'ssl/nginx/management',
+    redirect: to => {
+      const tab = Array.isArray(to.query.tab) ? to.query.tab[0] : to.query.tab
+      const map: Record<string, string> = {
+        sites: '/ssl/nginx/sites',
+        certs: '/ssl/nginx/certs',
+        streams: '/ssl/nginx/streams',
+        service: '/ssl/nginx/service',
+      }
+      const query = { ...to.query }
+      delete query.tab
+      return { path: (typeof tab === 'string' && map[tab]) || '/ssl/nginx/sites', query }
+    },
+  },
+  { path: 'ssl/nginx/sites', meta: { title: '站点管理', titleKey: 'nav.nginxSites', id: 'nginx-sites' }, props: { tab: 'sites' }, component: () => import('@/views/nginx/NginxView.vue') },
+  { path: 'ssl/nginx/certs', meta: { title: 'SSL 证书', titleKey: 'nav.nginxCerts', id: 'nginx-certs' }, props: { tab: 'certs' }, component: () => import('@/views/nginx/NginxView.vue') },
+  { path: 'ssl/nginx/streams', meta: { title: '端口转发', titleKey: 'nav.nginxStreams', id: 'nginx-streams' }, props: { tab: 'streams' }, component: () => import('@/views/nginx/NginxView.vue') },
+  { path: 'ssl/nginx/service', meta: { title: '服务与配置', titleKey: 'nav.nginxService', id: 'nginx-service' }, props: { tab: 'service' }, component: () => import('@/views/nginx/NginxView.vue') },
   { path: 'vps/instances/list', meta: { title: '资源管理', id: 'vps-instances' }, component: () => import('@/views/vps/VpsListView.vue') },
   {
     path: 'system/ipSettings',
@@ -93,6 +117,7 @@ const router = createRouter({
   history: createWebHistory('/'),
   routes: [
     { path: '/login', alias: '/m/login', meta: { public: true }, component: () => import('@/views/auth/LoginView.vue') },
+    { path: '/vault-unlock', redirect: '/login' },
     { path: '/forbidden', meta: { public: true }, component: () => import('@/views/auth/ForbiddenView.vue') },
     { path: '/m', redirect: to => ({ path: '/m/tenants', query: to.query }) },
     { path: '/m/sysHelp', redirect: '/m/instances' },
@@ -135,6 +160,10 @@ const tenantRoutePermissions: Record<string, TenantPermission> = {
   '/tenants/bootList': 'INSTANCE_CREATE',
   '/boot/fullBootList': 'INSTANCE_CREATE',
   '/cost/costPage': 'COST_READ',
+  '/redwood/billing/invoices': 'COST_READ',
+  '/redwood/billing/credits': 'COST_READ',
+  '/redwood/network': 'BASIC_READ',
+  '/redwood/announcements': 'BASIC_READ',
   '/monitor/homePage': 'TRAFFIC_READ',
 }
 const instanceRoutePermissions: Record<string, TenantPermission> = {

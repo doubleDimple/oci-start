@@ -39,9 +39,16 @@ const setupSource = `import { h as __testH } from '${vueUrl}';\n` + script.conte
   if (source === '@/api/ociBoot') {
     return `
       const bootError = () => 'error'
+      const MIN_BOOT_VOLUME_GB = 47
+      const MAX_BOOT_VOLUME_GB = 32768
+      const FREE_TIER_BOOT_VOLUME_LIMIT_GB = 200
       const generateBootPassword = async () => 'Pass#12345'
       const getBootImages = async () => []
       const getBootRegions = (...args) => globalThis.addBootFixture.getBootRegions(...args)
+      const getBootVolumeQuota = async () => ({
+        tenantId: '101', accountPlan: 'PAID', freeTier: false, minBootVolumeGb: 47, maxBootVolumeGb: 32768,
+        freeTierTotalLimitGb: 200, usedBootVolumeGb: 0, remainingFreeGb: null, activeVolumeCount: 0, source: 'local', cloudChecked: false,
+      })
       const isBootTenantId = value => typeof value === 'string' && /^\\d+$/.test(value)
       const saveBootTask = async () => ({})
     `

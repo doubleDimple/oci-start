@@ -764,8 +764,8 @@
 }
 @media (max-width: 760px) {
   .vps-page, .vps-operation-dialog {
-    .btn { height: auto; min-height: 44px; padding: 8px 14px; font-size: var(--font-size-body); }
-    .vps-outline-button { min-height: 44px; }
+    .btn { height: auto; min-block-size: var(--mobile-btn-h, 34px); padding: 5px 10px; font-size: var(--font-size-secondary); }
+    .vps-outline-button { min-block-size: var(--mobile-btn-h, 34px); }
   }
   .vps-page {
     .vps-toolbar, .vps-statusbar, .vps-footnote { padding-inline: 12px; }
@@ -778,8 +778,8 @@
     .vps-table-body { scrollbar-gutter: auto; }
     .vps-mobile-name { display: block; width: 100%; min-height: 32px; padding: 0; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text-primary); text-align: left; font: 600 var(--font-size-body)/1.5 var(--sans); cursor: pointer; }
     .vps-mobile-name:disabled { cursor: default; }
-    .vps-mobile-card .vps-compact-ssh, .vps-mobile-card .vps-compact-more { min-height: 40px; }
-    .vps-mobile-card .vps-compact-more { min-width: 40px; }
+    .vps-mobile-card .vps-compact-ssh, .vps-mobile-card .vps-compact-more { min-block-size: var(--mobile-btn-h, 34px); }
+    .vps-mobile-card .vps-compact-more { min-inline-size: var(--mobile-icon-btn, 34px); }
     .vps-mobile-fields .vps-reveal { min-height: 32px; }
     .vps-mobile-card .vps-badge { font-size: var(--font-size-body); }
     .vps-mobile-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 16px 0 0; }

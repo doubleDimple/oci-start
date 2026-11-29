@@ -72,6 +72,18 @@ public class GlobalLoginGuard {
         requireAllowed(status());
     }
 
+    // [TEMP_RESET_PWD] 应急本机重置密码解除全站锁方法（默认注释关闭，详见 tasks/local-password-reset-guide.md）
+    /*
+    public void clearGlobalLock() {
+        update(state -> {
+            state.failures = 0;
+            state.blocked = false;
+            state.blockedUntil = null;
+            state.recovery = null;
+        });
+    }
+    */
+
     /** Commit every failure, including the third, before reporting that the login entrance is blocked. */
     public void recordCredentialFailure() {
         LoginStatus result = update(state -> {

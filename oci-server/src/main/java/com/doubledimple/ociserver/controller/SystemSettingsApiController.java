@@ -331,6 +331,7 @@ public class SystemSettingsApiController  extends BaseController{
             Map<String, Object> data = new HashMap<>();
             data.put("currentUsername", UserContext.getUsername());
             data.put("siteLogoName", systemConfigService.getSiteLogoName());
+            data.put("loginTenancyName", systemConfigService.getLoginTenancyName());
             if (redacted) {
                 GithubConfig github = systemConfigService.getGithubConfig();
                 Map<String, Object> safeGithub = new HashMap<>();
@@ -728,6 +729,35 @@ public class SystemSettingsApiController  extends BaseController{
             return ResponseEntity.ok(response);
         } catch (Exception e) {
             return ResponseEntity.badRequest().body("品牌名称保存失败，名称应为 1–15 个字符，请重新读取确认");
+        }
+    }
+
+    @GetMapping("/settings/login-tenancy-status")
+    public ResponseEntity<?> loginTenancyStatus() {
+        boolean configured = org.apache.commons.lang3.StringUtils.isNotBlank(systemConfigService.getLoginTenancyName());
+        return ResponseEntity.ok()
+                .header("Cache-Control", "no-store")
+                .body(successBody(java.util.Collections.singletonMap("configured", configured)));
+    }
+
+    @PostMapping("/settings/login-tenancy")
+    public ResponseEntity<?> updateLoginTenancy(@RequestBody(required = false) Map<String, String> request,
+                                                HttpServletRequest httpRequest) {
+        guardSecurityWrite(httpRequest);
+        try {
+            String raw = request != null ? request.get("tenancyName") : "";
+            String saved = systemConfigService.updateLoginTenancyName(raw);
+            return ResponseEntity.ok()
+                    .header("Cache-Control", "no-store")
+                    .body(successBody(java.util.Collections.singletonMap("loginTenancyName", saved)));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest()
+                    .header("Cache-Control", "no-store")
+                    .body(e.getMessage());
+        } catch (Exception e) {
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                    .header("Cache-Control", "no-store")
+                    .body("登录租户门禁配置保存失败，请重新读取确认");
         }
     }
 

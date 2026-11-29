@@ -34,8 +34,13 @@ function clampPage(value: number, pages: number) {
   return Number.isSafeInteger(value) ? Math.min(Math.max(1, value), pages) : 1
 }
 
+export interface UseAiModelsDataOptions {
+  /** Keep an externally synced tenantId (e.g. Redwood topbar region) even when absent from /system/ai/tenants. */
+  preserveExternalTenant?: boolean
+}
+
 /** Read-only data for the OCI AI models page. Writes remain owned by its view. */
-export function useAiModelsData() {
+export function useAiModelsData(options: UseAiModelsDataOptions = {}) {
   const tenantId = ref('')
   const filterByTenant = ref(false)
   const tenantLane = createLane<AiModelTenant>()
@@ -118,7 +123,9 @@ export function useAiModelsData() {
     return readLane(tenantLane, listAiModelTenants, undefined, (rows) => {
       // This endpoint returns the complete tenant list, so an absent selected
       // tenant can be cleared after success, never after a failed refresh.
-      if (tenantId.value && !rows.some((tenant) => tenant.id === tenantId.value)) tenantId.value = ''
+      if (!options.preserveExternalTenant && tenantId.value && !rows.some((tenant) => tenant.id === tenantId.value)) {
+        tenantId.value = ''
+      }
     })
   }
   function loadModels(): Promise<boolean> {

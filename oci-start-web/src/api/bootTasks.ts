@@ -106,7 +106,9 @@ export async function getBootTaskBatchCount(action: 'batchStart' | 'batchStop', 
   return count(body.count)
 }
 export function validBootTaskEdit(input: BootTaskEdit): boolean {
-  if (!isBootTenantId(input.id) || ![input.ocpu, input.memory, input.disk, input.loopTime].every(value => Number.isInteger(value) && value >= 1 && value <= 2147483647)
+  if (!isBootTenantId(input.id)
+    || ![input.ocpu, input.memory, input.disk, input.loopTime].every(value => Number.isInteger(value) && value >= 1 && value <= 2147483647)
+    || input.disk < 47 || input.disk > 32768
     || !input.rootPassword.trim()) return false
   if (!input.dayGap) return true
   const match = /^(\d{1,2})-(\d{1,2})$/.exec(input.dayGap)

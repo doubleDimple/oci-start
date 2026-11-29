@@ -161,3 +161,33 @@ test('OAuth and code-sending security failures preserve safe server text and HTT
   fetch.mock.mockImplementation(async () => new Response('<html>Gateway error</html>', { status: 503 }))
   await assert.rejects(auth.oauthLoginUrl('google', false), { key: 'failed', detail: '', status: 503 })
 })
+
+test('bootstrap validates optional tenancy gate fields without leaking tenancy when unverified', async t => {
+  const gated = { ...config, tenancyGateEnabled: true, tenancyVerified: false, verifiedTenancyName: '' }
+  const fetch = t.mock.method(globalThis, 'fetch', async () => json(gated))
+  assert.deepEqual(await auth.fetchAuthBootstrap('zh'), gated)
+  for (const invalid of [{ tenancyGateEnabled: 'yes' }, { tenancyVerified: 1 }, { verifiedTenancyName: 42 }]) {
+    fetch.mock.mockImplementation(async () => json({ ...gated, ...invalid }))
+    await assert.rejects(auth.fetchAuthBootstrap('zh'), { key: 'invalidResponse' })
+  }
+})
+
+test('verifyLoginTenancy, resetLoginTenancy and loginPayload handle tenancy gate cleanly', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => json({ success: true, verified: true, tenancyName: 'my-cloud-prod' }))
+  const verified = await auth.verifyLoginTenancy('  my-cloud-prod  ')
+  assert.deepEqual(verified, { verified: true, tenancyName: 'my-cloud-prod' })
+  assert.equal(fetch.mock.calls[0].arguments[0], '/api/auth/verify-tenancy')
+  assert.equal(JSON.parse(fetch.mock.calls[0].arguments[1].body).tenancyName, 'my-cloud-prod')
+
+  fetch.mock.mockImplementation(async () => json({ success: false, message: '云账户（租户）名称无效，请核对后重试' }, 400))
+  await assert.rejects(auth.verifyLoginTenancy('wrong-name'), { key: 'failed', detail: '云账户（租户）名称无效，请核对后重试', status: 400 })
+
+  fetch.mock.mockImplementation(async () => json({ success: true }))
+  await auth.resetLoginTenancy()
+  assert.equal(fetch.mock.calls.at(-1).arguments[0], '/api/auth/reset-tenancy')
+
+  const payloadWithoutTenancy = auth.loginPayload(values, config, () => 'encrypted')
+  assert.equal(payloadWithoutTenancy.has('tenancyName'), false)
+  const payloadWithTenancy = auth.loginPayload({ ...values, tenancyName: ' my-cloud-prod ' }, config, () => 'encrypted')
+  assert.equal(payloadWithTenancy.get('tenancyName'), 'my-cloud-prod')
+})

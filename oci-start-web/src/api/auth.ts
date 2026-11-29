@@ -14,6 +14,9 @@ export interface AuthBootstrap {
   loginBlocked?: boolean
   loginBlockedUntil?: string | null
   loginBlockedMessage?: string | null
+  tenancyGateEnabled?: boolean
+  tenancyVerified?: boolean
+  verifiedTenancyName?: string
 }
 
 export class AuthError extends Error {
@@ -71,7 +74,10 @@ export async function fetchAuthBootstrap(locale: string, signal?: AbortSignal): 
     || typeof body.turnstileSiteKey !== 'string' || (body.turnstileEnabled && !body.turnstileSiteKey)) throw new AuthError('invalidResponse')
   if ((body.loginBlocked !== undefined && typeof body.loginBlocked !== 'boolean')
     || (body.loginBlockedUntil != null && typeof body.loginBlockedUntil !== 'string')
-    || (body.loginBlockedMessage != null && typeof body.loginBlockedMessage !== 'string')) throw new AuthError('invalidResponse')
+    || (body.loginBlockedMessage != null && typeof body.loginBlockedMessage !== 'string')
+    || (body.tenancyGateEnabled !== undefined && typeof body.tenancyGateEnabled !== 'boolean')
+    || (body.tenancyVerified !== undefined && typeof body.tenancyVerified !== 'boolean')
+    || (body.verifiedTenancyName != null && typeof body.verifiedTenancyName !== 'string')) throw new AuthError('invalidResponse')
   return body as unknown as AuthBootstrap
 }
 
@@ -83,6 +89,7 @@ export interface LoginValues {
   verificationCode: string
   mfaCode: string
   turnstileToken: string
+  tenancyName?: string
 }
 
 export function normalizeLoginVerificationCode(value: string): string {
@@ -101,6 +108,7 @@ export function loginPayload(values: LoginValues, config: AuthBootstrap, encrypt
   if (values.method === 'message' && config.messageEnabled) body.set('verificationCode', normalizeLoginVerificationCode(values.verificationCode))
   if (values.method === 'mfa' && config.mfaEnabled) body.set('mfaCode', values.mfaCode)
   if (config.turnstileEnabled) body.set('cf-turnstile-response', values.turnstileToken)
+  if (values.tenancyName && values.tenancyName.trim()) body.set('tenancyName', values.tenancyName.trim())
   return body
 }
 
@@ -123,6 +131,18 @@ function post(path: string, body: object, signal?: AbortSignal, allowEmpty = fal
 
 export const registerAccount = (username: string, password: string, signal?: AbortSignal) => post('/api/register-first-user', { username, password }, signal, true)
 export const sendLoginCode = (username: string, signal?: AbortSignal) => post('/api/send-verification-code', { username }, signal, true)
+export async function verifyLoginTenancy(tenancyName: string, signal?: AbortSignal): Promise<{ verified: boolean; tenancyName: string }> {
+  const normalized = tenancyName.trim()
+  const result = await post('/api/auth/verify-tenancy', { tenancyName: normalized }, signal)
+  if (result.success !== true || result.verified !== true) throw new AuthError('invalidResponse')
+  return {
+    verified: true,
+    tenancyName: typeof result.tenancyName === 'string' && result.tenancyName ? result.tenancyName : normalized,
+  }
+}
+export async function resetLoginTenancy(signal?: AbortSignal): Promise<void> {
+  await post('/api/auth/reset-tenancy', {}, signal, true)
+}
 /* 忘记密码 API 已停用，与后台路由同步保留为注释。
 async function resetRequest(path: string, body: object, signal?: AbortSignal) {
   const result = await post(path, body, signal)

@@ -26,7 +26,7 @@ defineProps<{ danger?: boolean; loading?: boolean; disabled?: boolean }>()
   transition: transform 180ms cubic-bezier(.22, 1, .36, 1), background-color 180ms ease, border-color 180ms ease;
 }
 @media (max-width: 760px) {
-  .btn { min-height: 40px; padding: 8px 14px; font-size: var(--font-size-body); }
+  .btn { min-block-size: var(--mobile-btn-h, 34px); padding: 5px 10px; font-size: var(--font-size-secondary); }
 }
 .btn:not(:disabled):hover { background: var(--bg-hover); }
 .btn:not(:disabled):active { transform: scale(.97); }

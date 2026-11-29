@@ -22,7 +22,6 @@ import com.doubledimple.ociserver.service.message.factory.MessageFactory;
 import com.doubledimple.ociserver.service.mfa.OTPService;
 import com.doubledimple.ociserver.service.mfa.MfaBackupService;
 import com.doubledimple.ociserver.service.mfa.MfaImportCodec;
-import com.doubledimple.ociserver.service.nginx.NginxConfigService;
 import com.doubledimple.ociserver.service.nginx.ProxyConfigService;
 import com.doubledimple.ociserver.service.nginx.SslCertificateService;
 import com.google.common.base.Ticker;

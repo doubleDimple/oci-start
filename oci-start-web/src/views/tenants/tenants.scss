@@ -331,23 +331,67 @@
   .skeleton-name { width: 155px; height: 13px; }
 
   @media (max-width: 760px) {
-    .list-toolbar { padding: 12px; gap: 8px; }
-    .tenant-search { flex-basis: 100%; width: 100%; max-width: none; height: 40px; }
+    height: auto;
+    min-height: 0;
+
+    .tenant-card {
+      flex: none;
+      overflow: visible;
+      border: 0;
+      border-radius: 0;
+      background: transparent;
+      box-shadow: none;
+    }
+    .table-stage { flex: none; }
+    .table-scroll { overflow: visible; }
+    .list-toolbar { padding: 0 0 10px; gap: 8px; }
+    .tenant-search {
+      flex-basis: 100%;
+      width: 100%;
+      max-width: none;
+      height: var(--mobile-input-h, 36px);
+      background: var(--bg-card);
+      border-color: color-mix(in srgb, var(--border) 65%, transparent);
+      border-radius: 10px;
+    }
     .tenant-search kbd { display: none; }
     .toolbar-actions { width: 100%; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: 0; }
-    .toolbar-button { width: 40px; height: 40px; }
-    .toolbar-actions button.btn.tenant-import { height: 40px; min-height: 40px; padding: 0 14px; margin-left: auto; font-size: var(--font-size-body); }
-    .search-context { padding: 0 12px 12px; }
-    .list-error { margin: 0 12px 12px; }
+    .toolbar-button {
+      width: var(--mobile-icon-btn, 34px);
+      height: var(--mobile-icon-btn, 34px);
+      border-radius: var(--mobile-btn-r, 8px);
+      border-color: color-mix(in srgb, var(--border) 65%, transparent);
+      box-shadow: none;
+    }
+    .toolbar-actions button.btn.tenant-import { min-block-size: var(--mobile-btn-h, 34px); height: auto; padding: 5px 12px; margin-left: auto; border-radius: var(--mobile-btn-r, 8px); font-size: var(--font-size-secondary); }
+    .tenant-summary-list { box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04); }
+    .tenant-summary-heading { display: flex; align-items: center; gap: 6px; min-width: 0; }
+    .tenant-summary-heading .tenant-summary-name { flex: 0 1 auto; }
+    .tenant-summary-heading .tenant-api-mode { flex: none; padding: 1px 6px; border: 0; border-radius: 5px; font-size: 11px; line-height: 1.5; }
+    .tenant-summary-heading .tenant-api-mode::before { display: none; }
+    .search-context { padding: 0 2px 10px; }
+    .list-error { margin: 0 0 10px; }
     .row-actions-column { min-width: 96px; width: 96px; }
-    .mobile-record-card .edit-name { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
-    .mobile-record-card .edit-name > i, .mobile-record-card .cost-link > i { opacity: 1; }
-    .mobile-record-card .private-name { max-width: 100%; min-height: 36px; }
+    .tenant-detail-toolbar { padding: 0 2px 10px; gap: 8px; }
+    .tenant-detail-toolbar h2 { font-size: var(--font-size-secondary); font-weight: 500; color: var(--text-muted); }
+    .tenant-detail-toolbar .toolbar-button { width: 32px; height: 32px; }
+    .tenant-detail-records { padding: 0; }
+    .mobile-record-card { box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04); }
+    .mobile-record-card .edit-name { max-width: 100%; font-size: 16px; white-space: normal; overflow-wrap: anywhere; }
+    .mobile-record-card .edit-name > i, .mobile-record-card .cost-link > i { opacity: 1; font-size: 13px; }
+    .mobile-record-card .private-name { max-width: 100%; min-height: 22px; margin-top: 3px; font-size: var(--font-size-caption); color: var(--text-muted); }
     .mobile-record-card .private-name span { white-space: normal; overflow-wrap: anywhere; }
-    .mobile-record-card .more-button { width: 40px; height: 40px; }
-    .mobile-record-card .proxy-button { width: 44px; height: 44px; }
-    .mobile-record-card .cell-link { min-height: 32px; max-width: 100%; white-space: normal; text-align: left; }
+    .mobile-record-card .more-button { width: 32px; height: 32px; border: 0; border-radius: var(--mobile-btn-r, 8px); background: var(--bg-search); box-shadow: none; }
+    .mobile-record-card .cell-link { display: inline-flex; align-items: center; justify-content: flex-end; gap: 3px; min-height: 24px; max-width: 100%; white-space: normal; text-align: right; }
+    .mobile-record-card .mobile-record-subtitle { margin-top: 2px; font-size: var(--font-size-caption); color: var(--text-muted); }
+    .mobile-record-card .tenant-api-mode,
+    .mobile-record-card .tenant-status { padding: 2px 8px; font-size: var(--font-size-caption); }
     .mobile-record-card .task-state, .mobile-record-card .tenant-status { max-width: 100%; white-space: normal; }
+    .mobile-record-card .mobile-record-footer { flex-wrap: nowrap; }
+    .mobile-record-card .mobile-record-button { flex: 1 1 0; border-radius: var(--mobile-btn-r, 8px); border-color: transparent; background: var(--bg-search); font-weight: 500; }
+    .mobile-record-card .mobile-record-button.is-primary { background: var(--brand-solid); border-color: var(--brand-solid); color: var(--text-on-solid); }
+    .mobile-record-card .proxy-button { flex: none; width: var(--mobile-icon-btn, 34px); height: var(--mobile-icon-btn, 34px); border-radius: var(--mobile-btn-r, 8px); background: var(--bg-search); font-size: 17px; }
+    .mobile-record-card .proxy-button.proxy-bound { background: var(--brand-subtle); color: var(--brand); }
     .mobile-record-card.row-saved { animation: tenant-row-saved 1400ms ease; }
     .mobile-record-loading { margin: 0; padding: 28px 12px; text-align: center; color: var(--text-secondary); }
   }

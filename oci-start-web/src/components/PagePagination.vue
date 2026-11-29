@@ -91,11 +91,26 @@ function move(direction: -1 | 1) {
 .page-pagination-cursor > button:disabled { color: var(--el-disabled-text-color); cursor: not-allowed; }
 .page-pagination-cursor > span { background: var(--brand); color: var(--nav-active-fg); font-weight: 600; }
 @media (max-width: 680px) {
-  .page-pagination { align-items: flex-start; flex-direction: column; padding: 12px; }
-  .page-pagination :deep(.el-pagination) { justify-content: flex-start; gap: 6px; margin-left: 0; }
-  .page-pagination :deep(.el-pagination.is-background .btn-prev), .page-pagination :deep(.el-pagination.is-background .btn-next) { margin: 0; }
-  .page-pagination-cursor { margin-left: 0; }
-  .page-pagination :deep(.el-pagination__sizes) { margin-right: 4px; }
-  .page-pagination :deep(.el-pagination__sizes .el-select), .page-pagination-size { width: 112px; }
+  .page-pagination {
+    align-items: center;
+    flex-direction: row;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 10px 4px 4px;
+    border-top: 0;
+    font-size: var(--font-size-caption);
+    color: var(--text-muted);
+  }
+  .page-pagination :deep(.el-pagination) { justify-content: flex-end; gap: 4px; margin-left: auto; }
+  .page-pagination :deep(.el-pagination.is-background .btn-prev),
+  .page-pagination :deep(.el-pagination.is-background .btn-next) { min-width: 30px; height: 30px; margin: 0; }
+  .page-pagination-current { min-width: 30px; height: 30px; font-size: var(--font-size-secondary); }
+  .page-pagination-cursor { margin-left: auto; gap: 4px; }
+  .page-pagination-cursor > button, .page-pagination-cursor > span { min-width: 30px; height: 30px; font-size: var(--font-size-secondary); }
+  .page-pagination :deep(.el-pagination__sizes) { margin-right: 2px; }
+  .page-pagination :deep(.el-pagination__sizes .el-select), .page-pagination-size { width: 96px; }
+  .page-pagination :deep(.el-select__wrapper) { min-height: 30px; padding: 2px 8px; }
+  .page-pagination :deep(.el-select__placeholder),
+  .page-pagination :deep(.el-select__selected-item) { font-size: var(--font-size-caption); }
 }
 </style>

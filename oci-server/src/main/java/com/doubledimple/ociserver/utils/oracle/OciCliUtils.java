@@ -1060,33 +1060,7 @@ public class OciCliUtils {
     }
 
     public static void connectToInstanceConsole(String connectionString) {
-        if (connectionString == null || connectionString.isEmpty()) {
-            throw new IllegalArgumentException("连接字符串不能为空");
-        }
-
-        log.info("尝试使用以下命令连接到实例控制台: " + connectionString);
-
-        try {
-            ProcessBuilder pb = new ProcessBuilder("bash", "-c", connectionString);
-            pb.inheritIO(); // 将输入输出重定向到当前进程
-
-            log.info("开始执行连接命令...");
-            Process process = pb.start();
-
-            // 设置一个较长的超时时间
-            boolean completed = process.waitFor(30, TimeUnit.MINUTES);
-
-            if (!completed) {
-                log.warn("控制台连接会话超时，强制终止");
-                process.destroyForcibly();
-            } else {
-                int exitCode = process.exitValue();
-                log.info("控制台连接会话结束，退出代码: " + exitCode);
-            }
-        } catch (Exception e) {
-            log.error("执行控制台连接命令失败: " + e.getMessage(), e);
-            throw new RuntimeException("执行控制台连接命令失败: " + e.getMessage(), e);
-        }
+        throw new UnsupportedOperationException("出于安全原因，禁止通过 shell 直接执行原始连接命令");
     }
 
 

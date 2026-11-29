@@ -9,6 +9,7 @@ import com.doubledimple.ociserver.service.impl.system.SystemConfigService;
 import com.doubledimple.ociserver.service.login.LoginUserService;
 import com.doubledimple.ociserver.service.login.LoginFailureGuard;
 import com.doubledimple.ociserver.service.login.GlobalLoginGuard;
+import com.doubledimple.ociserver.service.login.LoginTenancyGateService;
 import com.doubledimple.ociserver.config.exception.IpBannedException;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
@@ -55,6 +56,8 @@ public class GithubLoginController extends BaseController {
     @Resource
     private GlobalLoginGuard globalLoginGuard;
     @Resource
+    private LoginTenancyGateService loginTenancyGateService;
+    @Resource
     private RestTemplate restTemplate;
     private static final Map<String, StateInfo> STATE_CACHE = new ConcurrentHashMap<>();
 
@@ -81,9 +84,17 @@ public class GithubLoginController extends BaseController {
      */
     @GetMapping("/api/github/login/url")
     @ResponseBody
-    public ResponseEntity<String> getGithubLoginUrl(@RequestParam(name = "remember-me", required = false) String rememberMe) {
+    public ResponseEntity<String> getGithubLoginUrl(
+            @RequestParam(name = "remember-me", required = false) String rememberMe,
+            HttpServletRequest request) {
         try {
             globalLoginGuard.assertAllowed();
+            if (!loginTenancyGateService.isSessionVerified(request)) {
+                String clientIp = loginFailureGuard.assertAllowed(request);
+                loginFailureGuard.failed(clientIp, "tenancy-gate", true);
+                return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                        .cacheControl(CacheControl.noStore()).body("请先完成云账户（租户）名称校验");
+            }
             GithubConfig config = systemConfigService.getGithubConfig();
             if (!config.isEnabled()) {
                 return ResponseEntity.badRequest().body("GitHub登录未启用");

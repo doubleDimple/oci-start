@@ -35,7 +35,9 @@ let cached: Readonly<ChartTheme> | undefined
  */
 export function readChartTheme(): Readonly<ChartTheme> {
   const root = document.documentElement
-  const mode = root.getAttribute('data-content-theme') || root.getAttribute('data-theme') || 'light'
+  const baseMode = root.getAttribute('data-content-theme') || root.getAttribute('data-theme') || 'light'
+  const skin = root.getAttribute('data-ui-skin') || 'default'
+  const mode = `${baseMode}:${skin}`
   const revision = chromeRevision.value
   if (cached && cachedRevision === revision && cachedMode === mode) return cached
 
@@ -43,7 +45,7 @@ export function readChartTheme(): Readonly<ChartTheme> {
   const token = (name: string) => styles.getPropertyValue(name).trim()
   // Keep chart text/surfaces legible if native color sampling is unavailable.
   const colors: Record<ColorKey, string> = {
-    ...(mode === 'dark'
+    ...(baseMode === 'dark'
       ? { text: '#f5f5f7', secondary: '#d2d2d7', muted: '#b5b5bd', surface: '#1d1d1f', border: '#424245' }
       : { text: '#000000', secondary: '#000000', muted: '#000000', surface: '#ffffff', border: '#d2d2d7' }),
     brand: '#d77b33', info: '#087e8b', tertiary: '#8867b1', danger: '#db0000', warning: '#855900',

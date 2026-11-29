@@ -19,7 +19,7 @@
 .security-nav {
   display: flex;
   flex-direction: column;
-  flex: 0 0 206px;
+  flex: 0 0 226px;
   gap: 5px;
   padding: 20px 12px;
   border-right: 1px solid var(--border);
@@ -27,7 +27,8 @@
   button {
     display: flex; align-items: center; flex: none; gap: 11px; padding: 11px 12px;
     border: 0; border-radius: 8px; background: transparent; color: var(--text-primary);
-    font: inherit; text-align: left; cursor: pointer; transition: background-color 160ms ease;
+    font: inherit; text-align: left; white-space: nowrap; overflow: hidden; cursor: pointer; transition: background-color 160ms ease;
+    > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     &:hover:not(:disabled) { background: var(--bg-hover); }
     &.is-active { background: var(--bg-search); font-weight: 600; }
     &:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
@@ -63,6 +64,17 @@
   pointer-events: none; position: relative; display: inline-block; width: 38px; height: 22px; border-radius: 12px;
   background: var(--border-strong); transition: background-color 160ms ease;
   &::after { content: ''; position: absolute; left: 3px; top: 3px; width: 16px; height: 16px; border-radius: 50%; background: var(--bg-card); transition: transform 160ms ease; }
+}
+.security-status-pill {
+  display: inline-flex; align-items: center; flex: none; gap: 8px;
+  padding: 6px 12px; border: 1px solid var(--border); border-radius: var(--r-pill);
+  background: var(--bg-card); color: var(--text-secondary);
+  font-size: var(--font-size-secondary); font-weight: 500;
+  .security-status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--border-strong); flex: none; }
+  &.is-active {
+    border-color: var(--brand); color: var(--brand);
+    .security-status-dot { background: var(--brand); }
+  }
 }
 .security-form {
   width: 100%;
@@ -118,7 +130,7 @@
   .security-cards { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 960px) {
-  .security-nav { flex-basis: 180px; padding-inline: 8px; button { padding-inline: 10px; gap: 8px; } }
+  .security-nav { flex-basis: 204px; padding-inline: 8px; button { padding-inline: 10px; gap: 8px; } }
   .security-scroll { padding: 20px; }
   .security-footer { padding-inline: 20px; }
   .security-enrollment { flex-direction: column; align-items: flex-start; > div { width: 100%; } }

@@ -106,6 +106,30 @@ public class SslCertificate {
     @Enumerated(EnumType.STRING)
     private DnsProvider dnsProvider;
 
+    /**
+     * 证书包含的全部域名（逗号分隔，含通配符）；旧数据为空时取 domain
+     */
+    @Column(name = "domains", length = 2000)
+    private String domains;
+
+    /**
+     * EC256 / RSA2048
+     */
+    @Column(name = "key_type", length = 20)
+    private String keyType;
+
+    /**
+     * 颁发者 CN
+     */
+    @Column(name = "issuer", length = 500)
+    private String issuer;
+
+    /**
+     * 最近一次申请/续期失败原因
+     */
+    @Column(name = "last_error", columnDefinition = "TEXT")
+    private String lastError;
+
     @PrePersist
     protected void onCreate() {
         createTime = LocalDateTime.now();
@@ -119,7 +143,8 @@ public class SslCertificate {
 
     public enum CertificateType {
         LETS_ENCRYPT, // 通过 acme4j 获取，90 天
-        CLOUDFLARE   // 通过 Cloudflare Origin CA API 获取，最长 10-15 年
+        CLOUDFLARE,  // 通过 Cloudflare Origin CA API 获取，最长 10-15 年
+        UPLOADED     // 用户手动上传的 PEM 证书
         ;
 
         public static CertificateType fromString(String value) {

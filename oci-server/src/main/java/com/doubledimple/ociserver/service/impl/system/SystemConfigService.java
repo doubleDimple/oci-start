@@ -1,6 +1,8 @@
 package com.doubledimple.ociserver.service.impl.system;
 
+import com.doubledimple.dao.entity.LoginUser;
 import com.doubledimple.dao.entity.SystemConfig;
+import com.doubledimple.dao.repository.LoginUserRepository;
 import com.doubledimple.dao.repository.SystemConfigRepository;
 import com.doubledimple.ocicommon.param.ScriptResult;
 import com.doubledimple.ocicommon.utils.JschUtils;
@@ -76,6 +78,10 @@ public class SystemConfigService {
     @Resource
     @Lazy
     private SystemConfigRepository systemConfigRepository;
+
+    @Resource
+    @Lazy
+    private LoginUserRepository loginUserRepository;
 
     @Resource
     @Lazy
@@ -1109,6 +1115,36 @@ public class SystemConfigService {
         return systemConfigRepository.findByKey("system.site.logo")
                 .map(SystemConfig::getValue)
                 .orElse("OCI-START");
+    }
+
+    public String getLoginTenancyName() {
+        return systemConfigRepository.findByKey("security.login.tenancy.name")
+                .map(SystemConfig::getValue)
+                .map(String::trim)
+                .orElse("");
+    }
+
+    /**
+     * 更新登录租户门禁名称（为空即关闭租户校验，直接进入密码登录）。
+     */
+    public String updateLoginTenancyName(String rawName) {
+        String trimmed = rawName == null ? "" : rawName.trim();
+        if (trimmed.isEmpty()) {
+            saveOrUpdateConfig("security.login.tenancy.name", "");
+            return "";
+        }
+        if (trimmed.length() < 2 || trimmed.length() > 32 || !trimmed.matches("^[A-Za-z0-9][A-Za-z0-9._-]{1,31}$")) {
+            throw new IllegalArgumentException("租户名称需为 2–32 位字母、数字、点、横杠或下划线，且以字母或数字开头");
+        }
+        List<LoginUser> users = loginUserRepository.findAll();
+        for (LoginUser user : users) {
+            if (user != null && StringUtils.isNotBlank(user.getUsername())
+                    && trimmed.equalsIgnoreCase(user.getUsername().trim())) {
+                throw new IllegalArgumentException("登录租户门禁名称不能与登录用户名相同，请设置不同的名称");
+            }
+        }
+        saveOrUpdateConfig("security.login.tenancy.name", trimmed);
+        return trimmed;
     }
 
     /**

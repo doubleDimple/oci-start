@@ -22,7 +22,6 @@ import javax.annotation.Resource;
  * @Date 2025-10-25 22:34
  */
 @Controller
-@CrossOrigin
 @Slf4j
 public class DashBoardController extends BaseController {
 

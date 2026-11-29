@@ -18,15 +18,20 @@ import org.springframework.web.socket.config.annotation.WebSocketHandlerRegistry
 public class ConsoleWebSocketConfig implements WebSocketConfigurer {
 
     private final ConsoleWebSocketHandler consoleWebSocketHandler;
+    private final WebSocketAuthHandshakeInterceptor authHandshakeInterceptor;
 
-    public ConsoleWebSocketConfig(@Qualifier("consoleWebSocketHandler") ConsoleWebSocketHandler consoleWebSocketHandler) {
+    public ConsoleWebSocketConfig(
+            @Qualifier("consoleWebSocketHandler") ConsoleWebSocketHandler consoleWebSocketHandler,
+            WebSocketAuthHandshakeInterceptor authHandshakeInterceptor) {
         this.consoleWebSocketHandler = consoleWebSocketHandler;
+        this.authHandshakeInterceptor = authHandshakeInterceptor;
     }
 
     @Override
     public void registerWebSocketHandlers(WebSocketHandlerRegistry registry) {
-        // 添加控制台 WebSocket处理器
+        // 添加控制台 WebSocket处理器（需登录态与同源校验）
         registry.addHandler(consoleWebSocketHandler, "/ws/console")
+                .addInterceptors(authHandshakeInterceptor)
                 .setAllowedOrigins("*");
     }
 }

@@ -24,8 +24,8 @@ const teleportTarget = computed(() => (props.local ? null : headerBackSlot?.valu
 .page-back-button { display: inline-flex; flex: none; align-self: center; align-items: center; justify-content: center; gap: 5px; box-sizing: border-box; height: 32px; min-height: 32px; padding: 5px 11px; margin: 0; border: 1px solid var(--border-strong); border-radius: var(--r-pill); background: var(--bg-card); color: var(--text-primary); font: 500 var(--font-size-secondary)/18px var(--sans); white-space: nowrap; cursor: pointer; touch-action: manipulation; transition: background-color 180ms ease; }
 .page-back-button > i { width: 16px; height: 16px; font-size: 16px; flex: none; }
 @media (max-width: 760px) {
-  .page-back-button { height: 36px; min-height: 36px; padding: 7px 12px; font-size: var(--font-size-body); line-height: 20px; }
-  .page-back-button > i { width: 18px; height: 18px; font-size: 18px; }
+  .page-back-button { height: var(--mobile-btn-h, 34px); min-block-size: var(--mobile-btn-h, 34px); padding: 5px 10px; font-size: var(--font-size-secondary); line-height: 18px; }
+  .page-back-button > i { width: 16px; height: 16px; font-size: 16px; }
 }
 .page-back-button:not(:disabled):hover { background: var(--bg-hover); }
 .page-back-button:focus-visible { outline: 2px solid var(--brand); outline-offset: 3px; }

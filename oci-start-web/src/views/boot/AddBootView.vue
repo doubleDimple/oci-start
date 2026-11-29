@@ -12,8 +12,9 @@ import { usePageMotion } from '@/composables/usePageMotion'
 import { useShellStore } from '@/stores/shell'
 import { REGION_COORDINATES, regionCityName } from '@/views/regions/regionCoords'
 import {
-  bootError, generateBootPassword, getBootImages, getBootRegions, isBootTenantId, saveBootTask,
-  type BootArchitecture, type BootImage, type BootRegion, type BootTaskInput,
+  bootError, FREE_TIER_BOOT_VOLUME_LIMIT_GB, generateBootPassword, getBootImages, getBootRegions,
+  getBootVolumeQuota, isBootTenantId, MAX_BOOT_VOLUME_GB, MIN_BOOT_VOLUME_GB, saveBootTask,
+  type BootArchitecture, type BootImage, type BootRegion, type BootTaskInput, type BootVolumeQuota,
 } from '@/api/ociBoot'
 import {
   estimateBootTemplatePrice, formatUsd, OCI_HOURS_PER_MONTH,
@@ -95,7 +96,23 @@ const visibleTemplates = computed(() => mode.value === 'quick' ? quickTemplates 
 const selectedTemplate = computed(() => visibleTemplates.value.find(template => template.id === templateId.value))
 const customOcpuInput = ref('')
 const customMemoryInput = ref('')
+const customDiskInput = ref('')
+const volumeQuota = shallowRef<BootVolumeQuota | null>(null)
+const quotaLoading = ref(false)
 const isFixedSpecShape = computed(() => selectedTemplate.value?.architecture === 'AMD')
+const isFreeTier = computed(() => volumeQuota.value?.freeTier === true)
+const effectiveMinDiskGb = computed(() => volumeQuota.value?.minBootVolumeGb || MIN_BOOT_VOLUME_GB)
+const freeLimitGb = computed(() => volumeQuota.value?.freeTierTotalLimitGb || FREE_TIER_BOOT_VOLUME_LIMIT_GB)
+const usedBootVolumeGb = computed(() => volumeQuota.value?.usedBootVolumeGb ?? 0)
+const remainingFreeGb = computed(() =>
+  volumeQuota.value?.remainingFreeGb ?? Math.max(0, freeLimitGb.value - usedBootVolumeGb.value),
+)
+const effectiveMaxDiskGb = computed(() =>
+  isFreeTier.value ? freeLimitGb.value : (volumeQuota.value?.maxBootVolumeGb || MAX_BOOT_VOLUME_GB),
+)
+const diskPresets = computed<readonly number[]>(() =>
+  isFreeTier.value ? [47, 50, 100, 150, 200] : [47, 50, 100, 200, 500],
+)
 const ocpuPresets = computed<readonly number[]>(() => {
   switch (selectedTemplate.value?.architecture) {
     case 'AMD': return [1]
@@ -116,25 +133,43 @@ const ocpuValid = computed(() => mode.value !== 'custom' || !selectedTemplate.va
   || validInteger(customOcpuInput.value, maxCustomOcpu))
 const memoryValid = computed(() => mode.value !== 'custom' || !selectedTemplate.value || isFixedSpecShape.value
   || validInteger(customMemoryInput.value, maxCustomMemory))
+const parsedDiskGb = computed<number | null>(() => {
+  const raw = customDiskInput.value.trim()
+  if (!/^\d+$/.test(raw)) return null
+  const val = Number(raw)
+  return Number.isSafeInteger(val) ? val : null
+})
 const effectiveTemplate = computed<BootTemplate | undefined>(() => {
   const base = selectedTemplate.value
   if (!base) return undefined
-  if (mode.value !== 'custom' || isFixedSpecShape.value) return base
+  if (mode.value !== 'custom') return base
+  const nextDisk = parsedDiskGb.value !== null && parsedDiskGb.value >= effectiveMinDiskGb.value
+    ? Math.min(parsedDiskGb.value, MAX_BOOT_VOLUME_GB)
+    : base.disk
+  if (isFixedSpecShape.value) {
+    return { ...base, disk: nextDisk }
+  }
   return {
     ...base,
     ocpu: ocpuValid.value ? Number(customOcpuInput.value) : base.ocpu,
     memory: memoryValid.value ? Number(customMemoryInput.value) : base.memory,
+    disk: nextDisk,
   }
 })
 const isCustomSpecModified = computed(() => {
   const base = selectedTemplate.value
-  if (!base || mode.value !== 'custom' || isFixedSpecShape.value) return false
-  return customOcpuInput.value.trim() !== String(base.ocpu) || customMemoryInput.value.trim() !== String(base.memory)
+  if (!base || mode.value !== 'custom') return false
+  const diskChanged = customDiskInput.value.trim() !== String(base.disk)
+  if (isFixedSpecShape.value) return diskChanged
+  return customOcpuInput.value.trim() !== String(base.ocpu)
+    || customMemoryInput.value.trim() !== String(base.memory)
+    || diskChanged
 })
 watch(customTemplateId, id => {
   const base = templates.find(template => template.id === id)
   customOcpuInput.value = base ? String(base.ocpu) : ''
   customMemoryInput.value = base ? String(base.memory) : ''
+  customDiskInput.value = base ? String(Math.max(MIN_BOOT_VOLUME_GB, base.disk)) : ''
 }, { flush: 'sync' })
 const countInput = ref('1')
 const intervalInput = ref('60')
@@ -162,11 +197,103 @@ const requestMayHaveRun = ref(false)
 const submittedRegionId = ref('')
 const locked = computed(() => creating.value || confirmOpen.value || saved.value || saveUncertain.value)
 const countValid = computed(() => validInteger(countInput.value, maxCount))
+const effectiveCount = computed(() => mode.value === 'quick' ? 1 : (countValid.value ? Number(countInput.value.trim()) : 1))
+const requestedTotalDiskGb = computed(() => {
+  if (!selectedTemplate.value) return 0
+  const perInstance = mode.value === 'custom'
+    ? (parsedDiskGb.value ?? 0)
+    : selectedTemplate.value.disk
+  return perInstance > 0 ? perInstance * effectiveCount.value : 0
+})
+const diskErrorMessage = computed(() => {
+  const template = selectedTemplate.value
+  if (!template) return ''
+  if (mode.value === 'custom') {
+    const val = parsedDiskGb.value
+    if (val === null || val < effectiveMinDiskGb.value) {
+      return t('ociBoot.diskInvalidMin', { min: number(effectiveMinDiskGb.value) })
+    }
+    if (isFreeTier.value) {
+      if (val > freeLimitGb.value) {
+        return t('ociBoot.diskInvalidFreeSingle', { limit: number(freeLimitGb.value) })
+      }
+      if (remainingFreeGb.value < effectiveMinDiskGb.value) {
+        return t('ociBoot.diskInvalidFreeExhausted', {
+          limit: number(freeLimitGb.value),
+          used: number(usedBootVolumeGb.value),
+          remaining: number(remainingFreeGb.value),
+          min: number(effectiveMinDiskGb.value),
+        })
+      }
+      if (usedBootVolumeGb.value + val * effectiveCount.value > freeLimitGb.value) {
+        return t('ociBoot.diskInvalidFreeTotal', {
+          limit: number(freeLimitGb.value),
+          used: number(usedBootVolumeGb.value),
+          remaining: number(remainingFreeGb.value),
+          count: number(effectiveCount.value),
+          disk: number(val),
+          requested: number(val * effectiveCount.value),
+        })
+      }
+    } else if (val > effectiveMaxDiskGb.value) {
+      return t('ociBoot.diskInvalidMax', { max: number(effectiveMaxDiskGb.value) })
+    }
+    return ''
+  }
+  if (isFreeTier.value && usedBootVolumeGb.value + template.disk > freeLimitGb.value) {
+    if (remainingFreeGb.value < effectiveMinDiskGb.value) {
+      return t('ociBoot.diskInvalidFreeExhausted', {
+        limit: number(freeLimitGb.value),
+        used: number(usedBootVolumeGb.value),
+        remaining: number(remainingFreeGb.value),
+        min: number(effectiveMinDiskGb.value),
+      })
+    }
+    return t('ociBoot.diskInvalidFreeTotal', {
+      limit: number(freeLimitGb.value),
+      used: number(usedBootVolumeGb.value),
+      remaining: number(remainingFreeGb.value),
+      count: number(1),
+      disk: number(template.disk),
+      requested: number(template.disk),
+    })
+  }
+  return ''
+})
+const diskValid = computed(() => !diskErrorMessage.value)
+const showDiskError = computed(() => Boolean(diskErrorMessage.value) && (attempted.value || mode.value === 'custom'))
+const showUnknownFreeTierWarn = computed(() =>
+  mode.value === 'custom'
+  && volumeQuota.value?.accountPlan === 'UNKNOWN'
+  && !selectedTemplate.value?.paid
+  && diskValid.value
+  && requestedTotalDiskGb.value > freeLimitGb.value,
+)
+const quotaPlanLabel = computed(() => {
+  const q = volumeQuota.value
+  if (!q) return ''
+  const min = number(q.minBootVolumeGb)
+  const max = number(q.maxBootVolumeGb)
+  const limit = number(q.freeTierTotalLimitGb)
+  if (q.freeTier) return t('ociBoot.quotaPlanFree', { limit })
+  if (q.accountPlan === 'PAID') return t('ociBoot.quotaPlanPaid', { min, max })
+  if (q.accountPlan === 'TRIAL') return t('ociBoot.quotaPlanTrial', { min, max })
+  if (q.accountPlan === 'MULTI_REGION') return t('ociBoot.quotaPlanMulti', { min, max })
+  return t('ociBoot.quotaPlanUnknown', { min })
+})
+const quotaUsedPct = computed(() =>
+  freeLimitGb.value > 0 ? Math.min(100, (usedBootVolumeGb.value / freeLimitGb.value) * 100) : 0,
+)
+const quotaRequestedPct = computed(() =>
+  freeLimitGb.value > 0 ? Math.min(Math.max(0, 100 - quotaUsedPct.value), (requestedTotalDiskGb.value / freeLimitGb.value) * 100) : 0,
+)
+const quotaOverGb = computed(() => Math.max(0, usedBootVolumeGb.value + requestedTotalDiskGb.value - freeLimitGb.value))
+const quotaAfterRemainingGb = computed(() => Math.max(0, freeLimitGb.value - usedBootVolumeGb.value - requestedTotalDiskGb.value))
 const intervalValid = computed(() => validInteger(intervalInput.value, maxJavaInt))
 const dayGapValid = computed(() => validWindow(dayGap.value.trim()))
 const needsImage = computed(() => mode.value === 'custom' && !useDefaultImage.value)
 const imageValid = computed(() => !needsImage.value || Boolean(selectedImage.value))
-const hasErrors = computed(() => !selectedRegion.value || !selectedTemplate.value
+const hasErrors = computed(() => !selectedRegion.value || !selectedTemplate.value || !diskValid.value
   || (mode.value === 'custom' && (!ocpuValid.value || !memoryValid.value || !countValid.value || !intervalValid.value || !dayGapValid.value || !imageValid.value)))
 const selectedPrice = computed(() => {
   if (mode.value !== 'custom' || !effectiveTemplate.value?.paid) return null
@@ -179,9 +306,11 @@ const confirmationPrice = computed(() => {
 const createDisabled = computed(() => locked.value || regionsLoading.value || !selectedRegion.value || imagesLoading.value)
 let pageVersion = 0
 let regionVersion = 0
+let quotaVersion = 0
 let imageVersion = 0
 let disposed = false
 let regionController: AbortController | undefined
+let quotaController: AbortController | undefined
 let imageController: AbortController | undefined
 let saveController: AbortController | undefined
 
@@ -226,12 +355,21 @@ function windowLabel(value: string): string {
 function setMode(value: Mode) {
   if (locked.value || mode.value === value) return
   mode.value = value
+  if (value === 'custom' && !customTemplateId.value) {
+    customTemplateId.value = quickTemplateId.value || 'arm-basic'
+  }
   attempted.value = false
+}
+function isDiskPresetDisabled(gb: number): boolean {
+  if (locked.value) return true
+  if (isFreeTier.value && usedBootVolumeGb.value + gb * effectiveCount.value > freeLimitGb.value) return true
+  return false
 }
 function restoreTemplateSpecs() {
   if (locked.value || !selectedTemplate.value) return
   customOcpuInput.value = String(selectedTemplate.value.ocpu)
   customMemoryInput.value = String(selectedTemplate.value.memory)
+  customDiskInput.value = String(Math.max(MIN_BOOT_VOLUME_GB, selectedTemplate.value.disk))
 }
 function resetConfiguration() {
   if (locked.value) return
@@ -240,6 +378,7 @@ function resetConfiguration() {
   customTemplateId.value = ''
   customOcpuInput.value = ''
   customMemoryInput.value = ''
+  customDiskInput.value = ''
   countInput.value = '1'
   intervalInput.value = '60'
   dayGap.value = ''
@@ -247,6 +386,34 @@ function resetConfiguration() {
   attempted.value = false
   saveFailure.value = null
   requestMayHaveRun.value = false
+}
+function stopQuota() {
+  quotaVersion += 1
+  quotaController?.abort()
+  quotaController = undefined
+  quotaLoading.value = false
+  volumeQuota.value = null
+}
+async function loadVolumeQuota(targetRegionId = regionId.value) {
+  if (!targetRegionId || !regionsReady.value) {
+    stopQuota()
+    return
+  }
+  const version = ++quotaVersion
+  quotaController?.abort()
+  const controller = new AbortController()
+  quotaController = controller
+  quotaLoading.value = true
+  try {
+    const result = await getBootVolumeQuota(targetRegionId, controller.signal)
+    if (disposed || version !== quotaVersion || controller.signal.aborted) return
+    volumeQuota.value = result
+  } catch {
+    if (disposed || version !== quotaVersion || controller.signal.aborted) return
+    volumeQuota.value = null
+  } finally {
+    if (!disposed && version === quotaVersion) quotaLoading.value = false
+  }
 }
 function stopImages() {
   imageVersion += 1
@@ -313,6 +480,10 @@ async function loadImages() {
     if (!disposed && version === imageVersion) imagesLoading.value = false
   }
 }
+watch([regionId, regionsReady], ([id, ready]) => {
+  if (ready && id) void loadVolumeQuota(id)
+  else stopQuota()
+})
 watch([regionId, () => selectedTemplate.value?.architecture, mode, useDefaultImage, regionsReady], () => { void loadImages() })
 watch(selectedOs, os => {
   if (!systemVersions.value.some(image => image.imageId === selectedImageId.value)) {
@@ -323,6 +494,7 @@ watch([() => route.query.tenantId, () => route.query.regionId], () => {
   pageVersion += 1
   regionVersion += 1
   regionController?.abort()
+  stopQuota()
   saveController?.abort()
   stopImages()
   regions.value = []
@@ -447,6 +619,7 @@ onBeforeUnmount(() => {
   pageVersion += 1
   regionVersion += 1
   regionController?.abort()
+  stopQuota()
   stopImages()
   saveController?.abort()
 })
@@ -512,7 +685,11 @@ onBeforeUnmount(() => {
                 <label v-for="template in visibleTemplates" :key="template.id" class="template-option" :class="{ 'is-selected': templateId === template.id }">
                   <input v-model="templateId" type="radio" name="boot-template" :value="template.id" :disabled="locked" />
                   <span class="template-top"><strong class="template-name">{{ t(`ociBoot.${template.label}`) }}</strong><span class="template-check" aria-hidden="true"><i v-if="templateId === template.id" class="i-mdi-check" /></span></span>
-                  <span class="template-specs">{{ templateSpecs(template) }}</span>
+                  <span class="template-spec-pills" :aria-label="templateSpecs(template)">
+                    <span class="spec-pill">{{ t('ociBoot.specOcpuShort', { cpu: number(template.ocpu) }) }}</span>
+                    <span class="spec-pill">{{ t('ociBoot.specMemShort', { memory: number(template.memory) }) }}</span>
+                    <span class="spec-pill">{{ t('ociBoot.specDiskShort', { disk: number(template.disk) }) }}</span>
+                  </span>
                   <div v-if="template.paid" class="template-paid-row">
                     <span class="paid-badge">{{ t('ociBoot.paidTemplate') }}</span>
                     <span v-if="mode === 'custom' && templateCardPrice(template)" class="template-price-tag">{{ templateCardPrice(template) }}</span>
@@ -533,13 +710,14 @@ onBeforeUnmount(() => {
                   <div><dt>{{ t('ociBoot.interval') }}</dt><dd>{{ t('ociBoot.intervalPreset', { seconds: number(60) }) }}</dd></div>
                   <div><dt>{{ t('ociBoot.summaryWindow') }}</dt><dd>{{ t('ociBoot.allDay') }}</dd></div>
                 </dl>
+                <p v-if="diskErrorMessage" id="boot-disk-error" class="field-error quick-quota-error" role="alert">{{ diskErrorMessage }}</p>
               </template>
               <div v-else-if="!selectedTemplate" class="boot-empty"><i class="i-mdi-tune-variant" aria-hidden="true" /><p>{{ t('ociBoot.noTemplateHint') }}</p></div>
               <template v-else>
                 <div class="form-section">
                   <div class="section-label">
                     <h3>{{ t('ociBoot.computeSpecsTitle') }}</h3>
-                    <button v-if="!isFixedSpecShape && isCustomSpecModified" type="button" class="text-button" :disabled="locked" @click="restoreTemplateSpecs">{{ t('ociBoot.restoreTemplateSpecs') }}</button>
+                    <button v-if="isCustomSpecModified" type="button" class="text-button" :disabled="locked" @click="restoreTemplateSpecs">{{ t('ociBoot.restoreTemplateSpecs') }}</button>
                   </div>
                   <div class="spec-fields">
                     <div class="form-field">
@@ -559,6 +737,86 @@ onBeforeUnmount(() => {
                       <input id="boot-memory" type="number" inputmode="numeric" min="1" :max="maxCustomMemory" step="1" :value="customMemoryInput" :disabled="locked || isFixedSpecShape" :aria-invalid="attempted && !memoryValid || undefined" :aria-describedby="attempted && !memoryValid ? 'boot-memory-error' : 'boot-memory-hint'" @input="customMemoryInput = inputValue($event)" />
                       <p v-if="attempted && !memoryValid" id="boot-memory-error" class="field-error">{{ t('ociBoot.memoryInvalid', { max: number(maxCustomMemory) }) }}</p>
                       <p v-else id="boot-memory-hint" class="field-hint">{{ t('ociBoot.memoryHint', { max: number(maxCustomMemory) }) }}</p>
+                    </div>
+
+                    <div class="form-field wide-field boot-disk-field">
+                      <div class="disk-field-head">
+                        <label id="boot-disk-label" for="boot-disk">{{ t('ociBoot.diskLabel') }}</label>
+                        <div class="disk-quota-meta">
+                          <span v-if="quotaLoading && !volumeQuota" class="quota-pill is-loading">
+                            <i class="i-mdi-loading boot-spin" aria-hidden="true" />
+                            <span>{{ t('ociBoot.quotaLoading') }}</span>
+                          </span>
+                          <template v-else-if="volumeQuota">
+                            <span class="quota-pill" :class="{ 'is-free': isFreeTier, 'is-over': isFreeTier && !diskValid }">
+                              {{ quotaPlanLabel }}
+                            </span>
+                            <span class="quota-source-tag">
+                              {{ t(volumeQuota.source === 'cloud' ? 'ociBoot.quotaSourceCloud' : 'ociBoot.quotaSourceLocal') }}
+                            </span>
+                            <button
+                              type="button"
+                              class="quota-refresh-btn"
+                              :disabled="locked || quotaLoading"
+                              :title="t('ociBoot.quotaRefresh')"
+                              :aria-label="t('ociBoot.quotaRefresh')"
+                              @click="loadVolumeQuota()"
+                            >
+                              <i class="i-mdi-refresh" :class="{ 'boot-spin': quotaLoading }" aria-hidden="true" />
+                            </button>
+                          </template>
+                        </div>
+                      </div>
+                      <div class="interval-options" role="group" aria-labelledby="boot-disk-label">
+                        <button
+                          v-for="gb in diskPresets"
+                          :key="gb"
+                          type="button"
+                          :aria-pressed="customDiskInput.trim() === String(gb)"
+                          :disabled="isDiskPresetDisabled(gb)"
+                          @click="customDiskInput = String(gb)"
+                        >
+                          {{ t('ociBoot.diskUnit', { size: number(gb) }) }}
+                        </button>
+                      </div>
+                      <input
+                        id="boot-disk"
+                        type="number"
+                        inputmode="numeric"
+                        :min="effectiveMinDiskGb"
+                        :max="effectiveMaxDiskGb"
+                        step="1"
+                        :value="customDiskInput"
+                        :disabled="locked"
+                        :aria-invalid="showDiskError || undefined"
+                        :aria-describedby="showDiskError ? 'boot-disk-error' : 'boot-disk-hint'"
+                        @input="customDiskInput = inputValue($event)"
+                      />
+
+                      <div v-if="isFreeTier && volumeQuota" class="free-quota-box" :class="{ 'is-over': quotaOverGb > 0 || remainingFreeGb < effectiveMinDiskGb }">
+                        <div class="free-quota-bar" role="progressbar" :aria-valuenow="Math.min(freeLimitGb, usedBootVolumeGb + requestedTotalDiskGb)" :aria-valuemin="0" :aria-valuemax="freeLimitGb">
+                          <span class="bar-used" :style="{ width: `${quotaUsedPct}%` }" />
+                          <span class="bar-req" :class="{ 'is-over': quotaOverGb > 0 }" :style="{ width: `${quotaRequestedPct}%` }" />
+                        </div>
+                        <p class="free-quota-text">
+                          <template v-if="quotaOverGb > 0">
+                            {{ t('ociBoot.quotaSummaryOver', { used: number(usedBootVolumeGb), requested: number(requestedTotalDiskGb), over: number(quotaOverGb), limit: number(freeLimitGb) }) }}
+                          </template>
+                          <template v-else>
+                            {{ t('ociBoot.quotaSummary', { used: number(usedBootVolumeGb), requested: number(requestedTotalDiskGb), after: number(quotaAfterRemainingGb), limit: number(freeLimitGb) }) }}
+                          </template>
+                        </p>
+                      </div>
+
+                      <p v-if="showDiskError" id="boot-disk-error" class="field-error" role="alert">{{ diskErrorMessage }}</p>
+                      <p v-else-if="showUnknownFreeTierWarn" class="field-warn" role="status">
+                        {{ t('ociBoot.diskUnknownFreeWarn', { limit: number(freeLimitGb), requested: number(requestedTotalDiskGb) }) }}
+                      </p>
+                      <p v-else id="boot-disk-hint" class="field-hint">
+                        {{ isFreeTier
+                          ? t('ociBoot.diskHintFreeTier', { min: number(effectiveMinDiskGb), limit: number(freeLimitGb), remaining: number(remainingFreeGb) })
+                          : t('ociBoot.diskHint', { min: number(effectiveMinDiskGb), max: number(effectiveMaxDiskGb) }) }}
+                      </p>
                     </div>
                   </div>
                   <p v-if="isFixedSpecShape" class="field-hint fixed-shape-hint">{{ t('ociBoot.fixedShapeSpecHint') }}</p>

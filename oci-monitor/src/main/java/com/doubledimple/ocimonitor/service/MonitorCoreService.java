@@ -48,11 +48,11 @@ public class MonitorCoreService {
     private final Map<String, Long> ALERT_COOLDOWN = new ConcurrentHashMap<>();
 
     public String generateInstallScript(String token, int interval) {
-        return generateResourceScript(token, interval, getPublicServerUrl());
+        return generateResourceScript(token, interval, getPublicServerUrl(), "");
     }
 
     /** Anonymous resource-script download never issues or embeds network credentials. */
-    private String generateResourceScript(String token, int interval, String serverUrl) {
+    private String generateResourceScript(String token, int interval, String serverUrl, String authToken) {
         if (token == null || token.length() > 4096 || interval < 1 || interval > 3600) {
             throw new IllegalArgumentException("监控脚本参数无效");
         }
@@ -61,6 +61,7 @@ public class MonitorCoreService {
             String reportUrl = serverUrl + "/api/monitor/report";
             return content.replace("{{SERVER_URL}}", shellQuote(reportUrl))
                     .replace("{{TOKEN}}", shellQuote(token))
+                    .replace("{{AUTH_TOKEN}}", shellQuote(authToken == null ? "" : authToken))
                     .replace("{{INTERVAL}}", String.valueOf(interval));
         } catch (Exception e) {
             log.error("生成监控脚本失败", e);
@@ -79,7 +80,7 @@ public class MonitorCoreService {
             config.put("serverUrl", serverUrl);
             config.put("credential", credential);
             Map<String, String> bundle = new LinkedHashMap<>();
-            bundle.put("monitor.sh", Base64.getEncoder().encodeToString(generateResourceScript(instanceToken, interval, serverUrl).getBytes(StandardCharsets.UTF_8)));
+            bundle.put("monitor.sh", Base64.getEncoder().encodeToString(generateResourceScript(instanceToken, interval, serverUrl, credential).getBytes(StandardCharsets.UTF_8)));
             bundle.put("network_probe.py", Base64.getEncoder().encodeToString(readScript("scripts/network_probe.py").getBytes(StandardCharsets.UTF_8)));
             bundle.put("config.json", Base64.getEncoder().encodeToString(new ObjectMapper().writeValueAsBytes(config)));
             String encodedBundle = new ObjectMapper().writeValueAsString(bundle);

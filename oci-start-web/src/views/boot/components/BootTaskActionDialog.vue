@@ -81,7 +81,7 @@ onBeforeUnmount(() => { disposed = true; controller.abort(); form.rootPassword =
       <el-form v-if="editing && !finished" label-position="top" :disabled="busy" @submit.prevent="submit">
         <div class="fields">
           <el-form-item v-for="field in (['ocpu', 'memory', 'disk', 'loopTime'] as const)" :key="field" :label="t(`bootTasks.edit.${field}`)" :for="`boot-edit-${field}`">
-            <el-input-number :id="`boot-edit-${field}`" v-model="form[field]" :min="1" :max="2147483647" :precision="0" :step="1" controls-position="right" />
+            <el-input-number :id="`boot-edit-${field}`" v-model="form[field]" :min="field === 'disk' ? 47 : 1" :max="field === 'disk' ? 32768 : 2147483647" :precision="0" :step="1" controls-position="right" />
           </el-form-item>
         </div>
         <el-form-item :label="t('bootTasks.edit.rootPassword')" for="boot-edit-password"><el-input id="boot-edit-password" v-model="form.rootPassword" type="password" show-password autocomplete="new-password" /></el-form-item>

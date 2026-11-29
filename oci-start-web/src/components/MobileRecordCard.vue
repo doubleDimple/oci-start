@@ -64,9 +64,9 @@ const visible = computed(() => !drilldown.value || !records?.selected.value || r
 .mobile-record-card :deep(.mobile-record-fields dt) { margin-bottom: 3px; color: var(--text-secondary); font-size: var(--font-size-secondary); }
 .mobile-record-card :deep(.mobile-record-fields dd) { min-width: 0; margin: 0; color: var(--text-primary); font-size: var(--font-size-body); overflow-wrap: anywhere; }
 .mobile-record-card :deep(.mobile-record-wide) { grid-column: 1 / -1; }
-.mobile-record-card :deep(.mobile-record-button) { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 40px; max-width: 100%; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--r-pill); background: var(--bg-card); color: var(--text-primary); font: var(--font-size-body)/1.4 var(--sans); cursor: pointer; white-space: normal; }
+.mobile-record-card :deep(.mobile-record-button) { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-block-size: var(--mobile-btn-h, 34px); max-width: 100%; padding: 5px 10px; border: 1px solid var(--border); border-radius: var(--r-pill); background: var(--bg-card); color: var(--text-primary); font: var(--font-size-secondary)/1.4 var(--sans); cursor: pointer; white-space: normal; }
 .mobile-record-card :deep(.mobile-record-button:hover) { background: var(--bg-hover); }
 .mobile-record-card :deep(.mobile-record-button:disabled) { opacity: .6; cursor: default; }
 .mobile-record-card :deep(button:focus-visible) { outline: 2px solid var(--brand); outline-offset: 2px; }
-.mobile-record-card :deep(.mobile-record-button i) { flex: none; width: 18px; height: 18px; }
+.mobile-record-card :deep(.mobile-record-button i) { flex: none; width: 16px; height: 16px; }
 </style>

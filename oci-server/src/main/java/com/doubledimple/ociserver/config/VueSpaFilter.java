@@ -65,6 +65,10 @@ public class VueSpaFilter extends OncePerRequestFilter {
             "/dns/cloudflare",
             "/dns/edgeone",
             "/ssl/nginx/management",
+            "/ssl/nginx/sites",
+            "/ssl/nginx/certs",
+            "/ssl/nginx/streams",
+            "/ssl/nginx/service",
             "/vps/instances/list",
             "/system/ipSettings",
             "/system/logs",
@@ -147,6 +151,7 @@ public class VueSpaFilter extends OncePerRequestFilter {
         if (PUBLIC_PAGES.contains(path) || PAGES.contains(path)) {
             return true;
         }
-        return path.startsWith("/oci/console/terminal/");
+        return path.startsWith("/oci/console/terminal/")
+                || path.startsWith("/redwood/");
     }
 }

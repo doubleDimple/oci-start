@@ -46,6 +46,12 @@ public class NginxConfig {
     @Enumerated(EnumType.STRING)
     private ConfigStatus configStatus = ConfigStatus.DRAFT;
 
+    /**
+     * 生成该快照的原因（如"新建站点 a.com"）
+     */
+    @Column(name = "reason", length = 500)
+    private String reason;
+
     @Column(name = "create_time")
     private LocalDateTime createTime;
 

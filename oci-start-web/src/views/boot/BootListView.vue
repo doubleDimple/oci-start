@@ -232,15 +232,15 @@ onBeforeUnmount(() => { disposed = true; listGeneration++; filterGeneration++; r
         <PageBackButton :disabled="overlay || !!navigating || operationBusy || detailBusy" @click="back" />
         <div class="filter-field"><label for="boot-task-account">{{ t('bootTasks.parent') }}</label><el-select id="boot-task-account" v-model="parentId" filterable clearable :placeholder="t('bootTasks.chooseParent')" :loading="filtersLoading" :disabled="filtersLoading || overlay" @change="changeParent"><el-option v-for="item in parents" :key="item.id" :value="item.id" :label="item.userName || item.tenancyName || item.id" /></el-select></div>
         <div class="filter-field"><label for="boot-task-region">{{ t('bootTasks.region') }}</label><el-select id="boot-task-region" v-model="regionId" filterable clearable :placeholder="t('bootTasks.chooseRegion')" :loading="regionsLoading" :disabled="!parentId || filtersLoading || regionsLoading || overlay"><el-option v-for="item in regions" :key="item.id" :value="item.id" :label="item.region" /></el-select></div>
-        <PrimaryBtn :disabled="!regionId || filtersLoading || regionsLoading || overlay || loading" @click="search()">{{ t('bootTasks.search') }}</PrimaryBtn>
-        <GhostBtn :disabled="filtersLoading || regionsLoading || overlay || loading" @click="search(true)">{{ t('bootTasks.all') }}</GhostBtn>
+        <PrimaryBtn class="filter-action-btn" :disabled="!regionId || filtersLoading || regionsLoading || overlay || loading" @click="search()">{{ t('bootTasks.search') }}</PrimaryBtn>
+        <GhostBtn class="filter-action-btn" :disabled="filtersLoading || regionsLoading || overlay || loading" @click="search(true)">{{ t('bootTasks.all') }}</GhostBtn>
         <div class="toolbar-actions" data-page-error-anchor>
-          <el-dropdown trigger="click" :disabled="overlay || loading || !!navigating" popper-class="boot-task-menu" @command="batchAction">
-            <GhostBtn :disabled="overlay || loading || !!navigating">{{ t('bootTasks.batchActions') }}<i class="i-mdi-chevron-down" aria-hidden="true" /></GhostBtn>
+          <el-dropdown class="batch-action-dropdown" trigger="click" placement="bottom-start" :disabled="overlay || loading || !!navigating" popper-class="boot-task-menu" @command="batchAction">
+            <GhostBtn class="batch-action-btn" :disabled="overlay || loading || !!navigating">{{ t('bootTasks.batchActions') }}<i class="i-mdi-chevron-down" aria-hidden="true" /></GhostBtn>
             <template #dropdown><el-dropdown-menu><el-dropdown-item command="batchStart">{{ t('bootTasks.actions.batchStart') }}</el-dropdown-item><el-dropdown-item command="batchStop">{{ t('bootTasks.actions.batchStop') }}</el-dropdown-item><el-dropdown-item command="resetFailures" divided>{{ t('bootTasks.actions.resetFailures') }}</el-dropdown-item></el-dropdown-menu></template>
           </el-dropdown>
-          <GhostBtn :disabled="overlay" :title="t(showNames ? 'bootTasks.hideNames' : 'bootTasks.showNames')" :aria-label="t(showNames ? 'bootTasks.hideNames' : 'bootTasks.showNames')" :aria-pressed="showNames" @click="toggleNames"><i :class="showNames ? 'i-mdi-eye-outline' : 'i-mdi-eye-off-outline'" aria-hidden="true" /></GhostBtn>
-          <GhostBtn :loading="loading" :disabled="overlay || !!navigating" :title="t('bootTasks.refresh')" :aria-label="t('bootTasks.refresh')" @click="load"><i class="i-mdi-refresh" aria-hidden="true" /></GhostBtn>
+          <GhostBtn class="toolbar-icon-btn" :disabled="overlay" :title="t(showNames ? 'bootTasks.hideNames' : 'bootTasks.showNames')" :aria-label="t(showNames ? 'bootTasks.hideNames' : 'bootTasks.showNames')" :aria-pressed="showNames" @click="toggleNames"><i :class="showNames ? 'i-mdi-eye-outline' : 'i-mdi-eye-off-outline'" aria-hidden="true" /></GhostBtn>
+          <GhostBtn class="toolbar-icon-btn" :loading="loading" :disabled="overlay || !!navigating" :title="t('bootTasks.refresh')" :aria-label="t('bootTasks.refresh')" @click="load"><i v-if="!loading" class="i-mdi-refresh" aria-hidden="true" /></GhostBtn>
         </div>
       </div>
       <p v-if="tenantId && !invalidTenant" class="note">{{ t('bootTasks.filtered', { id: tenantId }) }}</p>
@@ -365,7 +365,7 @@ onBeforeUnmount(() => { disposed = true; listGeneration++; filterGeneration++; r
 .filter-card { flex: none; padding: 14px 18px; border-bottom: 1px solid var(--border); min-width: 0; }
 .list-card { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
 .table-stage { flex: 1; min-width: 0; min-height: 0; }
-.filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }.filter-field { display: flex; align-items: center; gap: 8px; flex: 0 1 245px; min-width: 170px; }.filter-field label { flex: none; white-space: nowrap; }.filter-field :deep(.el-select) { flex: 1; min-width: 0; }.filters :deep(.btn) { min-height: 36px; padding: 7px 12px; font-size: var(--font-size-body); }
+.filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }.filter-field { display: flex; align-items: center; gap: 8px; flex: 0 1 245px; min-width: 170px; }.filter-field label { flex: none; white-space: nowrap; }.filter-field :deep(.el-select) { flex: 1; min-width: 0; }.filters :deep(.btn) { min-block-size: 36px; padding: 7px 12px; font-size: var(--font-size-body); }.filters :deep(.btn > i) { flex: none; width: 16px; height: 16px; font-size: 16px; }.filters :deep(.toolbar-icon-btn) { min-inline-size: 36px; padding: 0; }
 .note { color: var(--text-secondary); font-size: var(--font-size-secondary); margin: 10px 0 0; }.group-hint { margin: 12px 0 18px; }
 .toolbar-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-left: auto; }.filter-error-notice { margin-top: 12px; }
 .list-error-notice { margin: 12px 18px; }
@@ -426,12 +426,16 @@ onBeforeUnmount(() => { disposed = true; listGeneration++; filterGeneration++; r
   .filters { gap: 8px; }
   .filter-field { flex: 1 1 100%; min-width: 0; }
   .filter-field label { min-width: 48px; }
-  .toolbar-actions { flex: 1 1 100%; width: 100%; justify-content: flex-end; margin-left: 0; gap: 6px; }
-  .filters :deep(button.btn), .icon-button { height: 40px; min-height: 40px; padding: 0 12px; font-size: var(--font-size-body); }
-  .filters :deep(.toolbar-actions button.btn:has(> i:only-child)) { width: 40px; padding: 0; }
+  .filters :deep(button.btn.filter-action-btn) { flex: 1 1 calc(50% - 4px); }
+  .toolbar-actions { flex: 1 1 100%; width: 100%; justify-content: flex-end; margin-left: 0; gap: 8px; }
+  .toolbar-actions :deep(.el-dropdown) { margin-right: auto; }
+  .filters :deep(button.btn) { min-block-size: var(--mobile-btn-h, 34px); height: auto; padding: 5px 10px; font-size: var(--font-size-secondary); }
+  .filters :deep(.toolbar-actions button.btn.batch-action-btn) { width: auto; min-inline-size: 0; }
+  .filters :deep(.toolbar-actions button.btn.toolbar-icon-btn), .icon-button { flex: none; width: auto; min-inline-size: var(--mobile-icon-btn, 34px); min-block-size: var(--mobile-icon-btn, 34px); height: auto; padding: 0; }
   .table-stage { overflow-y: auto; overscroll-behavior: contain; }
   .account-name span { white-space: normal; overflow-wrap: anywhere; }
   .mobile-empty { margin: 0; padding: 28px 12px; text-align: center; color: var(--text-secondary); }
+  .empty-hint { padding: 0 12px 12px; }
   .note { overflow-wrap: anywhere; }
 }
 </style>

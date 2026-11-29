@@ -338,11 +338,11 @@
     grid-template-columns: 1fr;
   }
   .cf-ips-family-btn {
-    min-height: 36px;
-    padding: 0 12px;
+    min-block-size: var(--mobile-btn-h, 34px);
+    padding: 0 10px;
   }
   .cf-ips-copy-btn {
-    min-height: 38px;
+    min-block-size: var(--mobile-btn-h, 34px);
   }
   .cf-ips-footer {
     display: grid;
@@ -353,7 +353,7 @@
   }
   .cf-ips-footer :deep(.el-button) {
     width: 100%;
-    min-height: 44px;
+    min-block-size: var(--mobile-btn-footer-h, 36px);
     margin-left: 0;
   }
   :global(html:root .el-drawer.cloudflare-ips-drawer .el-drawer__header) {

@@ -5,21 +5,28 @@ import cn.hutool.core.util.IdUtil;
 import com.alibaba.fastjson2.JSON;
 import com.doubledimple.dao.entity.BootInstance;
 import com.doubledimple.dao.entity.CloudTenancy;
+import com.doubledimple.dao.entity.InstanceDetails;
 import com.doubledimple.dao.entity.OciComputerInfo;
+import com.doubledimple.dao.entity.RegisterDetail;
 import com.doubledimple.dao.entity.Tenant;
 import com.doubledimple.dao.repository.BootInstanceRepository;
 import com.doubledimple.dao.repository.CloudTenancyRepository;
 import com.doubledimple.dao.repository.OciComputerInfoRepository;
+import com.doubledimple.dao.repository.OracleInstanceDetailRepository;
+import com.doubledimple.dao.repository.RegisterDetailRepository;
 import com.doubledimple.dao.repository.TenantRepository;
 import com.doubledimple.ocicommon.enums.RegionEnum;
 import com.doubledimple.ociserver.config.task.CreateInstanceTaskV2;
 import com.doubledimple.ociserver.pojo.domain.dto.User;
 import com.doubledimple.ociserver.pojo.domain.query.BootInstanceQuery;
 import com.doubledimple.ociserver.pojo.dto.OciComputerDto;
+import com.doubledimple.ociserver.pojo.enums.AccountTypeEnum;
 import com.doubledimple.ociserver.pojo.enums.MessageEnum;
 import com.doubledimple.ociserver.pojo.enums.OperationSystemEnum;
 import com.doubledimple.ociserver.pojo.request.ImageInfoReq;
+import com.doubledimple.ociserver.pojo.response.BootVolumeRes;
 import com.doubledimple.ociserver.pojo.response.ImageInfoRes;
+import com.doubledimple.ociserver.service.TenantService;
 import com.doubledimple.ociserver.service.message.factory.MessageFactory;
 import com.doubledimple.ociserver.pojo.request.UpdateBootInstanceRequest;
 import com.doubledimple.ocicommon.param.ApiResponse;
@@ -28,9 +35,11 @@ import com.doubledimple.ociserver.service.BootInstanceService;
 import com.doubledimple.ociserver.service.permissions.OciPermissions;
 import com.doubledimple.ociserver.utils.oracle.OciComputerUtils;
 import com.doubledimple.ociserver.utils.oracle.OciImageUtils;
+import com.oracle.bmc.ospgateway.model.Subscription;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.BeanUtils;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.data.domain.*;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -42,8 +51,13 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ThreadPoolExecutor;
 
@@ -61,12 +75,25 @@ import static java.lang.System.*;
 public class BootInstanceServiceImpl implements BootInstanceService {
 
     public static final int scanInterval = 10;
+    public static final int MIN_BOOT_VOLUME_GB = 47;
+    public static final int MAX_BOOT_VOLUME_GB = 32768;
+    public static final int FREE_TIER_BOOT_VOLUME_LIMIT_GB = 200;
 
     @Resource
     private BootInstanceRepository bootInstanceRepository;
 
     @Resource
     private TenantRepository tenantRepository;
+
+    @Resource
+    private RegisterDetailRepository registerDetailRepository;
+
+    @Resource
+    private OracleInstanceDetailRepository oracleInstanceDetailRepository;
+
+    @Lazy
+    @Resource
+    private TenantService tenantService;
 
 
     @Resource
@@ -105,6 +132,7 @@ public class BootInstanceServiceImpl implements BootInstanceService {
         }
         Tenant tenant = byId.get();
         OciPermissions.require(tenant, "INSTANCE_CREATE");
+        validateBootVolumeDisk(tenant, bootInstance.getDisk(), Math.max(1, instanceCount), true);
         //查询是否存在computerDto,不存在,再重新构建
         User user = bootPojo(tenant, bootInstance);
         Optional<OciComputerInfo> byBootId = ociComputerInfoRepository.findFirstByTenantIdAndArchitectureAndCloudTypeAndRegionOrderByIdDesc(bootInstance.getTenantId(), bootInstance.getArchitecture(), bootInstance.getCloudType(),user.getRegion());
@@ -286,8 +314,11 @@ public class BootInstanceServiceImpl implements BootInstanceService {
         if (request.getMemory() == null || request.getMemory() <= 0) {
             return ApiResponse.error("内存必须大于0");
         }
-        if (request.getDisk() == null || request.getDisk() <= 0) {
-            return ApiResponse.error("磁盘必须大于0");
+        if (request.getDisk() == null || request.getDisk() < MIN_BOOT_VOLUME_GB) {
+            return ApiResponse.error("引导卷容量不能低于 " + MIN_BOOT_VOLUME_GB + " GB");
+        }
+        if (request.getDisk() > MAX_BOOT_VOLUME_GB) {
+            return ApiResponse.error("引导卷容量不能超过 " + MAX_BOOT_VOLUME_GB + " GB");
         }
         if (request.getLoopTime() == null || request.getLoopTime() <= 0) {
             return ApiResponse.error("循环时间必须大于0");
@@ -302,6 +333,11 @@ public class BootInstanceServiceImpl implements BootInstanceService {
         Tenant tenant = tenantRepository.findById(instance.getTenantId())
                 .orElseThrow(() -> new IllegalArgumentException("租户不存在"));
         OciPermissions.require(tenant, "INSTANCE_CREATE");
+        try {
+            validateBootVolumeDisk(tenant, request.getDisk(), 1, false);
+        } catch (IllegalArgumentException e) {
+            return ApiResponse.error(e.getMessage());
+        }
 
         // 3. 计算下次执行时间
         Timestamp currentTime = new Timestamp(System.currentTimeMillis());
@@ -385,6 +421,187 @@ public class BootInstanceServiceImpl implements BootInstanceService {
         }
         Page<BootInstance> content = bootInstanceRepository.findAllWithTenantInfo(tenantIdLong, pageable);
         return doResult(content);
+    }
+
+    @Override
+    public Map<String, Object> getBootVolumeQuota(String tenantId) {
+        if (StringUtils.isBlank(tenantId)) {
+            throw new IllegalArgumentException("租户ID不能为空");
+        }
+        Long id;
+        try {
+            id = Long.valueOf(tenantId.trim());
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("租户ID格式无效");
+        }
+        Tenant tenant = tenantRepository.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("租户不存在"));
+        OciPermissions.require(tenant, "BASIC_READ");
+        Tenant root = resolveRootTenant(tenant);
+        String accountPlan = resolveAccountPlan(tenant, root);
+        boolean freeTier = "FREE_TIER".equals(accountPlan);
+        BootVolumeUsage usage = calculateUsedBootVolume(root, tenant, freeTier);
+
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("tenantId", String.valueOf(tenant.getId()));
+        payload.put("accountPlan", accountPlan);
+        payload.put("freeTier", freeTier);
+        payload.put("minBootVolumeGb", MIN_BOOT_VOLUME_GB);
+        payload.put("maxBootVolumeGb", freeTier ? FREE_TIER_BOOT_VOLUME_LIMIT_GB : MAX_BOOT_VOLUME_GB);
+        payload.put("freeTierTotalLimitGb", FREE_TIER_BOOT_VOLUME_LIMIT_GB);
+        payload.put("usedBootVolumeGb", usage.usedGb);
+        payload.put("remainingFreeGb", freeTier ? Math.max(0L, FREE_TIER_BOOT_VOLUME_LIMIT_GB - usage.usedGb) : null);
+        payload.put("activeVolumeCount", usage.activeVolumeCount);
+        payload.put("source", usage.source);
+        payload.put("cloudChecked", usage.cloudChecked);
+        return payload;
+    }
+
+    private Tenant resolveRootTenant(Tenant tenant) {
+        Long parentId = tenant.getParenId();
+        if (parentId != null && parentId > 0L && !parentId.equals(tenant.getId())) {
+            return tenantRepository.findById(parentId).orElse(tenant);
+        }
+        return tenant;
+    }
+
+    private String resolveAccountPlan(Tenant tenant, Tenant root) {
+        Optional<RegisterDetail> detailOpt = registerDetailRepository.findForTenant(root.getId(), root.getTenantId());
+        if (!detailOpt.isPresent() && !root.getId().equals(tenant.getId())) {
+            detailOpt = registerDetailRepository.findForTenant(tenant.getId(), tenant.getTenantId());
+        }
+        if (detailOpt.isPresent() && detailOpt.get().getPlanType() != null) {
+            Subscription.PlanType planType = detailOpt.get().getPlanType();
+            if (Subscription.PlanType.FreeTier.equals(planType)) {
+                return "FREE_TIER";
+            }
+            if (Subscription.PlanType.Payg.equals(planType)) {
+                return "PAID";
+            }
+        }
+        String storedType = StringUtils.isNotBlank(root.getAccountType()) ? root.getAccountType() : tenant.getAccountType();
+        if (StringUtils.isNotBlank(storedType)) {
+            String normalized = storedType.trim().toUpperCase(Locale.ROOT);
+            if (AccountTypeEnum.FREE_ACCOUNT.getType().equals(normalized) || "FREE_TIER".equals(normalized)) {
+                return "FREE_TIER";
+            }
+            if (AccountTypeEnum.UPGRADE_ACCOUNT.getType().equals(normalized) || "PAYG".equals(normalized) || "PAID".equals(normalized)) {
+                return "PAID";
+            }
+            if (AccountTypeEnum.TRIAL_PAID_ACCOUNT.getType().equals(normalized)) {
+                return "TRIAL";
+            }
+            if (AccountTypeEnum.MANY_REGION_ACCOUNT.getType().equals(normalized)) {
+                return "MULTI_REGION";
+            }
+        }
+        return "UNKNOWN";
+    }
+
+    private void validateBootVolumeDisk(Tenant tenant, int disk, int instanceCount, boolean allowCloudQuery) {
+        if (disk < MIN_BOOT_VOLUME_GB) {
+            throw new IllegalArgumentException("引导卷容量最小不能低于 " + MIN_BOOT_VOLUME_GB + " GB（硬性规定）");
+        }
+        if (disk > MAX_BOOT_VOLUME_GB) {
+            throw new IllegalArgumentException("引导卷容量不能超过 " + MAX_BOOT_VOLUME_GB + " GB");
+        }
+        Tenant root = resolveRootTenant(tenant);
+        String accountPlan = resolveAccountPlan(tenant, root);
+        if (!"FREE_TIER".equals(accountPlan)) {
+            return;
+        }
+        if (disk > FREE_TIER_BOOT_VOLUME_LIMIT_GB) {
+            throw new IllegalArgumentException("免费账号单台引导卷容量上限为 " + FREE_TIER_BOOT_VOLUME_LIMIT_GB + " GB");
+        }
+        int safeCount = Math.max(1, instanceCount);
+        long requestedTotal = (long) disk * safeCount;
+        BootVolumeUsage usage = calculateUsedBootVolume(root, tenant, allowCloudQuery);
+        long remaining = Math.max(0L, FREE_TIER_BOOT_VOLUME_LIMIT_GB - usage.usedGb);
+        if (usage.usedGb + requestedTotal > FREE_TIER_BOOT_VOLUME_LIMIT_GB) {
+            if (remaining < MIN_BOOT_VOLUME_GB) {
+                throw new IllegalArgumentException(
+                        "免费账号免费引导卷总上限为 " + FREE_TIER_BOOT_VOLUME_LIMIT_GB + " GB，当前已用 "
+                                + usage.usedGb + " GB，剩余 " + remaining + " GB（不足最低 " + MIN_BOOT_VOLUME_GB
+                                + " GB），请先清理闲置实例或引导卷");
+            }
+            throw new IllegalArgumentException(
+                    "免费账号免费引导卷总上限为 " + FREE_TIER_BOOT_VOLUME_LIMIT_GB + " GB：当前已用 "
+                            + usage.usedGb + " GB，剩余可用 " + remaining + " GB，本次申请 "
+                            + safeCount + " × " + disk + " GB = " + requestedTotal + " GB 已超出上限");
+        }
+    }
+
+    private BootVolumeUsage calculateUsedBootVolume(Tenant root, Tenant targetRegion, boolean allowCloudQuery) {
+        if (allowCloudQuery) {
+            try {
+                List<BootVolumeRes> volumes = tenantService.getAllBootVolumes(String.valueOf(targetRegion.getId()));
+                if (volumes != null) {
+                    long sum = 0L;
+                    for (BootVolumeRes vol : volumes) {
+                        if (vol != null && vol.getSizeInGBs() != null && vol.getSizeInGBs() > 0L) {
+                            sum += vol.getSizeInGBs();
+                        }
+                    }
+                    return new BootVolumeUsage(sum, volumes.size(), "cloud", true);
+                }
+            } catch (Exception e) {
+                log.debug("Cloud boot volume quota check fell back to local cache for tenant {}: {}", targetRegion.getId(), e.getMessage());
+            }
+        }
+        Set<Long> tenantIds = new HashSet<>();
+        tenantIds.add(root.getId());
+        tenantIds.add(targetRegion.getId());
+        List<Tenant> children = tenantRepository.findByParenId(root.getId());
+        if (!CollectionUtils.isEmpty(children)) {
+            for (Tenant child : children) {
+                if (child != null && child.getId() != null) {
+                    tenantIds.add(child.getId());
+                }
+            }
+        }
+        long usedGb = 0L;
+        int activeCount = 0;
+        Set<String> seenVolumeIds = new HashSet<>();
+        for (Long tid : tenantIds) {
+            List<InstanceDetails> instances = oracleInstanceDetailRepository.findByTenantId(tid);
+            if (CollectionUtils.isEmpty(instances)) {
+                continue;
+            }
+            for (InstanceDetails ins : instances) {
+                if (ins == null) {
+                    continue;
+                }
+                String state = ins.getState() != null ? ins.getState().trim().toUpperCase(Locale.ROOT) : "";
+                if ("TERMINATED".equals(state) || "TERMINATING".equals(state)) {
+                    continue;
+                }
+                if (StringUtils.isNotBlank(ins.getBootVolumeId()) && !seenVolumeIds.add(ins.getBootVolumeId())) {
+                    continue;
+                }
+                long size = ins.getBootVolumeSizeInGBs() != null && ins.getBootVolumeSizeInGBs() > 0L
+                        ? ins.getBootVolumeSizeInGBs()
+                        : 0L;
+                if (size > 0L) {
+                    usedGb += size;
+                    activeCount++;
+                }
+            }
+        }
+        return new BootVolumeUsage(usedGb, activeCount, "local", false);
+    }
+
+    private static final class BootVolumeUsage {
+        private final long usedGb;
+        private final int activeVolumeCount;
+        private final String source;
+        private final boolean cloudChecked;
+
+        private BootVolumeUsage(long usedGb, int activeVolumeCount, String source, boolean cloudChecked) {
+            this.usedGb = usedGb;
+            this.activeVolumeCount = activeVolumeCount;
+            this.source = source;
+            this.cloudChecked = cloudChecked;
+        }
     }
 
 

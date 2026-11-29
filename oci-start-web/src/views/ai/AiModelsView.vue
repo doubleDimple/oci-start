@@ -265,6 +265,6 @@ onBeforeUnmount(() => { disposed = true; window.removeEventListener('beforeunloa
   .ai-models-page .ai-models-panel { min-height: 0; }
   .ai-models-mobile-list { min-width: 0; }
   .ai-models-mobile-list .ai-models-empty { min-height: 88px; padding-block: 18px; }
-  .ai-models-mobile-list :deep(.btn) { min-height: 44px; max-width: 100%; white-space: normal; }
+  .ai-models-mobile-list :deep(.btn) { min-block-size: var(--mobile-btn-h, 34px); max-width: 100%; white-space: normal; }
 }
 </style>

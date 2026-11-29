@@ -457,15 +457,15 @@ const ElTableColumn = BaseTableColumn<SecurityRule & { ruleIndex: number }>
 .security-pagination { margin-top: 12px; }
 @media (max-width: 760px) {
   :global(.region-security-drawer .el-drawer__header) { padding: 16px 16px 14px; }
-  :global(.region-security-drawer .el-drawer__close-btn) { width: 44px; height: 44px; }
+  :global(.region-security-drawer .el-drawer__close-btn) { width: var(--mobile-icon-btn, 34px); height: var(--mobile-icon-btn, 34px); }
   :global(.region-security-drawer .el-drawer__body) { padding: 14px 16px; }
-  .security-drawer-footer { padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); }
-  .security-drawer-footer :deep(button) { width: 100%; min-height: 44px; margin-left: 0; }
+  .security-drawer-footer { padding: 10px 14px calc(10px + env(safe-area-inset-bottom)); }
+  .security-drawer-footer :deep(button) { width: 100%; min-block-size: var(--mobile-btn-footer-h, 36px); margin-left: 0; }
   .security-mobile-list { padding: 0; max-height: 52dvh; overflow-y: auto; overscroll-behavior: contain; }
   .security-mobile-empty { display: grid; place-items: center; min-height: 88px; padding: 16px; margin: 0; text-align: center; line-height: 1.6; }
-  .security-mobile-list :deep(.btn), .security-actions :deep(.btn), .security-editor-actions :deep(.btn) { min-height: 44px; }
+  .security-mobile-list :deep(.btn), .security-actions :deep(.btn), .security-editor-actions :deep(.btn) { min-block-size: var(--mobile-btn-h, 34px); }
   .security-direction { width: 100%; }
-  .security-direction button { flex: 1; min-height: 42px; white-space: normal; }
+  .security-direction button { flex: 1; min-block-size: var(--mobile-btn-h, 34px); white-space: normal; }
   .security-toolbar { flex-wrap: wrap; }
   .security-actions { margin-left: auto; }
   .security-fields { grid-template-columns: minmax(0, 1fr); }

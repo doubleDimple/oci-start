@@ -3,14 +3,14 @@ import {
   SecuritySettingsApiError, deleteSecurityMfa, loadSecurityMfaEnrollment, loadSecuritySettings,
   lookupSecurityGithub, regenerateSecurityMfa, securitySettingsError, updateGithubSecurity,
   updateGoogleSecurity, updateMfaSecurity, updateSecurityAccount,
-  updateSecurityLogo, updateTurnstileSecurity, verifySecurityMfa,
+  updateSecurityLoginTenancy, updateSecurityLogo, updateTurnstileSecurity, verifySecurityMfa,
   type AccountSecurityInput, type GithubIdentity, type GithubSecurityInput, type GoogleSecurityInput,
   type MfaEnrollment, type MfaSecurityInput, type SecuritySettings, type TurnstileSecurityInput,
 } from '@/api/securitySettings'
 
-export type SecurityMutationKind = 'account' | 'logo' | 'github' | 'google' | 'mfa'
+export type SecurityMutationKind = 'account' | 'logo' | 'tenancy' | 'github' | 'google' | 'mfa'
   | 'regenerateMfa' | 'deleteMfa' | 'turnstile'
-export interface SecurityMutationResult { kind: SecurityMutationKind; logoName?: string; needRelogin?: boolean }
+export interface SecurityMutationResult { kind: SecurityMutationKind; logoName?: string; loginTenancyName?: string; needRelogin?: boolean }
 export interface SecurityMutation {
   kind: SecurityMutationKind | null; pending: boolean; outcome: 'idle' | 'success' | 'unknown' | 'failed'
   problem: SecuritySettingsApiError | null; result: SecurityMutationResult | null
@@ -196,6 +196,13 @@ export function useSecuritySettings() {
     await perform('logo', async () => { await updateSecurityLogo(snapshot); return { kind: 'logo', logoName: snapshot.trim() } },
       current => current.siteLogoName === snapshot.trim())
   }
+  async function saveLoginTenancy(tenancyName: string): Promise<void> {
+    const expected = tenancyName.trim()
+    await perform('tenancy', async () => {
+      const result = await updateSecurityLoginTenancy(expected)
+      return { kind: 'tenancy', loginTenancyName: result.loginTenancyName }
+    }, current => current.loginTenancyName === expected)
+  }
   async function saveGithub(input: GithubSecurityInput): Promise<void> {
     const snapshot = { ...input }
     const release = ownSecrets(snapshot)
@@ -260,7 +267,7 @@ export function useSecuritySettings() {
   })
   return { settings, loading, loaded, problem, lastUpdated, refresh, mutation, contextLocked, canMutate,
     requiresReview, reviewReady, acknowledgeReview, clearMutation, needRelogin,
-    saveAccount, saveLogo, saveGithub, saveGoogle, saveMfa, regenerateMfa, deleteMfa, saveTurnstile,
+    saveAccount, saveLogo, saveLoginTenancy, saveGithub, saveGoogle, saveMfa, regenerateMfa, deleteMfa, saveTurnstile,
     githubLookup, lookupGithub, cancelGithubLookup, mfaEnrollment, mfaLoading, mfaProblem,
     loadMfaEnrollment, clearMfaEnrollment, verification, verifyMfa, clearVerification }
 }

@@ -1,0 +1,970 @@
+/* =============================================================================
+   UI #2: OCI Redwood Multi-Account Console Skin
+   STRICT ISOLATION: Every selector is scoped under html[data-ui-skin="oci-redwood"].
+   When UI #1 (default) is active, ZERO rules in this file match.
+   ============================================================================= */
+
+html[data-ui-skin='oci-redwood'] {
+  color-scheme: light;
+
+  /* Official Redwood Warm Neutral + Pine Accent Palette (Light) */
+  --rw-topbar-bg: #312d2a;
+  --rw-topbar-surface: #423d39;
+  --rw-topbar-hover: #4d4742;
+  --rw-topbar-border: #4a443f;
+  --rw-topbar-text: #f7f5f2;
+  --rw-topbar-muted: #c9c3bc;
+  --rw-topbar-h: 48px;
+  --rw-rail-w: 232px;
+
+  --rw-canvas: #f5f4f2;
+  --rw-banner: #fbf9f8;
+  --rw-surface: #ffffff;
+  --rw-surface-subtle: #eceae6;
+  --rw-surface-hover: #e5e2dc;
+
+  --rw-border: #dfddd9;
+  --rw-border-strong: #b7b2aa;
+  --rw-divider: #eae7e2;
+
+  --rw-text: #161513;
+  --rw-text-2: #4a4540;
+  --rw-text-muted: #6d665f;
+
+  --rw-pine: #00688c;
+  --rw-pine-hover: #004f6b;
+  --rw-pine-bg: #e7f3f7;
+  --rw-pine-border: #a9d4e3;
+
+  --rw-ok: #246b5a;
+  --rw-ok-bg: #e7f4f0;
+  --rw-warn: #9a5b00;
+  --rw-warn-bg: #fdf3e3;
+  --rw-danger: #b3261e;
+  --rw-danger-bg: #fceceb;
+  --rw-shadow-pop: 0 12px 34px rgba(22, 21, 19, 0.16);
+
+  /* Bridge existing shared tokens & Element Plus surfaces inside Redwood skin */
+  --bg-app: #f5f4f2 !important;
+  --bg-page: #f5f4f2 !important;
+  --bg-card: #ffffff !important;
+  --bg-card-subtle: #eceae6 !important;
+  --bg-search: #ffffff !important;
+  --bg-hover: #f1efec !important;
+  --bg-tooltip: #312d2a !important;
+  --text-tooltip: #f7f5f2 !important;
+
+  --text-primary: #161513 !important;
+  --text-heading: #161513 !important;
+  --text-secondary: #4a4540 !important;
+  --text-muted: #6d665f !important;
+
+  --brand: #00688c !important;
+  --brand-hover: #004f6b !important;
+  --brand-deep: #004f6b !important;
+  --brand-subtle: #e7f3f7 !important;
+  --brand-solid: #312d2a !important;
+  --brand-solid-hover: #1e1b19 !important;
+  --text-on-solid: #ffffff !important;
+  --text-on-brand: #ffffff !important;
+  --nav-active-fg: #ffffff !important;
+
+  --border: #dfddd9 !important;
+  --border-strong: #b7b2aa !important;
+  --shadow-card: 0 1px 2px rgba(22, 21, 19, 0.04) !important;
+
+  --status-ok: #246b5a !important;
+  --status-ok-bg: #e7f4f0 !important;
+  --status-info: #00688c !important;
+  --status-info-bg: #e7f3f7 !important;
+  --status-warn: #9a5b00 !important;
+  --status-warn-bg: #fdf3e3 !important;
+  --status-danger: #b3261e !important;
+  --status-danger-bg: #fceceb !important;
+
+  /* Official Redwood Data-Visualization Palette (ECharts & Metric Tiles) */
+  --chart-primary: #00688c !important;
+  --chart-secondary: #246b5a !important;
+  --chart-tertiary: #a86414 !important;
+
+  /* Region Dot-World-Map Redwood Warm Neutral + Pine Palette */
+  --region-map-light-surface: #fbf9f8 !important;
+  --region-map-light-panel: #ffffff !important;
+  --region-map-light-land: #bab5ac !important;
+  --region-map-light-coast: #cfc9c0 !important;
+  --region-map-light-text: #161513 !important;
+  --region-map-light-muted: #6d665f !important;
+  --region-map-light-marker: #00688c !important;
+  --region-map-light-available: #246b5a !important;
+
+  /* Crisp Redwood Geometry (4px controls/inputs, 6px cards/dialogs — no pill bloat) */
+  --r-btn: 4px !important;
+  --r-sm: 4px !important;
+  --r-pill: 4px !important;
+  --r-card: 6px !important;
+
+  /* Element Plus Overrides (Light Redwood) */
+  --el-color-primary: #00688c !important;
+  --el-color-primary-light-9: #e7f3f7 !important;
+  --el-color-primary-dark-2: #004f6b !important;
+  --el-color-success: #246b5a !important;
+  --el-color-warning: #9a5b00 !important;
+  --el-color-danger: #b3261e !important;
+  --el-color-error: #b3261e !important;
+  --el-color-info: #00688c !important;
+  --el-border-radius-base: 4px !important;
+  --el-border-radius-small: 3px !important;
+  --el-border-radius-round: 4px !important;
+  --el-bg-color: #ffffff !important;
+  --el-bg-color-page: #f5f4f2 !important;
+  --el-bg-color-overlay: #ffffff !important;
+  --el-fill-color: #fbf9f8 !important;
+  --el-fill-color-light: #eceae6 !important;
+  --el-fill-color-blank: #ffffff !important;
+  --el-border-color: #dfddd9 !important;
+  --el-border-color-light: #dfddd9 !important;
+  --el-border-color-lighter: #eae7e2 !important;
+  --el-table-bg-color: #ffffff !important;
+  --el-table-tr-bg-color: #ffffff !important;
+  --el-table-header-bg-color: #eceae6 !important;
+  --el-table-row-hover-bg-color: #f1efec !important;
+  --el-text-color-primary: #161513 !important;
+  --el-text-color-regular: #161513 !important;
+  --el-text-color-secondary: #4a4540 !important;
+  --el-text-color-placeholder: #6d665f !important;
+  --el-text-color-disabled: #8f8880 !important;
+  --el-input-text-color: #161513 !important;
+  --el-input-placeholder-color: #6d665f !important;
+  --el-table-text-color: #161513 !important;
+  --el-table-header-text-color: #4a4540 !important;
+
+  /* =========================================================================
+     1. GLOBAL REDWOOD CONTROLS (Buttons, Inputs, Selects, Tabs, Pagination)
+     ========================================================================= */
+  .el-button {
+    border-radius: 4px;
+    font-weight: 600;
+  }
+  .el-button--primary {
+    --el-button-bg-color: var(--brand-solid);
+    --el-button-border-color: var(--brand-solid);
+    --el-button-text-color: var(--text-on-solid);
+    --el-button-hover-bg-color: var(--brand-solid-hover);
+    --el-button-hover-border-color: var(--brand-solid-hover);
+    --el-button-hover-text-color: var(--text-on-solid);
+    --el-button-active-bg-color: var(--brand-solid-hover);
+    --el-button-active-border-color: var(--brand-solid-hover);
+  }
+  .el-button--default {
+    border-color: var(--rw-border-strong);
+    color: var(--rw-text);
+    background: var(--rw-surface);
+  }
+  .el-button--default:not(.is-disabled):hover {
+    background: var(--rw-surface-subtle);
+    border-color: var(--rw-text-muted);
+    color: var(--rw-text);
+  }
+
+  button.btn {
+    border-radius: 4px !important;
+    transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease !important;
+  }
+  button.btn:not(:disabled):active {
+    transform: none !important;
+  }
+
+  .el-input__wrapper,
+  .el-select__wrapper,
+  .el-textarea__inner {
+    border-radius: 4px !important;
+    box-shadow: 0 0 0 1px var(--rw-border-strong) inset;
+  }
+  .el-input__wrapper:hover,
+  .el-select__wrapper:hover,
+  .el-textarea__inner:hover {
+    box-shadow: 0 0 0 1px var(--rw-text-muted) inset;
+  }
+  .el-input__wrapper.is-focus,
+  .el-input__wrapper:focus-within,
+  .el-select__wrapper.is-focused,
+  .el-select__wrapper:focus-within,
+  .el-textarea__inner:focus {
+    box-shadow: 0 0 0 1.5px var(--rw-pine) inset !important;
+  }
+
+  .el-tag {
+    border-radius: 3px !important;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+  }
+
+  .el-tabs__header {
+    margin-bottom: 14px;
+    border-bottom: 1px solid var(--rw-border);
+  }
+  .el-tabs__nav-wrap::after {
+    display: none;
+  }
+  .el-tabs__item {
+    font-weight: 600;
+    color: var(--rw-text-2);
+    height: 40px;
+    line-height: 40px;
+  }
+  .el-tabs__item:hover {
+    color: var(--rw-text);
+  }
+  .el-tabs__item.is-active {
+    color: var(--rw-pine);
+  }
+  .el-tabs__active-bar {
+    background-color: var(--rw-pine);
+    height: 3px;
+  }
+
+  /* Crisp Redwood Dialogs, Drawers & Dropdowns */
+  .el-card,
+  .el-dialog,
+  .el-message-box,
+  .list-card {
+    border-radius: 6px;
+  }
+  .el-dialog {
+    border: 1px solid var(--rw-border);
+    box-shadow: var(--rw-shadow-pop);
+    overflow: hidden;
+    padding: 0;
+  }
+  .el-dialog__header {
+    margin: 0 !important;
+    padding: 14px 20px !important;
+    background: var(--rw-banner);
+    border-bottom: 1px solid var(--rw-border);
+  }
+  .el-dialog__title {
+    font-size: 16px;
+    font-weight: 700;
+    color: var(--rw-text);
+  }
+  .el-dialog__headerbtn {
+    top: 12px;
+    right: 14px;
+  }
+  .el-dialog__body {
+    padding: 18px 20px !important;
+  }
+  .el-dialog__footer {
+    margin: 0 !important;
+    padding: 12px 20px !important;
+    background: var(--rw-banner);
+    border-top: 1px solid var(--rw-divider);
+  }
+
+  .el-drawer {
+    background: var(--rw-surface);
+    box-shadow: var(--rw-shadow-pop);
+  }
+  .el-drawer__header {
+    margin: 0 !important;
+    padding: 14px 20px !important;
+    background: var(--rw-banner);
+    border-bottom: 1px solid var(--rw-border);
+    color: var(--rw-text);
+    font-weight: 700;
+  }
+  .el-drawer__body {
+    padding: 16px 20px;
+  }
+
+  .el-dropdown-menu {
+    border-radius: 6px;
+    border: 1px solid var(--rw-border-strong);
+    box-shadow: var(--rw-shadow-pop);
+    padding: 4px;
+  }
+  .el-dropdown-menu__item {
+    border-radius: 4px;
+    font-size: 13px;
+    color: var(--rw-text);
+  }
+  .el-dropdown-menu__item:not(.is-disabled):hover,
+  .el-dropdown-menu__item:not(.is-disabled):focus {
+    background: var(--rw-surface-subtle);
+    color: var(--rw-pine);
+  }
+
+  .el-alert {
+    border-radius: 4px;
+    border-left-width: 3px;
+  }
+
+  /* Crisp Redwood Tables (Element Plus & Native) */
+  .el-table {
+    --el-table-border-color: var(--rw-divider);
+    --el-table-header-bg-color: var(--rw-surface-subtle);
+    --el-table-header-text-color: var(--rw-text-2);
+    --el-table-row-hover-bg-color: var(--rw-surface-hover);
+  }
+  .el-table th.el-table__cell {
+    background: var(--rw-surface-subtle) !important;
+    color: var(--rw-text-2) !important;
+    font-size: 12.5px !important;
+    font-weight: 700 !important;
+    border-bottom: 1px solid var(--rw-border) !important;
+    padding-block: 8px;
+  }
+  .el-table td.el-table__cell {
+    border-bottom: 1px solid var(--rw-divider);
+  }
+
+  /* Crisp Redwood Pagination */
+  .page-pagination:not(.is-embedded) {
+    background: var(--rw-banner);
+    border-top: 1px solid var(--rw-border) !important;
+    padding: 10px 18px !important;
+  }
+  .rw-table-footer .page-pagination {
+    background: transparent !important;
+    border-top: 0 !important;
+    padding: 0 !important;
+    width: auto;
+  }
+  .page-pagination .el-pagination.is-background .btn-prev,
+  .page-pagination .el-pagination.is-background .btn-next,
+  .page-pagination .el-pagination.is-background .el-pager li,
+  .page-pagination .page-pagination-cursor > button,
+  .page-pagination .page-pagination-cursor > span {
+    border-radius: 4px !important;
+    border: 1px solid var(--rw-border);
+    background: var(--rw-surface);
+    color: var(--rw-text);
+    min-width: 30px;
+    height: 30px;
+    line-height: 28px;
+    font-size: 12.5px;
+    font-weight: 500;
+  }
+  .page-pagination .el-pagination.is-background .btn-prev:hover:not(:disabled),
+  .page-pagination .el-pagination.is-background .btn-next:hover:not(:disabled),
+  .page-pagination .el-pagination.is-background .el-pager li:hover:not(.is-active),
+  .page-pagination .page-pagination-cursor > button:hover:not(:disabled) {
+    border-color: var(--rw-pine);
+    color: var(--rw-pine);
+    background: var(--rw-pine-bg);
+  }
+  .page-pagination .el-pagination.is-background .el-pager li.is-active,
+  .page-pagination .page-pagination-cursor > span {
+    background: var(--rw-pine) !important;
+    border-color: var(--rw-pine) !important;
+    color: #ffffff !important;
+    font-weight: 700;
+  }
+
+  /* =========================================================================
+     2. SYSTEM MONITOR / DASHBOARD (/boot/dashboard)
+     ========================================================================= */
+  .dashboard-workspace {
+    .dashboard-views {
+      gap: 2px;
+      margin: 0 0 16px;
+      padding: 0;
+      border-bottom: 1px solid var(--rw-border);
+    }
+    .dashboard-views button {
+      position: relative;
+      border-radius: 0 !important;
+      padding: 10px 16px;
+      background: transparent !important;
+      color: var(--rw-text-2);
+      font-size: 13.5px;
+      font-weight: 600;
+    }
+    .dashboard-views button:hover {
+      color: var(--rw-text);
+      background: var(--rw-surface-subtle) !important;
+    }
+    .dashboard-views button[aria-pressed='true'] {
+      color: var(--rw-pine) !important;
+      background: transparent !important;
+    }
+    .dashboard-views button[aria-pressed='true']::after {
+      content: '';
+      position: absolute;
+      inset: auto 8px 0 8px;
+      border-block-end: 3px solid var(--rw-pine);
+    }
+  }
+
+  .monitor-dashboard {
+    --monitor-border: var(--rw-border);
+
+    .business-kpi,
+    .capacity-card,
+    .metric-card,
+    .monitor-panel {
+      border-radius: 6px !important;
+      border: 1px solid var(--rw-border) !important;
+      background: var(--rw-surface) !important;
+      box-shadow: none !important;
+    }
+    .business-kpi:hover,
+    .metric-card:hover,
+    .capacity-card:hover {
+      transform: none !important;
+      box-shadow: none !important;
+      border-color: var(--rw-pine) !important;
+    }
+    .capacity-icon {
+      border-radius: 4px !important;
+      background: var(--rw-surface-subtle) !important;
+      border: 1px solid var(--rw-divider);
+    }
+    .profile-kpi,
+    .launch-kpi {
+      border-radius: 4px !important;
+      background: var(--rw-surface) !important;
+      border: 1px solid var(--rw-border) !important;
+    }
+    .profile-chart {
+      border-radius: 4px !important;
+      border: 1px solid var(--rw-border) !important;
+      background: var(--rw-banner);
+    }
+    .profile-chip {
+      border-radius: 3px !important;
+      background: var(--rw-surface);
+      border: 1px solid var(--rw-border);
+    }
+    .profile-meter,
+    .launch-meter {
+      height: 4px;
+      border-radius: 2px;
+    }
+    .time-window,
+    .distribution-switch {
+      border-radius: 4px !important;
+      padding: 2px;
+      background: var(--rw-surface-subtle);
+      border: 1px solid var(--rw-border);
+    }
+    .time-window button,
+    .distribution-switch button {
+      border-radius: 3px !important;
+      font-weight: 600;
+    }
+    .time-window button[aria-pressed='true'],
+    .distribution-switch button[aria-pressed='true'] {
+      background: var(--rw-surface) !important;
+      color: var(--rw-pine) !important;
+      box-shadow: 0 1px 2px rgba(22, 21, 19, 0.08);
+    }
+    .monitor-icon-button,
+    .monitor-state,
+    .sample-interval select {
+      border-radius: 4px !important;
+      border-color: var(--rw-border-strong) !important;
+    }
+    .host-uptime {
+      border-radius: 4px !important;
+      border: 1px solid var(--rw-pine-border);
+      border-left: 3px solid var(--rw-pine);
+      background: var(--rw-pine-bg);
+    }
+    .business-attention {
+      border-radius: 4px !important;
+      border: 1px solid var(--rw-border);
+      border-left: 3px solid var(--rw-warn);
+      background: var(--rw-warn-bg);
+    }
+  }
+
+  /* =========================================================================
+     3. UNIFIED WORKSPACE TOOLBARS, SEGMENTED CONTROLS & TABLE PAGES
+        (Regions, Boot Tasks, Cost, Traffic, IAM, Subs, Audit, Storage, Email)
+     ========================================================================= */
+  .tenants-page .list-toolbar,
+  .boot-list-page .filter-card,
+  .region-page .region-toolbar,
+  .cost-page .cost-query,
+  .traffic-page .traffic-toolbar,
+  .oci-boot-page .boot-toolbar,
+  .tenant-audit-page .tenant-audit-card > .toolbar,
+  .storage-page .storage-toolbar,
+  .email-page .email-toolbar,
+  .vnic-page .vnic-toolbar,
+  .delay-test-page .delay-toolbar,
+  .open-logs-page .logs-toolbar,
+  .card > .toolbar {
+    background: var(--rw-banner);
+    border-bottom: 1px solid var(--rw-border);
+  }
+
+  .tenants-page .tenant-card,
+  .boot-list-page,
+  .region-page .region-card,
+  .cost-page,
+  .traffic-page,
+  .oci-boot-page .boot-card,
+  .storage-page .storage-card,
+  .email-page .email-card,
+  .vnic-page .vnic-card,
+  .card {
+    border-radius: 6px !important;
+    border: 1px solid var(--rw-border) !important;
+    box-shadow: none !important;
+  }
+
+  /* Segmented Switches -> Official Redwood 4px Flat Track */
+  .cost-page .time-presets,
+  .traffic-page .preset-filter,
+  .subscription-page .subscription-tabs,
+  .identity-workspace .identity-tab-bar,
+  .oci-boot-page .boot-mode-switch {
+    border-radius: 4px !important;
+    padding: 2px;
+    background: var(--rw-surface-subtle) !important;
+    border: 1px solid var(--rw-border) !important;
+  }
+  .cost-page .time-presets button,
+  .traffic-page .preset-filter button,
+  .subscription-page .subscription-tabs button,
+  .identity-workspace .identity-tab-btn,
+  .oci-boot-page .boot-mode-switch button {
+    border-radius: 3px !important;
+    font-weight: 600;
+  }
+  .cost-page .time-presets button.active,
+  .traffic-page .preset-filter button.selected,
+  .subscription-page .subscription-tabs button[aria-selected='true'],
+  .identity-workspace .identity-tab-btn.is-active,
+  .oci-boot-page .boot-mode-switch button[aria-pressed='true'] {
+    background: var(--rw-surface) !important;
+    color: var(--rw-pine) !important;
+    box-shadow: 0 1px 2px rgba(22, 21, 19, 0.08);
+  }
+
+  /* Crisp 4px Action & Icon Buttons Across All Existing Views */
+  .tenants-page .toolbar-button,
+  .tenants-page .boot-button,
+  .tenants-page .more-button,
+  .tenants-page .proxy-button,
+  .boot-list-page .icon-button,
+  .boot-list-page .row-actions button,
+  .subscription-page .boot-button,
+  .subscription-page .subscribe-row {
+    border-radius: 4px !important;
+    border-color: var(--rw-border-strong) !important;
+    box-shadow: none !important;
+    transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease !important;
+  }
+  .tenants-page .toolbar-button:not(:disabled):hover,
+  .tenants-page .boot-button:not(:disabled):hover,
+  .tenants-page .more-button:not(:disabled):hover,
+  .boot-list-page .icon-button:not(:disabled):hover,
+  .boot-list-page .row-actions button:not(:disabled):hover,
+  .subscription-page .boot-button:not(:disabled):hover,
+  .subscription-page .subscribe-row:not(:disabled):hover {
+    border-color: var(--rw-pine) !important;
+    background: var(--rw-pine-bg) !important;
+    color: var(--rw-pine) !important;
+    box-shadow: none !important;
+    transform: none !important;
+  }
+  .tenants-page .toolbar-button:not(:disabled):active,
+  .tenants-page .boot-button:not(:disabled):active,
+  .tenants-page .more-button:not(:disabled):active,
+  .boot-list-page .icon-button:not(:disabled):active,
+  .boot-list-page .row-actions button:not(:disabled):active {
+    transform: none !important;
+  }
+
+  /* Native Data Tables (.tenant-table) */
+  .tenants-page .tenant-table th {
+    background: var(--rw-surface-subtle) !important;
+    color: var(--rw-text-2) !important;
+    font-size: 12.5px !important;
+    font-weight: 700 !important;
+    border-top: 0 !important;
+    border-bottom: 1px solid var(--rw-border) !important;
+  }
+  .tenants-page .tenant-table td {
+    height: 52px;
+    border-bottom: 1px solid var(--rw-divider) !important;
+  }
+  .tenants-page .tenant-table tbody tr:hover > td {
+    background: var(--rw-surface-hover) !important;
+  }
+
+  /* Crisp 3px Status Chips Across Existing Views */
+  .tenants-page .tenant-status,
+  .tenants-page .tenant-api-mode,
+  .region-page .region-status,
+  .subscription-page .tenant-status,
+  .identity-workspace .tenant-context {
+    border-radius: 3px !important;
+    padding: 2px 8px !important;
+    font-weight: 600;
+  }
+
+  /* Region Map Footer & Count Strip */
+  .region-page .globe-toolbar,
+  .region-page .region-footer {
+    background: var(--rw-banner);
+  }
+
+  /* Cost & Traffic Sub-Cards */
+  .traffic-page .usage-card,
+  .traffic-page .trend-section,
+  .traffic-page .instance-card,
+  .traffic-page .instance-placeholder {
+    border-radius: 6px !important;
+    border-color: var(--rw-border) !important;
+    background: var(--rw-surface);
+  }
+
+  /* Compute Launch Shape Picker (/tenants/bootPage) */
+  .oci-boot-page .template-option {
+    border-radius: 6px !important;
+    border: 1px solid var(--rw-border) !important;
+  }
+  .oci-boot-page .template-option:hover {
+    border-color: var(--rw-border-strong) !important;
+    background: var(--rw-banner);
+  }
+  .oci-boot-page .template-option.is-selected {
+    border-color: var(--rw-pine) !important;
+    background: var(--rw-pine-bg) !important;
+    box-shadow: inset 0 0 0 1px var(--rw-pine) !important;
+  }
+  .oci-boot-page .boot-notice,
+  .tenants-page .list-error,
+  .traffic-page .traffic-error,
+  .traffic-page .traffic-notice,
+  .tenant-audit-page .tenant-audit-error,
+  .subscription-page .operation-notice {
+    border-radius: 4px !important;
+    border-left: 3px solid currentColor;
+  }
+
+  /* =========================================================================
+     4. OBJECT STORAGE, EMAIL, VNIC, BOOT LOGS & LATENCY TEST POLISH
+     ========================================================================= */
+  .storage-page {
+    .storage-buckets {
+      background: var(--rw-banner);
+    }
+    .storage-bucket-row {
+      border-radius: 4px !important;
+      border-left: 3px solid transparent;
+    }
+    .storage-bucket-row.selected {
+      background: var(--rw-pine-bg) !important;
+      border-color: var(--rw-pine-border) !important;
+      border-left-color: var(--rw-pine) !important;
+    }
+    .storage-bucket-row.selected .storage-bucket-name {
+      color: var(--rw-pine);
+    }
+    .storage-object-tools,
+    .storage-bucket-footer,
+    .storage-resume-hint {
+      background: var(--rw-banner);
+    }
+    .storage-access {
+      border-radius: 3px !important;
+      background: var(--rw-surface);
+      font-weight: 600;
+    }
+    .storage-icon-button {
+      border-radius: 4px !important;
+      border-color: var(--rw-border-strong) !important;
+      box-shadow: none !important;
+    }
+    .storage-icon-button:not(:disabled):not([aria-disabled='true']):hover {
+      border-color: var(--rw-pine) !important;
+      background: var(--rw-pine-bg) !important;
+      color: var(--rw-pine) !important;
+      box-shadow: none !important;
+    }
+    .storage-icon-button:not(:disabled):active {
+      transform: none !important;
+    }
+  }
+
+  .email-page {
+    .email-sections,
+    .email-service-tabs {
+      border-radius: 4px !important;
+      padding: 2px;
+      background: var(--rw-surface-subtle) !important;
+      border: 1px solid var(--rw-border);
+    }
+    .email-sections button,
+    .email-service-tabs button {
+      border-radius: 3px !important;
+      font-weight: 600;
+    }
+    .email-sections button.active,
+    .email-service-tabs button.active {
+      background: var(--rw-surface) !important;
+      color: var(--rw-pine) !important;
+      box-shadow: 0 1px 2px rgba(22, 21, 19, 0.08);
+    }
+    .email-service-tools {
+      background: var(--rw-banner);
+    }
+    .email-icon-button,
+    .email-text-button {
+      border-radius: 4px !important;
+      border-color: var(--rw-border-strong) !important;
+      box-shadow: none !important;
+    }
+    .email-icon-button:hover:not(:disabled),
+    .email-text-button:hover:not(:disabled) {
+      border-color: var(--rw-pine) !important;
+      background: var(--rw-pine-bg) !important;
+      color: var(--rw-pine) !important;
+      box-shadow: none !important;
+    }
+    .email-icon-button:active:not(:disabled),
+    .email-text-button:active:not(:disabled) {
+      transform: none !important;
+    }
+    .email-quota-track {
+      height: 4px;
+      border-radius: 2px !important;
+    }
+  }
+
+  .vnic-page {
+    .vnic-notice,
+    .vnic-footer {
+      background: var(--rw-banner);
+    }
+    .vnic-type {
+      border-radius: 3px !important;
+      font-weight: 600;
+    }
+    .vnic-count-button,
+    .vnic-icon-button {
+      border-radius: 4px !important;
+      border-color: var(--rw-border-strong) !important;
+      box-shadow: none !important;
+    }
+    .vnic-icon-button:not(:disabled):hover,
+    .vnic-count-button:not(:disabled):hover {
+      border-color: var(--rw-pine) !important;
+      background: var(--rw-pine-bg) !important;
+      color: var(--rw-pine) !important;
+      box-shadow: none !important;
+    }
+    .vnic-icon-button:not(:disabled):active {
+      transform: none !important;
+    }
+  }
+  .vnic-ipv6-dialog .vnic-ipv6-table th {
+    background: var(--rw-surface-subtle) !important;
+    color: var(--rw-text-2);
+    font-size: 12.5px;
+    font-weight: 700;
+    border-bottom: 1px solid var(--rw-border);
+  }
+
+  .open-logs-page {
+    .open-logs-toolbar,
+    .open-logs-footer {
+      background: var(--rw-banner);
+    }
+    .open-logs-notice {
+      background: var(--rw-surface-subtle);
+      border-left: 3px solid var(--rw-pine);
+    }
+    .open-logs-notice.error {
+      border-left-color: var(--rw-danger);
+    }
+    .open-logs-text {
+      font-family: var(--mono);
+      font-size: 12.5px;
+      line-height: 1.55;
+    }
+  }
+
+  .delay-test-page {
+    .delay-toolbar,
+    .delay-footer {
+      background: var(--rw-banner);
+    }
+    .delay-stat {
+      border-radius: 6px !important;
+      border: 1px solid var(--rw-border) !important;
+      background: var(--rw-surface);
+    }
+    .delay-ranking {
+      border-radius: 6px !important;
+      background: var(--rw-banner);
+      border-color: var(--rw-border);
+    }
+    .delay-rank-item,
+    .delay-rank-number,
+    .delay-icon-button {
+      border-radius: 3px !important;
+    }
+    .delay-region {
+      border-radius: 4px !important;
+      border-color: var(--rw-border);
+    }
+    .delay-region.testing {
+      border-color: var(--rw-pine) !important;
+      background: var(--rw-pine-bg);
+    }
+    .delay-latency-bar {
+      height: 4px;
+      border-radius: 2px !important;
+    }
+  }
+
+  .tenant-audit-page .tenant-audit-card > .footer {
+    background: var(--rw-banner);
+  }
+
+  @media (max-width: 760px) {
+    .el-dialog {
+      max-width: calc(100vw - 24px) !important;
+      margin-left: auto !important;
+      margin-right: auto !important;
+    }
+    .el-drawer {
+      max-width: 100vw !important;
+    }
+    .el-dialog__body {
+      padding: 14px 16px !important;
+    }
+  }
+}
+
+html[data-ui-skin='oci-redwood'][data-theme='dark'] {
+  color-scheme: dark;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+
+  --rw-topbar-bg: #1d1b19;
+  --rw-topbar-surface: #2b2825;
+  --rw-topbar-hover: #36322e;
+  --rw-topbar-border: #35312d;
+  --rw-topbar-text: #f7f5f2;
+  --rw-topbar-muted: #c9c3bc;
+
+  --rw-canvas: #161513;
+  --rw-banner: #1c1a18;
+  --rw-surface: #22201d;
+  --rw-surface-subtle: #292623;
+  --rw-surface-hover: #332f2b;
+
+  --rw-border: #383430;
+  --rw-border-strong: #57514b;
+  --rw-divider: #2e2a27;
+
+  --rw-text: #f5f4f2;
+  --rw-text-2: #cbc6bf;
+  --rw-text-muted: #9c958d;
+
+  --rw-pine: #6ac3e0;
+  --rw-pine-hover: #8fd4eb;
+  --rw-pine-bg: rgba(106, 195, 224, 0.14);
+  --rw-pine-border: rgba(106, 195, 224, 0.35);
+
+  --rw-ok: #5fd1b5;
+  --rw-ok-bg: rgba(95, 209, 181, 0.14);
+  --rw-warn: #f5ba5b;
+  --rw-warn-bg: rgba(245, 186, 91, 0.14);
+  --rw-danger: #f2847d;
+  --rw-danger-bg: rgba(242, 132, 125, 0.15);
+  --rw-shadow-pop: 0 14px 36px rgba(0, 0, 0, 0.58);
+
+  --bg-app: #161513 !important;
+  --bg-page: #161513 !important;
+  --bg-card: #22201d !important;
+  --bg-card-subtle: #292623 !important;
+  --bg-search: #2b2825 !important;
+  --bg-hover: #332f2b !important;
+  --bg-tooltip: #2b2825 !important;
+  --text-tooltip: #f5f4f2 !important;
+
+  --text-primary: #f5f4f2 !important;
+  --text-heading: #f5f4f2 !important;
+  --text-secondary: #cbc6bf !important;
+  --text-muted: #9c958d !important;
+
+  --brand: #6ac3e0 !important;
+  --brand-hover: #8fd4eb !important;
+  --brand-deep: #8fd4eb !important;
+  --brand-subtle: rgba(106, 195, 224, 0.14) !important;
+  --brand-solid: #f1efec !important;
+  --brand-solid-hover: #ffffff !important;
+  --text-on-solid: #161513 !important;
+  --text-on-brand: #161513 !important;
+  --nav-active-fg: #161513 !important;
+
+  --border: #383430 !important;
+  --border-strong: #57514b !important;
+  --shadow-card: 0 2px 10px rgba(0, 0, 0, 0.35) !important;
+
+  --status-ok: #5fd1b5 !important;
+  --status-ok-bg: rgba(95, 209, 181, 0.14) !important;
+  --status-info: #6ac3e0 !important;
+  --status-info-bg: rgba(106, 195, 224, 0.14) !important;
+  --status-warn: #f5ba5b !important;
+  --status-warn-bg: rgba(245, 186, 91, 0.14) !important;
+  --status-danger: #f2847d !important;
+  --status-danger-bg: rgba(242, 132, 125, 0.15) !important;
+
+  --chart-primary: #6ac3e0 !important;
+  --chart-secondary: #5fd1b5 !important;
+  --chart-tertiary: #f5ba5b !important;
+
+  --region-map-dark-surface: #161513 !important;
+  --region-map-dark-panel: #22201d !important;
+  --region-map-dark-land: #46413b !important;
+  --region-map-dark-coast: #57514b !important;
+  --region-map-dark-text: #f5f4f2 !important;
+  --region-map-dark-muted: #9c958d !important;
+  --region-map-dark-marker: #6ac3e0 !important;
+  --region-map-dark-available: #5fd1b5 !important;
+
+  --el-color-primary: #6ac3e0 !important;
+  --el-color-primary-light-9: rgba(106, 195, 224, 0.14) !important;
+  --el-color-primary-dark-2: #8fd4eb !important;
+  --el-color-success: #5fd1b5 !important;
+  --el-color-warning: #f5ba5b !important;
+  --el-color-danger: #f2847d !important;
+  --el-color-error: #f2847d !important;
+  --el-color-info: #6ac3e0 !important;
+  --el-bg-color: #22201d !important;
+  --el-bg-color-page: #161513 !important;
+  --el-bg-color-overlay: #22201d !important;
+  --el-fill-color: #2b2825 !important;
+  --el-fill-color-light: #332f2b !important;
+  --el-fill-color-blank: #22201d !important;
+  --el-border-color: #383430 !important;
+  --el-border-color-light: #383430 !important;
+  --el-border-color-lighter: #2e2a27 !important;
+  --el-table-bg-color: #22201d !important;
+  --el-table-tr-bg-color: #22201d !important;
+  --el-table-header-bg-color: #292623 !important;
+  --el-table-row-hover-bg-color: #332f2b !important;
+  --el-text-color-primary: #f5f4f2 !important;
+  --el-text-color-regular: #f5f4f2 !important;
+  --el-text-color-secondary: #cbc6bf !important;
+  --el-text-color-placeholder: #9c958d !important;
+  --el-text-color-disabled: #7d7770 !important;
+  --el-input-text-color: #f5f4f2 !important;
+  --el-input-placeholder-color: #9c958d !important;
+  --el-table-text-color: #f5f4f2 !important;
+  --el-table-header-text-color: #cbc6bf !important;
+
+  .page-pagination .el-pagination.is-background .el-pager li.is-active,
+  .page-pagination .page-pagination-cursor > span {
+    color: #161513 !important;
+  }
+}

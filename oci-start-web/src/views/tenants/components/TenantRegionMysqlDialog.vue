@@ -485,22 +485,22 @@ const ElTableColumn = BaseTableColumn<MysqlInstance>
 .busy-status { margin: 12px 0 0; color: var(--text-secondary); font-size: var(--font-size-secondary); }
 @media (max-width: 760px) {
   :global(.tenant-region-mysql-drawer .el-drawer__header) { padding: 16px 16px 14px; }
-  :global(.tenant-region-mysql-drawer .el-drawer__close-btn) { width: 44px; height: 44px; }
+  :global(.tenant-region-mysql-drawer .el-drawer__close-btn) { width: var(--mobile-icon-btn, 34px); height: var(--mobile-icon-btn, 34px); }
   :global(.tenant-region-mysql-drawer .el-drawer__body) { padding: 14px 16px; }
-  .mysql-drawer-footer { padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); }
-  .mysql-drawer-footer :deep(button) { width: 100%; min-height: 44px; margin-left: 0; }
+  .mysql-drawer-footer { padding: 10px 14px calc(10px + env(safe-area-inset-bottom)); }
+  .mysql-drawer-footer :deep(button) { width: 100%; min-block-size: var(--mobile-btn-footer-h, 36px); margin-left: 0; }
   .mysql-mobile-list { padding: 0; max-height: 58dvh; overflow-y: auto; overscroll-behavior: contain; }
   .mysql-mobile-empty { display: grid; place-items: center; min-height: 88px; padding: 16px; margin: 0; text-align: center; line-height: 1.6; }
-  .mysql-mobile-list :deep(.btn) { min-height: 44px; white-space: normal; }
-  .mysql-mobile-list .copy-name, .mysql-mobile-list .copy-endpoint, .mysql-mobile-list .copy-username { min-height: 40px; white-space: normal; overflow-wrap: anywhere; }
+  .mysql-mobile-list :deep(.btn) { min-block-size: var(--mobile-btn-h, 34px); white-space: normal; }
+  .mysql-mobile-list .copy-name, .mysql-mobile-list .copy-endpoint, .mysql-mobile-list .copy-username { min-block-size: var(--mobile-btn-h, 34px); white-space: normal; overflow-wrap: anywhere; }
   .mysql-mobile-list .secret-value { flex: 1; min-width: 0; max-width: none; white-space: normal; overflow-wrap: anywhere; }
-  .mysql-mobile-list .icon-button { width: 44px; height: 44px; }
+  .mysql-mobile-list .icon-button { width: var(--mobile-icon-btn, 34px); height: var(--mobile-icon-btn, 34px); }
   .mysql-mobile-details { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); }
   .mysql-mobile-list button:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; border-radius: var(--r-sm); }
-  .mysql-toolbar { flex-wrap: wrap; min-width: 0; max-width: 100%; padding: 12px; }
+  .mysql-toolbar { flex-wrap: wrap; min-width: 0; max-width: 100%; padding: 10px 12px; }
   .mysql-summary { flex-basis: 100%; }
   .toolbar-actions { flex: 1 1 100%; width: 100%; max-width: 100%; flex-wrap: wrap; gap: 6px; min-width: 0; }
-  .toolbar-actions :deep(.el-button) { flex: 0 1 auto; max-width: 100%; height: auto; min-height: 44px; white-space: normal; }
+  .toolbar-actions :deep(.el-button) { flex: 0 1 auto; max-width: 100%; height: auto; min-block-size: var(--mobile-btn-h, 34px); white-space: normal; }
   .toolbar-actions :deep(.el-button > span) { min-width: 0; overflow-wrap: anywhere; }
 }
 @media (prefers-reduced-motion: reduce) {

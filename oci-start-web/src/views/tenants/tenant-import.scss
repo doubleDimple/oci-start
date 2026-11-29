@@ -231,7 +231,7 @@ button:focus-visible { outline: 2px solid var(--brand); outline-offset: 3px; }
   .config-section, .credentials-section { padding: 16px; }
   .import-permissions { padding: 20px 16px; }
   .permission-toolbar-actions { width: 100%; }
-  .permission-action { flex: 1; min-height: 40px; }
+  .permission-action { flex: 1; min-block-size: var(--mobile-btn-h, 34px); }
   .permission-options, .permission-unavailable ul { grid-template-columns: minmax(0, 1fr); }
   .import-footer { padding: 10px 14px; }
   .save-notice { align-items: flex-start; flex-wrap: wrap; margin: 10px 12px 0; }

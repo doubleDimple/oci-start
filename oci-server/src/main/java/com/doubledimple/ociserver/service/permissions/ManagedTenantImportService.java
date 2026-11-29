@@ -194,7 +194,7 @@ public class ManagedTenantImportService {
             }
         }
         if (Files.isRegularFile(reusePath)) {
-            byte[] previousKey = Files.readAllBytes(reusePath);
+            byte[] previousKey = com.doubledimple.ocicommon.vault.VaultFileStore.readDecryptedBytes(reusePath);
             try {
                 String keyFingerprint = fingerprint(previousKey);
                 if (migration != null && keyFingerprint.equalsIgnoreCase(provider.getFingerprint())) {
@@ -422,7 +422,7 @@ public class ManagedTenantImportService {
     }
 
     private static byte[] readPrivateKey(String filename) {
-        try (InputStream input = Files.newInputStream(Paths.get(filename));
+        try (InputStream input = com.doubledimple.ocicommon.vault.VaultFileStore.openDecryptedStream(filename);
              ByteArrayOutputStream output = new ByteArrayOutputStream()) {
             byte[] buffer = new byte[4096];
             try {
@@ -558,28 +558,7 @@ public class ManagedTenantImportService {
     }
 
     private static void writePrivateKey(Path destination, byte[] key) throws IOException {
-        Path temporary = null;
-        try {
-            try {
-                temporary = Files.createTempFile(destination.getParent(), ".key-", ".tmp",
-                        PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
-            } catch (UnsupportedOperationException e) {
-                temporary = Files.createTempFile(destination.getParent(), ".key-", ".tmp");
-                File file = temporary.toFile();
-                if (!file.setReadable(false, false) || !file.setWritable(false, false)
-                        || !file.setReadable(true, true) || !file.setWritable(true, true)) {
-                    throw new IOException("无法限制私钥文件权限");
-                }
-            }
-            Files.write(temporary, key, StandardOpenOption.TRUNCATE_EXISTING);
-            try {
-                Files.move(temporary, destination, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-            } catch (AtomicMoveNotSupportedException e) {
-                Files.move(temporary, destination, StandardCopyOption.REPLACE_EXISTING);
-            }
-        } finally {
-            if (temporary != null) Files.deleteIfExists(temporary);
-        }
+        com.doubledimple.ocicommon.vault.VaultFileStore.writeBytes(destination, key);
     }
 
     private static String required(String value, String field) {

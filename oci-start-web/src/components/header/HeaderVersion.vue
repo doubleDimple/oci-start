@@ -170,7 +170,7 @@ onBeforeUnmount(() => {
       <div class="version-hero">
         <VersionStatusRing :active="visible" :info="info" :state="updateState" :started-at="headerVersionUpdateStartedAt" :loading="loading" />
         <div class="version-summary">
-          <div class="version-summary-status" :class="{ 'has-update': info?.needUpdate }" role="status">
+          <div class="version-summary-status" :class="{ 'has-update': info?.needUpdate || updateState !== 'idle' }" role="status">
             <span class="version-status-mark"><i :class="starting ? 'i-mdi-loading version-spin' : updateState === 'failed' || updateState === 'unknown' ? 'i-mdi-information-outline' : info?.needUpdate ? 'i-mdi-tray-arrow-up' : 'i-mdi-check'" aria-hidden="true" /></span>
             <strong>{{ summaryTitle }}</strong>
           </div>
@@ -342,7 +342,43 @@ onBeforeUnmount(() => {
 .version-spin { animation: version-spin 800ms linear infinite; }
 .version-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 @keyframes version-spin { to { transform: rotate(360deg); } }
-@media (max-width: 600px) { .version-hero { grid-template-columns: minmax(0, 1fr); gap: 24px; padding-top: 0; } .version-summary-status { margin-bottom: 16px; font-size: 15px; } .version-source { margin-top: 16px; } .version-facts { gap: 10px; } .version-links { gap: 6px; } .version-links a { padding: 10px 7px; gap: 5px; } .version-byline { font-size: 11px; } }
-@media (max-width: 520px) { .version-actions > :deep(.btn) { flex: 1; } .version-actions-end { width: 100%; > :deep(.btn), > .version-login-link { flex: 1; white-space: nowrap; } } }
+@media (max-width: 760px) {
+  :global(.version-dialog .el-dialog__footer) { padding-top: 12px; }
+  .version-content { max-height: 70dvh; }
+  .version-hero { grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 0 0 12px; }
+  .version-summary-status { margin-bottom: 12px; font-size: 14px; }
+  .version-summary-status:not(.has-update) { display: none; }
+  .version-status-mark { width: 28px; height: 28px; border-radius: 8px; font-size: 16px; }
+  .version-facts {
+    gap: 0;
+    padding: 2px 12px;
+    border-radius: 12px;
+    background: var(--bg-search);
+    > div { padding: 9px 0; }
+    > div + div { border-top: 0.5px solid var(--mobile-separator); }
+    dt, dd { font-size: var(--font-size-secondary); }
+  }
+  .version-source { margin-top: 8px; padding-inline: 2px; font-size: 12px; color: var(--text-muted); }
+  .version-links {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+    margin: 0 0 10px;
+    a { flex: none; flex-direction: column; padding: 9px 6px; gap: 4px; border-radius: 10px; font-size: 12px; line-height: 1.3; i { font-size: 17px; } }
+  }
+  .version-support {
+    border-top: 0;
+    padding: 8px 12px;
+    border-radius: 12px;
+    background: var(--bg-search);
+    summary { min-height: 24px; }
+  }
+  .version-byline { font-size: 11px; color: var(--text-muted); }
+  .version-actions { flex-wrap: nowrap; gap: 8px; }
+  .version-actions > :deep(.btn) { flex: 1 1 0; }
+  .version-actions-end { display: contents; }
+  .version-actions-end > :deep(.btn),
+  .version-actions-end > .version-login-link { flex: 1 1 0; min-block-size: var(--mobile-btn-footer-h, 36px); padding: 6px 12px; border-radius: var(--mobile-btn-r, 8px); font-size: var(--font-size-secondary); white-space: nowrap; }
+}
 @media (prefers-reduced-motion: reduce) { .header-update-button, .version-links a, .version-support summary > i { transition: none; } .version-spin { animation: none; } }
 </style>

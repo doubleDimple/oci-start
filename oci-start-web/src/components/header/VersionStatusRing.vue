@@ -119,6 +119,15 @@ onBeforeUnmount(() => { stopClock(); document.removeEventListener('visibilitycha
 [data-phase='waiting'] .ring-orbit { animation-duration: 16s; }
 [data-active='false'] .ring-orbit { animation-play-state: paused; }
 @keyframes version-orbit { to { transform: rotate(360deg); } }
-@media (max-width: 600px) { .version-ring-widget { width: min(100%, 230px); } .ring-clock { font-size: 43px; } .ring-version { font-size: 27px; } .ring-estimate-note { margin-inline: -20px; } }
+@media (max-width: 760px) {
+  .version-ring-widget { width: min(100%, 168px); }
+  .version-ring-center { inset: 20% 15%; gap: 3px; }
+  .ring-icon { font-size: 18px; margin-bottom: 0; }
+  .ring-overline { font-size: 11px; }
+  .ring-clock { font-size: 32px; letter-spacing: -1px; }
+  .ring-version { font-size: 20px; letter-spacing: -0.5px; }
+  .ring-caption { font-size: 11px; line-height: 1.35; }
+  .ring-estimate-note { margin-inline: -16px; }
+}
 @media (prefers-reduced-motion: reduce) { .ring-orbit { animation: none !important; } .ring-value { transition: none; } }
 </style>

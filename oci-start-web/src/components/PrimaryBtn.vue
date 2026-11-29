@@ -29,7 +29,7 @@ withDefaults(defineProps<{ loading?: boolean; disabled?: boolean; type?: 'button
   transition: transform 180ms cubic-bezier(.22, 1, .36, 1), background-color 180ms ease, box-shadow 180ms ease;
 }
 @media (max-width: 760px) {
-  .btn { min-height: 40px; padding: 8px 16px; font-size: var(--font-size-body); }
+  .btn { min-block-size: var(--mobile-btn-h, 34px); padding: 5px 12px; font-size: var(--font-size-secondary); }
 }
 .btn:not(:disabled):hover { background: var(--brand-solid-hover); }
 .btn:not(:disabled):active { transform: scale(.97); }

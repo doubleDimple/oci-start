@@ -58,7 +58,8 @@
   .ip-bans-toolbar h1 { flex: 1; }
   .ip-bans-filters { order: 1; flex-basis: 100%; gap: 10px; }
   .ip-bans-filters .ip-bans-search { max-width: none; }
-  .ip-bans-filters input, .ip-bans-filters .el-select__wrapper, .ip-bans-page .btn { min-height: 44px; }
+  .ip-bans-filters input, .ip-bans-filters .el-select__wrapper { min-height: var(--mobile-input-h, 36px); }
+  .ip-bans-page .btn { min-block-size: var(--mobile-btn-h, 34px); }
   .ip-bans-notice { padding: 12px; }
 }
 @media (max-width: 400px) {

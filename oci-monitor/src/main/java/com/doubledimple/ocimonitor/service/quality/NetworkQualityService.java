@@ -330,6 +330,28 @@ public class NetworkQualityService {
         }
     }
 
+    /** 只读校验监控探针 Bearer 凭据，返回对应的本地实例 ID（不激活 pending 凭据）。 */
+    public Optional<Long> verifyAgentInstanceId(String authorization) {
+        if (authorization == null || !authorization.matches("Bearer [A-Za-z0-9_-]{43}")) {
+            return Optional.empty();
+        }
+        String tokenHash = hash(authorization.substring(7));
+        Optional<NetworkQualityCredential> found = credentials.findByHash(tokenHash);
+        if (!found.isPresent()) {
+            return Optional.empty();
+        }
+        NetworkQualityCredential credential = found.get();
+        if (credential.getInstanceId() == null || !instances.existsById(credential.getInstanceId())) {
+            return Optional.empty();
+        }
+        long now = System.currentTimeMillis();
+        boolean activeMatch = tokenHash.equals(credential.getTokenHash());
+        boolean pendingMatch = tokenHash.equals(credential.getPendingHash())
+                && credential.getPendingExpiresAt() != null
+                && credential.getPendingExpiresAt() > now;
+        return (activeMatch || pendingMatch) ? Optional.of(credential.getInstanceId()) : Optional.empty();
+    }
+
     private NetworkQualityCredential authenticate(String authorization, boolean mayActivate, long now) {
         if (authorization == null || !authorization.matches("Bearer [A-Za-z0-9_-]{43}")) throw unauthorized();
         String tokenHash = hash(authorization.substring(7));

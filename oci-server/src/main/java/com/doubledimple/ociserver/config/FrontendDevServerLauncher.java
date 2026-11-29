@@ -40,12 +40,21 @@ public class FrontendDevServerLauncher implements ApplicationListener<Applicatio
     @Value("${oci.web.port:5173}")
     private int webPort;
 
-    private volatile Process webProcess;
+    private static volatile Process sharedWebProcess;
+    private static final java.util.concurrent.atomic.AtomicBoolean SHUTDOWN_HOOK_ADDED = new java.util.concurrent.atomic.AtomicBoolean(false);
 
     @Override
     public void onApplicationEvent(ApplicationReadyEvent event) {
         if (!autoStart) {
             return;
+        }
+        if (SHUTDOWN_HOOK_ADDED.compareAndSet(false, true)) {
+            Runtime.getRuntime().addShutdownHook(new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    stopProcess(sharedWebProcess);
+                }
+            }, "web-dev-shutdown-hook"));
         }
         if (isPortInUse(webPort)) {
             log.info("[web] 检测到前端 dev server 已在运行，直接访问 http://localhost:{}", webPort);
@@ -78,9 +87,9 @@ public class FrontendDevServerLauncher implements ApplicationListener<Applicatio
                 }
                 log.info("[web] 前端依赖安装完成");
             }
-            webProcess = command(webDir, "pnpm", "run", "dev").start();
+            sharedWebProcess = command(webDir, "pnpm", "run", "dev").start();
             log.info("[web] 前端 dev server 启动中，稍候访问 http://localhost:{}（vite 代理接口到后端 9856）", webPort);
-            pipe(webProcess, "dev");
+            pipe(sharedWebProcess, "dev");
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } catch (Exception e) {
@@ -189,7 +198,14 @@ public class FrontendDevServerLauncher implements ApplicationListener<Applicatio
 
     @PreDestroy
     public void shutdown() {
-        Process process = webProcess;
+        if (com.doubledimple.ocicommon.vault.VaultKeyHolder.isTransitionInProgress()) {
+            log.info("[web] 数据保险库热切换中，保留前端 dev server 运行");
+            return;
+        }
+        stopProcess(sharedWebProcess);
+    }
+
+    private static void stopProcess(Process process) {
         if (process != null && process.isAlive()) {
             log.info("[web] 正在停止前端 dev server...");
             process.destroy();

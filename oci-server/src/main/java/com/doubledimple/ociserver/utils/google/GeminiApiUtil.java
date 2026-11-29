@@ -509,7 +509,7 @@ public class GeminiApiUtil {
 
         // 从服务账号密钥文件获取访问令牌
         Map<String, Object> credentialsJson;
-        try (FileInputStream fileInputStream = new FileInputStream(credentialsPath)) {
+        try (java.io.InputStream fileInputStream = com.doubledimple.ocicommon.vault.VaultFileStore.openDecryptedStream(credentialsPath)) {
             credentialsJson = objectMapper.readValue(fileInputStream, new TypeReference<Map<String, Object>>() {});
         }
 

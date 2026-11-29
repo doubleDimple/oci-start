@@ -402,11 +402,11 @@ onBeforeUnmount(() => { disposed = true; generation++; clearInterval(resendTimer
 :global(.instance-operation-dialog .el-dialog__footer button) { white-space: normal; }
 @media (max-width: 760px) {
   :global(.instance-operation-drawer .el-drawer__header) { padding: 16px 16px 14px; }
-  :global(.instance-operation-drawer .el-drawer__close-btn) { width: 44px; height: 44px; }
+  :global(.instance-operation-drawer .el-drawer__close-btn) { width: var(--mobile-icon-btn, 34px); height: var(--mobile-icon-btn, 34px); }
   :global(.instance-operation-drawer .el-drawer__body) { padding: 14px 16px; }
   .operation-card { padding: 14px; }
-  .operation-drawer-footer { display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); gap: 10px; padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); }
-  .operation-drawer-footer :deep(button) { width: 100%; min-height: 44px; margin-left: 0; }
+  .operation-drawer-footer { display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); gap: 8px; padding: 10px 14px calc(10px + env(safe-area-inset-bottom)); }
+  .operation-drawer-footer :deep(button) { width: 100%; min-block-size: var(--mobile-btn-footer-h, 36px); margin-left: 0; }
 }
 @media (max-width: 480px) {
   :global(.instance-operation-dialog) { padding: 22px; }

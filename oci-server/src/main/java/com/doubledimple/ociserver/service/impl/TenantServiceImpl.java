@@ -515,11 +515,15 @@ public class TenantServiceImpl implements TenantService {
             tenant.setManagedDomainGrantsJson(null);
         }
         if (keyFile != null && !keyFile.isEmpty()) {
-            String fileName = LocalDateTime.now() + "_" + keyFile.getOriginalFilename();
             FileUtils.checkFile(baseFile);
-            Path filePath = Paths.get(baseFile, fileName);
+            Path baseDir = Paths.get(baseFile).toAbsolutePath().normalize();
+            String safeFileName = buildSafeUploadedKeyFileName(keyFile.getOriginalFilename());
+            Path filePath = baseDir.resolve(safeFileName).normalize();
+            if (!filePath.startsWith(baseDir)) {
+                throw new IllegalArgumentException("非法私钥文件路径");
+            }
             Files.createDirectories(filePath.getParent());
-            Files.write(filePath, keyFile.getBytes());
+            com.doubledimple.ocicommon.vault.VaultFileStore.writeBytes(filePath, keyFile.getBytes());
             tenant.setKeyFile(filePath.toString());
         }
         String shortCode = RandomUtil.randomString(6);
@@ -1246,7 +1250,7 @@ public class TenantServiceImpl implements TenantService {
                 String keyFilePath = tenant.getKeyFile();
                 if (keyFilePath != null && !keyFilePath.isEmpty()) {
                     try {
-                        String keyFileContent = new String(Files.readAllBytes(Paths.get(keyFilePath)), StandardCharsets.UTF_8);
+                        String keyFileContent = com.doubledimple.ocicommon.vault.VaultFileStore.readDecryptedString(Paths.get(keyFilePath));
                         tenantData.put("key_file_content", keyFileContent);
                     } catch (IOException e) {
                         log.warn("无法读取密钥文件: {}, 错误: {}", keyFilePath, e.getMessage());
@@ -1288,7 +1292,7 @@ public class TenantServiceImpl implements TenantService {
                         String childKeyFilePath = child.getKeyFile();
                         if (childKeyFilePath != null && !childKeyFilePath.isEmpty()) {
                             try {
-                                String childKeyFileContent = new String(Files.readAllBytes(Paths.get(childKeyFilePath)), StandardCharsets.UTF_8);
+                                String childKeyFileContent = com.doubledimple.ocicommon.vault.VaultFileStore.readDecryptedString(Paths.get(childKeyFilePath));
                                 childData.put("key_file_content", childKeyFileContent);
                             } catch (IOException e) {
                                 log.warn("无法读取子租户密钥文件: {}, 错误: {}", childKeyFilePath, e.getMessage());
@@ -1596,7 +1600,7 @@ public class TenantServiceImpl implements TenantService {
             try {
                 FileUtils.checkFile(baseFile);
                 String keyFilePath = baseFile + UUID.randomUUID() + "_key.pem";
-                Files.write(Paths.get(keyFilePath), keyFileContent.getBytes(StandardCharsets.UTF_8));
+                com.doubledimple.ocicommon.vault.VaultFileStore.writeString(Paths.get(keyFilePath), keyFileContent);
                 tenant.setKeyFile(keyFilePath);
                 createdKeyFiles.add(keyFilePath); // 记录创建的文件，用于异常时清理
             } catch (IOException e) {
@@ -2299,6 +2303,21 @@ public class TenantServiceImpl implements TenantService {
     @Override
     public void batchUpdateStatusToInactive(List<Long> inactiveTenantIds) {
         tenantRepository.batchUpdateStatusToInactive(inactiveTenantIds);
+    }
+
+    static String buildSafeUploadedKeyFileName(String originalFilename) {
+        String ext = ".pem";
+        if (originalFilename != null) {
+            String base = Paths.get(originalFilename.replace('\\', '/')).getFileName().toString().trim().toLowerCase(java.util.Locale.ROOT);
+            if (base.endsWith(".json")) {
+                ext = ".json";
+            } else if (base.endsWith(".key")) {
+                ext = ".key";
+            } else if (base.endsWith(".pem")) {
+                ext = ".pem";
+            }
+        }
+        return "oci_key_" + java.util.UUID.randomUUID().toString().replace("-", "") + ext;
     }
 
     private void sendSseEvent(SseEmitter emitter, String eventName, String data) {

@@ -26,6 +26,8 @@ import java.util.stream.Collectors;
 @Slf4j
 public class PingUtil {
 
+    private static final Pattern SAFE_HOST_PATTERN = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9.:-]{0,252}$");
+
     /**
      * 使用操作系统的 ping 命令检查目标 IP 地址是否可达
      *
@@ -34,18 +36,18 @@ public class PingUtil {
      * @return 如果 IP 可达返回 true，否则返回 false
      */
     public static PingResult ping(String ip, int timeout) {
-        int count = 5;
-        String os = System.getProperty("os.name").toLowerCase();
-        String command;
-
-        if (os.contains("win")) {
-            command = "ping -n " + count + " -w " + timeout + " " + ip;
-        } else {
-            command = "ping -c " + count + " -W " + (timeout / 1000) + " " + ip;
+        String target = ip == null ? "" : ip.trim();
+        if (target.isEmpty() || !SAFE_HOST_PATTERN.matcher(target).matches() || target.startsWith("-")) {
+            log.warn("拒绝非法 ping 目标参数");
+            return new PingResult(ip, false, "Invalid host", null);
         }
+        int count = 5;
+        int safeTimeoutMs = Math.max(1000, Math.min(timeout, 30000));
+        String os = System.getProperty("os.name").toLowerCase();
+        List<String> command = buildPingCommand(os, count, safeTimeoutMs, target);
 
         try {
-            Process process = Runtime.getRuntime().exec(command);
+            Process process = new ProcessBuilder(command).start();
 
             BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()));
             StringBuilder output = new StringBuilder();
@@ -78,6 +80,24 @@ public class PingUtil {
         } catch (IOException | InterruptedException e) {
             return new PingResult(ip, false, "Error: " + e.getMessage(), null);
         }
+    }
+
+    static List<String> buildPingCommand(String os, int count, int timeoutMs, String target) {
+        List<String> cmd = new ArrayList<>();
+        cmd.add("ping");
+        if (os != null && os.contains("win")) {
+            cmd.add("-n");
+            cmd.add(String.valueOf(count));
+            cmd.add("-w");
+            cmd.add(String.valueOf(timeoutMs));
+        } else {
+            cmd.add("-c");
+            cmd.add(String.valueOf(count));
+            cmd.add("-W");
+            cmd.add(String.valueOf(Math.max(1, timeoutMs / 1000)));
+        }
+        cmd.add(target);
+        return cmd;
     }
 
     /**

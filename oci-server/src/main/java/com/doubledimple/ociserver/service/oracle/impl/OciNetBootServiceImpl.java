@@ -152,6 +152,44 @@ public class OciNetBootServiceImpl implements OciNetBootService {
             "Select Entry\\s+(.{1,100}?)\\s+Device Path",
             Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
 
+    private static final Pattern SAFE_SSH_KEY_PATH = Pattern.compile("^[A-Za-z0-9_./:-]{1,512}$");
+    private static final Pattern SAFE_SSH_TOKEN = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9._:@-]{0,255}$");
+
+    static ProcessBuilder buildSerialSshProcessBuilder(String privateKeyPath,
+                                                       String connectionId,
+                                                       String proxyHost,
+                                                       String target) {
+        if (privateKeyPath == null || !SAFE_SSH_KEY_PATH.matcher(privateKeyPath).matches()
+                || privateKeyPath.startsWith("-")) {
+            throw new IllegalArgumentException("非法的串口 SSH 私钥路径");
+        }
+        if (connectionId == null || !SAFE_SSH_TOKEN.matcher(connectionId).matches()) {
+            throw new IllegalArgumentException("非法的串口连接 ID");
+        }
+        if (proxyHost == null || !SAFE_SSH_TOKEN.matcher(proxyHost).matches()) {
+            throw new IllegalArgumentException("非法的串口代理主机");
+        }
+        if (target == null || !SAFE_SSH_TOKEN.matcher(target).matches()) {
+            throw new IllegalArgumentException("非法的串口目标地址");
+        }
+        String proxyCommand = "ssh -i " + privateKeyPath
+                + " -o StrictHostKeyChecking=no"
+                + " -o PubkeyAcceptedKeyTypes=+ssh-rsa"
+                + " -o HostKeyAlgorithms=+ssh-rsa"
+                + " -W %h:%p -p 443 " + connectionId + "@" + proxyHost;
+        ProcessBuilder pb = new ProcessBuilder(
+                "ssh", "-tt",
+                "-i", privateKeyPath,
+                "-o", "StrictHostKeyChecking=no",
+                "-o", "PubkeyAcceptedKeyTypes=+ssh-rsa",
+                "-o", "HostKeyAlgorithms=+ssh-rsa",
+                "-o", "ProxyCommand=" + proxyCommand,
+                "--", target
+        );
+        pb.environment().put("TERM", "vt100");
+        return pb;
+    }
+
     @Override
     public boolean executeAutoNetBoot(Tenant tenant, InstanceDetails instanceDetails,
                                       Map<String, String> sshConfig, String privateKeyPath,
@@ -184,18 +222,9 @@ public class OciNetBootServiceImpl implements OciNetBootService {
             String connectionId = extractConnectionId(proxyCommand);
             String proxyHost    = extractProxyHost(proxyCommand);
 
-            String serialSshCmd = String.format(
-                    "TERM=vt100 ssh -tt -i %s -o StrictHostKeyChecking=no " +
-                            "-o PubkeyAcceptedKeyTypes=+ssh-rsa -o HostKeyAlgorithms=+ssh-rsa " +
-                            "-o ProxyCommand='ssh -i %s -o StrictHostKeyChecking=no " +
-                            "-o PubkeyAcceptedKeyTypes=+ssh-rsa -o HostKeyAlgorithms=+ssh-rsa " +
-                            "-W %%h:%%p -p 443 %s@%s' %s",
-                    privateKeyPath, privateKeyPath, connectionId, proxyHost, target
-            );
-
-            log.info("启动串口通道...");
-            ProcessBuilder pb = new ProcessBuilder("/bin/bash", "-c", serialSshCmd);
+            ProcessBuilder pb = buildSerialSshProcessBuilder(privateKeyPath, connectionId, proxyHost, target);
             pb.redirectErrorStream(true);
+            log.info("启动串口通道...");
             sshProcess = pb.start();
 
             OutputStream out = sshProcess.getOutputStream();

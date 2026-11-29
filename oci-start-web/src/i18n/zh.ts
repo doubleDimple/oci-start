@@ -15,6 +15,7 @@ import dashboardBusiness from './monitor/business'
 import domainProviders from './settings/domainProviders'
 import cloudflareDns from './dns/cloudflare'
 import edgeoneDns from './dns/edgeone'
+import nginxManagement from './nginx/management'
 import vps from './vps/list'
 import vpsDetails from './vps/resourceDetails'
 import networkQuality from './settings/networkQuality'
@@ -58,8 +59,10 @@ import { mobileTenantToolsMessages } from './mobileTenantTools'
 import { mobileShellMessages } from './mobileShell'
 import { mobileRecordsMessages } from './mobileRecords'
 import { pageLayoutMessages } from './pageLayout'
+import { redwoodMessages } from './redwood'
 
 export default {
+  redwood: redwoodMessages.zh,
   dashboardMonitor: dashboardMonitor.zh,
   dashboardBusiness: dashboardBusiness.zh,
   pageLayout: pageLayoutMessages.zh,
@@ -85,6 +88,7 @@ export default {
   domainProviders: domainProviders.zh,
   cloudflareDns: cloudflareDns.zh,
   edgeoneDns: edgeoneDns.zh,
+  nginxManagement: nginxManagement.zh,
   vps: vps.zh,
   vpsDetails: vpsDetails.zh,
   networkQuality: networkQuality.zh,
@@ -241,7 +245,11 @@ export default {
     keyConfig: '密钥配置',
     cf: 'CF 管理',
     eo: 'EO 管理',
-    nginx: 'Nginx 管理',
+    nginx: 'NG 管理',
+    nginxSites: '站点管理',
+    nginxCerts: 'SSL 证书',
+    nginxStreams: '端口转发',
+    nginxService: '服务与配置',
     vps: '资源管理',
     vpsList: '资源列表',
     system: '系统管理',

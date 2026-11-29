@@ -77,7 +77,7 @@ public class GcpAuthClient {
 
     private String fetchToken(String credentialsPath) throws IOException {
         Map<String, Object> credentialsJson;
-        try (FileInputStream fileInputStream = new FileInputStream(credentialsPath)) {
+        try (java.io.InputStream fileInputStream = com.doubledimple.ocicommon.vault.VaultFileStore.openDecryptedStream(credentialsPath)) {
             credentialsJson = objectMapper.readValue(fileInputStream, new TypeReference<Map<String, Object>>() {
             });
         }

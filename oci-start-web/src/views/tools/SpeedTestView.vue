@@ -27,9 +27,13 @@ const englishRegionVariants: Record<string, string> = { 'ap-singapore-2': 'Singa
 // stable when another region or the page-level summaries receive an update.
 const regionNames = computed(() => new Map(regions.rows.map(region => [region.code, regionName(region)])))
 const timeoutSeconds = computed(() => number(DELAY_PROBE_TIMEOUT_MS / 1000))
-const currentStatus = computed(() => autoStartPending.value ? 'pending' : runState.value)
 const summaryHint = computed(() => average.value == null && ['completed', 'stopped'].includes(runState.value)
   ? t('delayTest.noSuccess') : t('delayTest.validOnly'))
+const bestTone = computed(() => {
+  const ms = best.value?.latencyMs
+  if (ms == null) return ''
+  return ms < 150 ? 'is-fast' : ms < 300 ? 'is-medium' : 'is-slow'
+})
 const location = computed(() => {
   const value = ip.value?.location || ''
   if (value === '内网地址') return t('delayTest.privateNetwork')
@@ -58,32 +62,33 @@ function back() {
   <section class="delay-test-page">
     <div class="delay-toolbar">
       <PageBackButton @click="back" />
-      <span class="delay-run-status" role="status"><i v-if="running || autoStartPending" class="i-mdi-loading spinning" aria-hidden="true" />{{ t(`delayTest.run.${currentStatus}`) }}</span>
       <div class="delay-toolbar-actions" data-page-error-anchor><GhostBtn :disabled="running" :loading="regions.loading" @click="loadRegions"><i class="i-mdi-refresh" aria-hidden="true" />{{ t('delayTest.refreshRegions') }}</GhostBtn><GhostBtn v-if="running || autoStartPending" @click="stop"><i class="i-mdi-stop" aria-hidden="true" />{{ t('delayTest.stop') }}</GhostBtn><PrimaryBtn :disabled="regions.loading || !!regions.problem || !regions.loaded || !regions.rows.length" :loading="running" @click="start"><i v-if="!running" class="i-mdi-lightning-bolt-outline" aria-hidden="true" />{{ t(runState === 'idle' ? 'delayTest.start' : 'delayTest.restart') }}</PrimaryBtn></div>
     </div>
     <div class="delay-content">
       <div class="delay-summary">
-        <section class="delay-stat" :aria-label="t('delayTest.currentIp')">
+        <section class="delay-stat delay-stat--ip" :aria-label="t('delayTest.currentIp')">
           <h2 class="delay-stat-label"><span :title="t('delayTest.currentIpHint')">{{ t('delayTest.currentIp') }}</span><button type="button" class="delay-icon-button" :disabled="ip.loading" :title="t('delayTest.reloadIp')" :aria-label="t('delayTest.reloadIp')" @click="loadCurrentIp"><i class="i-mdi-refresh" :class="{ spinning: ip.loading }" aria-hidden="true" /></button></h2>
-          <p v-if="ip.value?.ip" class="delay-stat-value delay-stat-ip">{{ ip.value.ip }}</p>
-          <p v-else class="delay-stat-message">{{ t(ip.loading ? 'delayTest.loadingIp' : ip.problem ? 'delayTest.loadFailed' : 'delayTest.ipUnknown') }}</p>
-          <p v-if="location" class="delay-note">{{ location }}</p>
+          <div class="delay-ip-main">
+            <p v-if="ip.value?.ip" class="delay-stat-value delay-stat-ip">{{ ip.value.ip }}</p>
+            <p v-else class="delay-stat-message">{{ t(ip.loading ? 'delayTest.loadingIp' : ip.problem ? 'delayTest.loadFailed' : 'delayTest.ipUnknown') }}</p>
+            <p v-if="location" class="delay-note delay-ip-location">{{ location }}</p>
+          </div>
           <PageErrorNotice v-if="ip.problem">{{ errorText(ip.problem) }}</PageErrorNotice>
         </section>
-        <section class="delay-stat" :aria-label="t('delayTest.best')"><h2 class="delay-stat-label">{{ t('delayTest.best') }}</h2><p class="delay-stat-value region-name" :title="best?.code">{{ best ? regionName(best) : t('delayTest.noValue') }}</p><p v-if="best && best.latencyMs != null" class="delay-stat-value">{{ latency(best.latencyMs) }}</p><p class="delay-note">{{ summaryHint }}</p></section>
-        <section class="delay-stat" :aria-label="t('delayTest.average')"><h2 class="delay-stat-label">{{ t('delayTest.average') }}</h2><p class="delay-stat-value">{{ average == null ? t('delayTest.noValue') : latency(average) }}</p><p class="delay-note">{{ summaryHint }}</p></section>
+        <section class="delay-stat delay-stat--best" :aria-label="t('delayTest.best')"><h2 class="delay-stat-label">{{ t('delayTest.best') }}</h2><p v-if="best && best.latencyMs != null" class="delay-stat-value delay-stat-latency" :class="bestTone">{{ latency(best.latencyMs) }}</p><p class="delay-stat-value region-name" :title="best?.code">{{ best ? regionName(best) : t('delayTest.noValue') }}</p><p class="delay-note delay-stat-hint">{{ summaryHint }}</p></section>
+        <section class="delay-stat delay-stat--avg" :aria-label="t('delayTest.average')"><h2 class="delay-stat-label">{{ t('delayTest.average') }}</h2><p class="delay-stat-value delay-stat-latency">{{ average == null ? t('delayTest.noValue') : latency(average) }}</p><p class="delay-note delay-stat-hint">{{ summaryHint }}</p></section>
       </div>
-      <div class="delay-method"><p class="delay-note">{{ t('delayTest.method') }}</p><p class="delay-note">{{ t('delayTest.measurementHint', { seconds: timeoutSeconds }) }}</p></div>
+      <div v-if="!compact" class="delay-method"><p class="delay-note">{{ t('delayTest.method') }}</p><p class="delay-note">{{ t('delayTest.measurementHint', { seconds: timeoutSeconds }) }}</p></div>
       <section class="delay-ranking" :aria-label="t('delayTest.topFive')">
         <div class="delay-section-title"><h2>{{ t('delayTest.topFive') }}</h2><span class="delay-note">{{ t('delayTest.topFiveHint') }}</span></div>
         <ol v-if="top5.length" class="delay-rank-list"><li v-for="(row, index) in top5" :key="row.code" class="delay-rank-item" :title="row.code"><span class="delay-rank-number">{{ number(index + 1) }}</span><span class="delay-rank-name">{{ regionName(row) }}</span><span class="delay-rank-time">{{ latency(row.latencyMs) }}</span></li></ol>
         <p v-else class="delay-note">{{ t(running || autoStartPending || runState === 'idle' ? 'delayTest.rankingPending' : 'delayTest.noFastRegions') }}</p>
       </section>
-      <section :aria-label="t('delayTest.regions')">
+      <section class="delay-regions-section" :aria-label="t('delayTest.regions')">
         <div class="delay-section-title"><h2>{{ t('delayTest.regions') }} <span class="delay-note">{{ t('delayTest.regionCount', { count: regions.loaded ? number(regions.rows.length) : '—' }) }}</span></h2><div class="delay-legend"><span><i class="fast" aria-hidden="true" />{{ t('delayTest.fastRange') }}</span><span><i class="medium" aria-hidden="true" />{{ t('delayTest.mediumRange') }}</span><span><i class="slow" aria-hidden="true" />{{ t('delayTest.slowRange') }}</span></div></div>
         <PageErrorNotice v-if="regions.problem"><span>{{ errorText(regions.problem) }}</span><GhostBtn :disabled="running" :loading="regions.loading" @click="loadRegions">{{ t('delayTest.retry') }}</GhostBtn></PageErrorNotice>
         <MobileRecordList v-if="compact" drilldown list-id="speed-regions" :record-keys="results.map(row => row.code)" :loading="regions.loading" :aria-busy="regions.loading">
-          <MobileRecordCard v-for="row in results" :key="row.code" :record-key="row.code" :summary-title="regionNames.get(row.code) || row.code" :summary-meta="row.code" :summary-status="row.status === 'success' && row.latencyMs != null ? latency(row.latencyMs) : t(`delayTest.state.${row.status}`)" :summary-tone="row.status === 'failed' ? 'danger' : row.status === 'timeout' ? 'warning' : row.status === 'success' && row.latencyMs != null ? row.latencyMs < 150 ? 'success' : 'warning' : 'neutral'">
+          <MobileRecordCard v-for="row in results" :key="row.code" :record-key="row.code" :summary-title="regionNames.get(row.code) || row.code" :summary-meta="row.code" :summary-status="row.status === 'success' && row.latencyMs != null ? latency(row.latencyMs) : t(`delayTest.state.${row.status}`)" :summary-tone="row.status === 'failed' ? 'danger' : row.status === 'timeout' ? 'warning' : row.status === 'success' && row.latencyMs != null ? row.latencyMs < 150 ? 'success' : row.latencyMs < 300 ? 'warning' : 'danger' : 'neutral'">
             <template #identity><h2 class="mobile-record-title">{{ regionNames.get(row.code) || row.code }}</h2><span class="mobile-record-subtitle">{{ row.endpoint }}</span></template>
             <DelayRegionItem :row="row" :name="regionNames.get(row.code) || row.code" :number-formatter="numberFormatter" />
             <p v-for="(sample, index) in row.samples" :key="index" class="delay-note">{{ t('delayTest.sample', { index: number(index + 1), result: sample.status === 'success' && sample.latencyMs != null ? latency(sample.latencyMs) : t(`delayTest.state.${sample.status}`) }) }}</p>
@@ -94,8 +99,16 @@ function back() {
           <p v-if="!results.length" class="delay-empty" role="status">{{ regionEmpty }}</p>
           <DelayRegionItem v-for="row in results" :key="row.code" :row="row" :name="regionNames.get(row.code) || row.code" :number-formatter="numberFormatter" />
         </div>
-        <p class="delay-note">{{ t('delayTest.barHint') }}</p>
+        <p v-if="!compact" class="delay-note">{{ t('delayTest.barHint') }}</p>
       </section>
+      <details v-if="compact" class="delay-method-details">
+        <summary><i class="i-mdi-information-outline" aria-hidden="true" /><span>{{ t('delayTest.methodTitle') }}</span><i class="i-mdi-chevron-down delay-method-chevron" aria-hidden="true" /></summary>
+        <div class="delay-method-body">
+          <p class="delay-note">{{ t('delayTest.method') }}</p>
+          <p class="delay-note">{{ t('delayTest.measurementHint', { seconds: timeoutSeconds }) }}</p>
+          <p class="delay-note">{{ t('delayTest.barHint') }}</p>
+        </div>
+      </details>
     </div>
     <div class="delay-footer">
       <div v-if="counts.total" class="delay-progress"><span>{{ t('delayTest.progress', { completed: number(counts.completed), total: number(counts.total) }) }}</span><progress :value="counts.completed" :max="counts.total" :aria-label="t('delayTest.progressLabel')" /></div>

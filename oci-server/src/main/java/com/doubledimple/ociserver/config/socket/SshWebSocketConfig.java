@@ -19,16 +19,21 @@ import org.springframework.web.socket.config.annotation.WebSocketHandlerRegistry
 public class SshWebSocketConfig implements WebSocketConfigurer {
 
     private final SshWebSocketHandler sshWebSocketHandler;
+    private final WebSocketAuthHandshakeInterceptor authHandshakeInterceptor;
 
-    public SshWebSocketConfig(@Qualifier("sshWebSocketHandler") SshWebSocketHandler sshWebSocketHandler) {
+    public SshWebSocketConfig(
+            @Qualifier("sshWebSocketHandler") SshWebSocketHandler sshWebSocketHandler,
+            WebSocketAuthHandshakeInterceptor authHandshakeInterceptor) {
         this.sshWebSocketHandler = sshWebSocketHandler;
+        this.authHandshakeInterceptor = authHandshakeInterceptor;
     }
 
     @Override
     public void registerWebSocketHandlers(WebSocketHandlerRegistry registry) {
 
-        // 添加SSH WebSocket处理器
+        // 添加SSH WebSocket处理器（需登录态与同源校验）
         registry.addHandler(sshWebSocketHandler, "/ws/ssh")
+                .addInterceptors(authHandshakeInterceptor)
                 .setAllowedOrigins("*");
     }
 }

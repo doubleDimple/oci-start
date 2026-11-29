@@ -89,6 +89,6 @@ watch([() => details.page, () => details.loading], () => {
 }
 @media (max-width: 760px) {
   .email-detail-dialog .email-detail-meta { grid-template-columns: minmax(0, 1fr); }
-  .email-detail-dialog .email-detail-toolbar .btn { min-height: 44px; }
+  .email-detail-dialog .email-detail-toolbar .btn { min-block-size: var(--mobile-btn-h, 34px); }
 }
 </style>

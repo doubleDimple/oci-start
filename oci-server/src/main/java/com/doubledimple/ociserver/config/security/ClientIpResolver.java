@@ -38,19 +38,43 @@ public final class ClientIpResolver {
         }
 
         Enumeration<String> headers = request.getHeaders("X-Forwarded-For");
+        List<String> headerValues = new ArrayList<>();
+        while (headers != null && headers.hasMoreElements()) {
+            headerValues.add(headers.nextElement());
+        }
+        return resolveForwarded(headerValues);
+    }
+
+    /**
+     * Resolves client IP for non-Servlet servers (e.g., {@code com.sun.net.httpserver.HttpServer})
+     * using the exact same trusted-proxy rules as {@link #resolve(HttpServletRequest)}.
+     */
+    public String resolve(String remoteAddr, List<String> forwardedForHeaders) {
+        InetAddress peer = parseLiteral(remoteAddr);
+        if (peer == null) {
+            return UNKNOWN;
+        }
+        if (!isTrusted(peer)) {
+            return InetAddresses.toAddrString(peer);
+        }
+        return resolveForwarded(forwardedForHeaders);
+    }
+
+    private String resolveForwarded(List<String> headers) {
         List<String> hops = new ArrayList<>();
         int length = 0;
-        while (headers != null && headers.hasMoreElements()) {
-            String header = headers.nextElement();
-            if (header == null || header.length() > MAX_FORWARDED_LENGTH - length) {
-                return UNKNOWN;
+        if (headers != null) {
+            for (String header : headers) {
+                if (header == null || header.length() > MAX_FORWARDED_LENGTH - length) {
+                    return UNKNOWN;
+                }
+                length += header.length();
+                String[] values = header.split(",", -1);
+                if (values.length > MAX_FORWARDED_HOPS - hops.size()) {
+                    return UNKNOWN;
+                }
+                Collections.addAll(hops, values);
             }
-            length += header.length();
-            String[] values = header.split(",", -1);
-            if (values.length > MAX_FORWARDED_HOPS - hops.size()) {
-                return UNKNOWN;
-            }
-            Collections.addAll(hops, values);
         }
 
         // The rightmost hop was supplied by our trusted peer. Stop at the first untrusted hop;

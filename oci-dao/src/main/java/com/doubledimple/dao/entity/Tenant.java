@@ -295,6 +295,10 @@ public class Tenant {
         return parenId;
     }
 
+    public String getParenIdStr() {
+        return parenId != null ? parenId.toString() : null;
+    }
+
     public void setParenId(Long parenId) {
         this.parenId = parenId;
     }
