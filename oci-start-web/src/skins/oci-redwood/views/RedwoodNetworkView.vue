@@ -1021,40 +1021,39 @@ onBeforeUnmount(() => {
                   <td class="rw-nowrap">
                     <RedwoodCopyValue :value="vcn.id" compact />
                   </td>
-                  <td>
+                  <td class="rw-nowrap">
                     <span class="rw-status-tag" :class="stateTone(vcn.lifecycleState)">
                       <span class="rw-dot" aria-hidden="true" />
                       {{ vcn.lifecycleState }}
                     </span>
                   </td>
-                  <td class="rw-mono">
+                  <td class="rw-mono rw-nowrap">
                     <div class="rw-cidr-primary">{{ vcn.cidrBlocks?.join(', ') || vcn.cidrBlock || '—' }}</div>
-                    <div v-if="vcn.ipv6CidrBlocks?.length" class="rw-cell-sub">
+                    <div v-if="vcn.ipv6CidrBlocks?.length" class="rw-cell-sub rw-nowrap">
                       <span class="rw-mini-tag">IPv6</span>
                       {{ vcn.ipv6CidrBlocks.join(', ') }}
                     </div>
                   </td>
-                  <td class="rw-mono">
+                  <td class="rw-mono rw-nowrap">
                     <button type="button" class="rw-count-link" @click="openVcnDetail(vcn.id, 'subnets')">
                       {{ vcn.subnetCount ?? 0 }}
                     </button>
                   </td>
-                  <td class="rw-mono">
+                  <td class="rw-mono rw-nowrap">
                     <button type="button" class="rw-count-link" @click="openVcnDetail(vcn.id, 'gateways')">
                       {{ vcn.gatewayCount ?? 0 }}
                     </button>
-                    <div class="rw-cell-sub">
+                    <div class="rw-cell-sub rw-nowrap">
                       IGW {{ vcn.internetGatewayCount ?? 0 }} · NAT {{ vcn.natGatewayCount ?? 0 }} · SGW {{ vcn.serviceGatewayCount ?? 0 }}
                     </div>
                   </td>
-                  <td class="rw-muted-cell">
-                    <div class="rw-inline-links">
-                      <button type="button" class="rw-inline-link" @click="openVcnDetail(vcn.id, 'routing')">
-                        {{ isEn ? `${vcn.routeTableCount ?? 0} Routes` : `${vcn.routeTableCount ?? 0} 路由表` }}
+                  <td class="rw-muted-cell rw-nowrap">
+                    <div class="rw-stack-links">
+                      <button type="button" class="rw-inline-link rw-nowrap" @click="openVcnDetail(vcn.id, 'routing')">
+                        {{ isEn ? `${vcn.routeTableCount ?? 0} Route Tables` : `${vcn.routeTableCount ?? 0} 路由表` }}
                       </button>
-                      <span class="rw-sep">·</span>
-                      <button type="button" class="rw-inline-link" @click="openVcnDetail(vcn.id, 'security')">
-                        {{ isEn ? `${vcn.securityListCount ?? 0} SL / ${vcn.nsgCount ?? 0} NSG` : `${vcn.securityListCount ?? 0} 安全列表 / ${vcn.nsgCount ?? 0} NSG` }}
+                      <button type="button" class="rw-inline-link rw-nowrap" @click="openVcnDetail(vcn.id, 'security')">
+                        {{ isEn ? `${vcn.securityListCount ?? 0} SL · ${vcn.nsgCount ?? 0} NSG` : `${vcn.securityListCount ?? 0} 安全列表 · ${vcn.nsgCount ?? 0} NSG` }}
                       </button>
                     </div>
                   </td>
@@ -2402,6 +2401,7 @@ onBeforeUnmount(() => {
 .rw-nowrap { white-space: nowrap; }
 .rw-inline-acts { display: inline-flex; align-items: center; gap: 6px; }
 .rw-inline-links { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.rw-stack-links { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
 .rw-sl-links { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
 .rw-inline-link {
   border: 0; background: transparent; padding: 0; color: var(--rw-pine); font: inherit; font-size: 12.5px; font-weight: 600;

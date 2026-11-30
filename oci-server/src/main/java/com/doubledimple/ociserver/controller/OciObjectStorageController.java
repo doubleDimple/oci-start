@@ -61,6 +61,9 @@ public class OciObjectStorageController extends BaseController {
     @Resource
     OciMultipartUploadService multipartUploadService;
 
+    @Resource
+    com.doubledimple.ociserver.service.oracle.OciObjectStorageParService objectStorageParService;
+
     /**
      * 获取指定租户的存储桶列表
      */
@@ -582,5 +585,117 @@ public class OciObjectStorageController extends BaseController {
             log.error("获取对象列表失败, tenantId={}, bucket={}", tenantId, bucketName, e);
             return ApiResponse.error("获取对象列表失败: " + e.getMessage());
         }
+    }
+
+    // ─────────────────────────────────────────
+    //  存储桶实时属性 & 预认证请求 (PAR) 管理
+    // ─────────────────────────────────────────
+
+    @GetMapping("/bucket/details")
+    @ResponseBody
+    public ApiResponse getBucketDetails(
+            @RequestParam Long tenantId,
+            @RequestParam String namespace,
+            @RequestParam String bucketName) {
+        try {
+            return ApiResponse.success(objectStorageParService.getBucketDetails(tenantId, namespace, bucketName));
+        } catch (Exception e) {
+            log.warn("查询存储桶详情失败 tenantId={}, bucket={}: {}", tenantId, bucketName, e.getMessage());
+            return ApiResponse.error(safeStorageMessage(e, "查询存储桶详情失败"));
+        }
+    }
+
+    @PostMapping("/bucket/update")
+    @ResponseBody
+    public ApiResponse updateBucket(@RequestBody Map<String, Object> body) {
+        try {
+            return ApiResponse.success(objectStorageParService.updateBucket(
+                    readLongParam(body, "tenantId"),
+                    readStrParam(body, "namespace"),
+                    readStrParam(body, "bucketName"),
+                    readStrParam(body, "publicAccessType"),
+                    readStrParam(body, "versioning"),
+                    readStrParam(body, "autoTiering")
+            ));
+        } catch (Exception e) {
+            log.warn("更新存储桶属性失败: {}", e.getMessage());
+            return ApiResponse.error(safeStorageMessage(e, "更新存储桶属性失败"));
+        }
+    }
+
+    @GetMapping("/par/list")
+    @ResponseBody
+    public ApiResponse listPreauthenticatedRequests(
+            @RequestParam Long tenantId,
+            @RequestParam String namespace,
+            @RequestParam String bucketName,
+            @RequestParam(required = false) String objectNamePrefix) {
+        try {
+            return ApiResponse.success(objectStorageParService.listPreauthenticatedRequests(
+                    tenantId, namespace, bucketName, objectNamePrefix));
+        } catch (Exception e) {
+            log.warn("查询 PAR 列表失败 tenantId={}, bucket={}: {}", tenantId, bucketName, e.getMessage());
+            return ApiResponse.error(safeStorageMessage(e, "查询预认证请求列表失败"));
+        }
+    }
+
+    @PostMapping("/par/create")
+    @ResponseBody
+    public ApiResponse createPreauthenticatedRequest(@RequestBody Map<String, Object> body) {
+        try {
+            return ApiResponse.success(objectStorageParService.createPreauthenticatedRequest(
+                    readLongParam(body, "tenantId"),
+                    readStrParam(body, "namespace"),
+                    readStrParam(body, "bucketName"),
+                    readStrParam(body, "name"),
+                    readStrParam(body, "accessType"),
+                    readStrParam(body, "objectName"),
+                    readStrParam(body, "bucketListingAction"),
+                    readLongParam(body, "validitySeconds"),
+                    readStrParam(body, "timeExpires")
+            ));
+        } catch (Exception e) {
+            log.warn("创建 PAR 失败: {}", e.getMessage());
+            return ApiResponse.error(safeStorageMessage(e, "创建预认证请求失败"));
+        }
+    }
+
+    @PostMapping("/par/delete")
+    @ResponseBody
+    public ApiResponse deletePreauthenticatedRequest(@RequestBody Map<String, Object> body) {
+        try {
+            objectStorageParService.deletePreauthenticatedRequest(
+                    readLongParam(body, "tenantId"),
+                    readStrParam(body, "namespace"),
+                    readStrParam(body, "bucketName"),
+                    readStrParam(body, "parId")
+            );
+            return ApiResponse.success("已吊销预认证请求");
+        } catch (Exception e) {
+            log.warn("吊销 PAR 失败: {}", e.getMessage());
+            return ApiResponse.error(safeStorageMessage(e, "吊销预认证请求失败"));
+        }
+    }
+
+    private static Long readLongParam(Map<String, Object> body, String key) {
+        if (body == null) return null;
+        Object value = body.get(key);
+        if (value == null) return null;
+        if (value instanceof Number) return ((Number) value).longValue();
+        String s = String.valueOf(value).trim();
+        return s.isEmpty() ? null : Long.parseLong(s);
+    }
+
+    private static String readStrParam(Map<String, Object> body, String key) {
+        if (body == null) return null;
+        Object value = body.get(key);
+        return value == null ? null : String.valueOf(value);
+    }
+
+    private static String safeStorageMessage(Exception e, String fallback) {
+        if (e == null || e.getMessage() == null || e.getMessage().trim().isEmpty()) {
+            return fallback;
+        }
+        return e.getMessage();
     }
 }

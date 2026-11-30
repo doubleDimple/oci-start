@@ -79,7 +79,7 @@ export function tenantPut<T = any>(
   return tenantRequest<T>({ ...config, method: 'PUT', url, data })
 }
 
-export function tenantError(error: unknown): string {
+export function tenantError(error: unknown, fallback?: string): string {
   const value = error as {
     message?: string
     msg?: string
@@ -89,6 +89,7 @@ export function tenantError(error: unknown): string {
     value?.response?.data?.message ||
     value?.message ||
     value?.msg ||
+    fallback ||
     i18n.global.t('tenant.common.requestFailed')
   )
 }

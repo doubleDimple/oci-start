@@ -164,6 +164,7 @@ test('redwood skin SCSS is strictly scoped under html[data-ui-skin] and contains
     '../src/skins/oci-redwood/views/RedwoodBillingCreditsView.vue',
     '../src/skins/oci-redwood/views/RedwoodNetworkView.vue',
     '../src/skins/oci-redwood/views/RedwoodBlockStorageView.vue',
+    '../src/skins/oci-redwood/views/RedwoodContainerRegistryView.vue',
     '../src/skins/oci-redwood/components/RedwoodRunCommandPanel.vue',
     '../src/skins/oci-redwood/views/RedwoodAnnouncementsView.vue',
     '../src/skins/oci-redwood/views/RedwoodStorageView.vue',
@@ -224,6 +225,7 @@ test('redwood navigation routes tenancy workspace tabs and instance detail paths
   assert.equal(mod.isTenantTabPath('/redwood/billing/credits'), true)
   assert.equal(mod.isTenantTabPath('/redwood/network'), true)
   assert.equal(mod.isTenantTabPath('/redwood/block-storage'), true)
+  assert.equal(mod.isTenantTabPath('/redwood/container-registry'), true)
   assert.equal(mod.isTenantTabPath('/redwood/announcements'), false)
   assert.equal(mod.isTenantTabPath('/oci/list'), false)
 

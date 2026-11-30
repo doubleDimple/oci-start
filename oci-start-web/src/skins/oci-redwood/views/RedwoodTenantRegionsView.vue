@@ -212,11 +212,25 @@ function openBlockStorage(row: TenantRow) {
   void router.push({ path: '/redwood/block-storage', query: { tenantId: row.id, cloudType: '1' } })
 }
 
+function openContainerRegistry(row: TenantRow) {
+  const validParent =
+    scope.activeAccountId && scope.accounts.some(item => item.id === scope.activeAccountId)
+      ? scope.activeAccountId
+      : ''
+  if (validParent) {
+    scope.selectAccount(validParent, row.id)
+  } else {
+    void scope.syncFromRouteTenantId(row.id)
+  }
+  void router.push({ path: '/redwood/container-registry', query: { tenantId: row.id, cloudType: '1' } })
+}
+
 function handleRowCommand(row: TenantRow, cmd: string) {
   if (cmd === 'instances') openInstances(row)
   else if (cmd === 'boot') openBoot(row)
   else if (cmd === 'volumes') openDialog('volumes', row)
   else if (cmd === 'blockStorage') openBlockStorage(row)
+  else if (cmd === 'containerRegistry') openContainerRegistry(row)
   else if (cmd === 'security') openDialog('security', row)
   else if (cmd === 'mysql') openDialog('mysql', row)
   else if (cmd === 'network') openNetwork(row)
@@ -495,6 +509,10 @@ onBeforeUnmount(() => {
                       <el-dropdown-item v-if="canRow(row, 'BASIC_READ')" command="network">
                         <i class="i-mdi-lan rw-dd-ic" aria-hidden="true" />
                         <span>{{ isEn ? 'Networking (VCN)' : '网络管理 (VCN)' }}</span>
+                      </el-dropdown-item>
+                      <el-dropdown-item v-if="canRow(row, 'BASIC_READ')" command="containerRegistry">
+                        <i class="i-mdi-docker rw-dd-ic" aria-hidden="true" />
+                        <span>{{ isEn ? 'Container Registry (OCIR)' : '容器镜像仓库 (OCIR)' }}</span>
                       </el-dropdown-item>
                       <el-dropdown-item
                         v-if="canRow(row, 'BASIC_READ')"

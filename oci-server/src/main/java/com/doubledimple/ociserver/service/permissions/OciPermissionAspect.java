@@ -78,6 +78,10 @@ public class OciPermissionAspect {
                         + "createBootVolumeBackup,deleteBootVolumeBackup,copyBootVolumeBackup",
                 "tenant", 0, "", "VOLUME_MANAGE");
         rule("OciBlockStorageService", "deleteBootVolume", "tenant", 0, "", "BOOT_VOLUME_DELETE");
+        rule("OciObjectStorageParService", "getBucketDetails,listPreauthenticatedRequests", "tenant", 0, "", "BASIC_READ");
+        rule("OciObjectStorageParService", "updateBucket,createPreauthenticatedRequest,deletePreauthenticatedRequest", "tenant", 0, "", "VOLUME_MANAGE");
+        rule("OciContainerRegistryService", "getOverview,listImages,getImageDetail", "tenant", 0, "", "BASIC_READ");
+        rule("OciContainerRegistryService", "createRepository,updateRepository,deleteRepository,deleteImage,updateConfiguration", "tenant", 0, "", "VOLUME_MANAGE");
         rule("OciRunCommandService", "listExecutions,getExecution", "instance", 0, "", "BASIC_READ");
         rule("OciRunCommandService", "createCommand,cancelCommand", "instance", 0, "", "INSTANCE_REINSTALL");
         rule("CloudBusinessServiceImpl", "queryDailyCost", "tenant", 0, "tenantId", "COST_READ");

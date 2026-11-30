@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import PageErrorNotice from '@/components/PageErrorNotice.vue'
 import GhostBtn from '@/components/GhostBtn.vue'
 import PrimaryBtn from '@/components/PrimaryBtn.vue'
@@ -11,16 +11,26 @@ import StoragePreviewDialog from '@/views/storage/components/StoragePreviewDialo
 import { useStorageBrowser } from '@/views/storage/useStorageBrowser'
 import {
   createStorageBucket,
+  createStoragePar,
   createStoragePresignedUrl,
   deleteStorageBucket,
   deleteStorageObject,
+  deleteStoragePar,
+  getStorageBucketDetails,
   getStorageDownloadUrl,
   isStorageWriteUncertain,
+  listStoragePars,
   storageError,
+  updateStorageBucket,
   type StorageBucket,
   type StorageBucketContext,
+  type StorageBucketDetails,
+  type StorageBucketListingAction,
+  type StorageCreateParResult,
   type StorageObject,
   type StorageObjectContext,
+  type StorageParAccessType,
+  type StorageParSummary,
   type StorageTenant,
 } from '@/api/objectStorage'
 import RedwoodCopyValue from '../components/RedwoodCopyValue.vue'
@@ -74,6 +84,265 @@ const shareUrl = ref('')
 const copyFailed = ref(false)
 let disposed = false
 let actionSequence = 0
+
+// Right pane tabs: objects | pars | settings
+const activeTab = ref<'objects' | 'pars' | 'settings'>('objects')
+
+// Bucket real-time details & settings
+const bucketDetail = ref<StorageBucketDetails | null>(null)
+const bucketDetailLoading = ref(false)
+const bucketDetailError = ref('')
+const bucketSaving = ref(false)
+const bucketForm = ref<{
+  publicAccessType: AccessType
+  versioning: 'Enabled' | 'Suspended' | ''
+  autoTiering: 'Disabled' | 'InfrequentAccess'
+}>({
+  publicAccessType: 'NoPublicAccess',
+  versioning: '',
+  autoTiering: 'Disabled',
+})
+
+// Pre-Authenticated Requests (PAR)
+const parItems = ref<StorageParSummary[]>([])
+const parActiveCount = ref(0)
+const parLoading = ref(false)
+const parError = ref('')
+const parRevokingId = ref('')
+const parDrawerOpen = ref(false)
+const parCreating = ref(false)
+const parCreatedResult = ref<StorageCreateParResult | null>(null)
+const parForm = ref<{
+  name: string
+  accessType: StorageParAccessType
+  objectName: string
+  bucketListingAction: StorageBucketListingAction
+  ttlPreset: '3600' | '86400' | '604800' | '2592000' | '31536000' | 'custom'
+  customExpires: string
+}>({
+  name: '',
+  accessType: 'AnyObjectRead',
+  objectName: '',
+  bucketListingAction: 'Deny',
+  ttlPreset: '86400',
+  customExpires: '',
+})
+
+let bucketMetaSeq = 0
+let parListSeq = 0
+
+const isSingleObjectPar = computed(() =>
+  parForm.value.accessType === 'ObjectRead'
+  || parForm.value.accessType === 'ObjectWrite'
+  || parForm.value.accessType === 'ObjectReadWrite',
+)
+
+const parAccessOptions: Array<{ value: StorageParAccessType; zh: string; en: string; descZh: string; descEn: string }> = [
+  { value: 'AnyObjectRead', zh: '整桶 / 前缀只读', en: 'All Objects Read', descZh: '允许通过外链读取桶内任意（或指定前缀）对象', descEn: 'Read any object (or matching prefix) in bucket' },
+  { value: 'AnyObjectWrite', zh: '整桶 / 前缀上传', en: 'All Objects Write', descZh: '适合脚本 / CI 定时 PUT 上传备份文件，不暴露已有文件', descEn: 'Upload backups via HTTP PUT without exposing existing files' },
+  { value: 'AnyObjectReadWrite', zh: '整桶 / 前缀读写', en: 'All Objects Read & Write', descZh: '允许读写桶内任意（或指定前缀）对象', descEn: 'Read and write any object in bucket' },
+  { value: 'ObjectRead', zh: '单对象下载', en: 'Single Object Read', descZh: '仅限下载指定的单个文件', descEn: 'Download a single specific object' },
+  { value: 'ObjectWrite', zh: '单对象上传', en: 'Single Object Write', descZh: '仅限上传/覆盖指定的单个文件', descEn: 'Upload or overwrite a single specific object' },
+  { value: 'ObjectReadWrite', zh: '单对象读写', en: 'Single Object Read & Write', descZh: '仅限读写指定的单个文件', descEn: 'Read and write a single specific object' },
+]
+
+const bucketUsagePercent = computed(() => {
+  const size = bucketDetail.value?.approximateSize
+  const limit = bucketDetail.value?.freeLimitBytes || 20 * 1024 * 1024 * 1024
+  if (size == null || size <= 0 || limit <= 0) return 0
+  return Math.min(100, Math.round((size / limit) * 1000) / 10)
+})
+
+const createdParCurlSnippet = computed(() => {
+  const created = parCreatedResult.value
+  if (!created?.fullUrl) return ''
+  const url = created.fullUrl
+  const type = String(created.accessType || '')
+  if (type.includes('Write') && !type.includes('Read')) {
+    const suffix = type.startsWith('AnyObject') ? 'backup.tar.gz' : ''
+    return `curl -X PUT --data-binary '@./local-file' "${url}${suffix}"`
+  }
+  if (type.startsWith('AnyObject')) {
+    return `curl -L -o output.file "${url}<object-name>"`
+  }
+  return `curl -L -o output.file "${url}"`
+})
+
+function parAccessLabel(type: string) {
+  const found = parAccessOptions.find(item => item.value === type)
+  return found ? (isEn.value ? found.en : found.zh) : type || '—'
+}
+
+async function loadBucketDetails() {
+  const ctx = context.value
+  if (!ctx) {
+    bucketDetail.value = null
+    return
+  }
+  const seq = ++bucketMetaSeq
+  bucketDetailLoading.value = true
+  bucketDetailError.value = ''
+  try {
+    const detail = await getStorageBucketDetails(ctx)
+    if (disposed || seq !== bucketMetaSeq) return
+    bucketDetail.value = detail
+    const pub = accessTypes.includes(detail.publicAccessType as AccessType)
+      ? (detail.publicAccessType as AccessType)
+      : 'NoPublicAccess'
+    bucketForm.value = {
+      publicAccessType: pub,
+      versioning: detail.versioning === 'Enabled' || detail.versioning === 'Suspended' ? detail.versioning : '',
+      autoTiering: detail.autoTiering === 'InfrequentAccess' ? 'InfrequentAccess' : 'Disabled',
+    }
+  } catch (err) {
+    if (disposed || seq !== bucketMetaSeq) return
+    bucketDetailError.value = errorText(err)
+  } finally {
+    if (!disposed && seq === bucketMetaSeq) bucketDetailLoading.value = false
+  }
+}
+
+async function saveBucketSettings() {
+  const ctx = context.value
+  if (!ctx || bucketSaving.value) return
+  bucketSaving.value = true
+  try {
+    const updated = await updateStorageBucket({
+      ...ctx,
+      publicAccessType: bucketForm.value.publicAccessType,
+      versioning: bucketForm.value.versioning || undefined,
+      autoTiering: bucketForm.value.autoTiering,
+    })
+    if (disposed) return
+    bucketDetail.value = updated
+    if (selectedBucket.value) {
+      selectedBucket.value.publicAccess = updated.publicAccessType
+    }
+    ElMessage.success(isEn.value ? 'Bucket settings updated' : '存储桶属性已更新')
+  } catch (err) {
+    ElMessage.error(errorText(err))
+  } finally {
+    if (!disposed) bucketSaving.value = false
+  }
+}
+
+async function loadPars() {
+  const ctx = context.value
+  if (!ctx) {
+    parItems.value = []
+    parActiveCount.value = 0
+    return
+  }
+  const seq = ++parListSeq
+  parLoading.value = true
+  parError.value = ''
+  try {
+    const res = await listStoragePars(ctx)
+    if (disposed || seq !== parListSeq) return
+    parItems.value = res.items
+    parActiveCount.value = res.activeCount
+  } catch (err) {
+    if (disposed || seq !== parListSeq) return
+    parError.value = errorText(err)
+  } finally {
+    if (!disposed && seq === parListSeq) parLoading.value = false
+  }
+}
+
+function openCreateParDrawer(presetObjectName = '') {
+  parCreatedResult.value = null
+  const defaultExpiry = new Date(Date.now() + 7 * 86400 * 1000).toISOString().slice(0, 16)
+  parForm.value = {
+    name: '',
+    accessType: presetObjectName ? 'ObjectRead' : 'AnyObjectRead',
+    objectName: presetObjectName,
+    bucketListingAction: 'Deny',
+    ttlPreset: '86400',
+    customExpires: defaultExpiry,
+  }
+  parDrawerOpen.value = true
+}
+
+async function submitCreatePar() {
+  const ctx = context.value
+  if (!ctx || parCreating.value) return
+  if (isSingleObjectPar.value && !parForm.value.objectName.trim()) {
+    ElMessage.warning(isEn.value ? 'Object name is required for single-object PAR' : '单对象模式必须填写对象名称')
+    return
+  }
+  let validitySeconds: number | undefined
+  let timeExpires: string | undefined
+  if (parForm.value.ttlPreset === 'custom') {
+    if (!parForm.value.customExpires) {
+      ElMessage.warning(isEn.value ? 'Please select an expiration time' : '请选择自定义过期时间')
+      return
+    }
+    const parsed = new Date(parForm.value.customExpires)
+    if (Number.isNaN(parsed.getTime()) || parsed.getTime() <= Date.now() + 60_000) {
+      ElMessage.warning(isEn.value ? 'Expiration must be at least 1 minute in the future' : '过期时间需晚于当前时间至少 1 分钟')
+      return
+    }
+    timeExpires = parsed.toISOString()
+  } else {
+    validitySeconds = Number(parForm.value.ttlPreset)
+  }
+  parCreating.value = true
+  try {
+    const created = await createStoragePar({
+      ...ctx,
+      name: parForm.value.name.trim() || undefined,
+      accessType: parForm.value.accessType,
+      objectName: parForm.value.objectName.trim() || undefined,
+      bucketListingAction: isSingleObjectPar.value ? undefined : parForm.value.bucketListingAction,
+      validitySeconds,
+      timeExpires,
+    })
+    if (disposed) return
+    parCreatedResult.value = created
+    ElMessage.success(isEn.value ? 'Pre-Authenticated Request created' : '预认证请求 (PAR) 已创建')
+    void loadPars()
+  } catch (err) {
+    ElMessage.error(errorText(err))
+  } finally {
+    if (!disposed) parCreating.value = false
+  }
+}
+
+async function revokePar(item: StorageParSummary) {
+  const ctx = context.value
+  if (!ctx || parRevokingId.value) return
+  try {
+    await ElMessageBox.confirm(
+      isEn.value
+        ? `Revoke PAR "${item.name || item.id}" immediately? Any client using this URL will lose access.`
+        : `确认立即吊销预认证请求「${item.name || item.id}」？吊销后持有该外链的客户端将立刻失效。`,
+      isEn.value ? 'Revoke PAR' : '吊销预认证请求',
+      { type: 'warning', confirmButtonText: isEn.value ? 'Revoke' : '确认吊销', cancelButtonText: isEn.value ? 'Cancel' : '取消' },
+    )
+  } catch {
+    return
+  }
+  parRevokingId.value = item.id
+  try {
+    await deleteStoragePar({ ...ctx, parId: item.id })
+    ElMessage.success(isEn.value ? 'PAR revoked' : '已吊销预认证请求')
+    void loadPars()
+  } catch (err) {
+    ElMessage.error(errorText(err))
+  } finally {
+    if (!disposed) parRevokingId.value = ''
+  }
+}
+
+async function copyPlainText(textVal: string) {
+  if (!textVal) return
+  try {
+    await navigator.clipboard.writeText(textVal)
+    ElMessage.success(t('redwood.copied'))
+  } catch {
+    ElMessage.error(t('redwood.copyFailed'))
+  }
+}
 
 const topbarPreferredId = computed(() => {
   if (scope.effectiveTenantId) return scope.effectiveTenantId
@@ -350,7 +619,25 @@ watch(tenantId, () => {
   objectKeyword.value = ''
   uploadOpen.value = false
   previewOpen.value = false
+  bucketDetail.value = null
+  parItems.value = []
+  parActiveCount.value = 0
+  activeTab.value = 'objects'
 })
+
+watch(
+  () => context.value,
+  next => {
+    bucketDetail.value = null
+    parItems.value = []
+    parActiveCount.value = 0
+    if (next) {
+      void loadBucketDetails()
+      void loadPars()
+    }
+  },
+  { immediate: true },
+)
 
 // Auto-select first bucket once buckets load if none selected
 watch(
@@ -559,14 +846,17 @@ onBeforeUnmount(() => {
         </div>
       </aside>
 
-      <!-- Right: Objects Browser -->
-      <section class="rw-card rw-object-pane" :aria-busy="objects.loading">
+      <!-- Right: Objects / PAR / Bucket Settings Workspace -->
+      <section class="rw-card rw-object-pane" :aria-busy="objects.loading || parLoading || bucketDetailLoading">
         <div class="rw-card-head rw-object-head">
           <div class="rw-object-title">
             <div class="rw-head-title-wrap">
               <h3>{{ selectedBucket?.name || t('storageManagement.objects') }}</h3>
-              <span v-if="selectedBucket" class="rw-pill" :class="accessTone(selectedBucket.publicAccess)">
-                {{ accessLabel(selectedBucket.publicAccess) }}
+              <span v-if="selectedBucket" class="rw-pill" :class="accessTone(bucketDetail?.publicAccessType || selectedBucket.publicAccess)">
+                {{ accessLabel(bucketDetail?.publicAccessType || selectedBucket.publicAccess) }}
+              </span>
+              <span v-if="bucketDetail?.approximateSize != null" class="rw-pill rw-mono">
+                {{ fileSize(bucketDetail.approximateSize) }}
               </span>
             </div>
             <div v-if="selectedBucket" class="rw-object-ns">
@@ -576,45 +866,106 @@ onBeforeUnmount(() => {
           </div>
 
           <div class="rw-object-tools">
-            <div v-if="selectedBucket" class="rw-search-box">
-              <i class="i-mdi-magnify" aria-hidden="true" />
-              <input
-                v-model="objectKeyword"
-                type="search"
-                :placeholder="isEn ? 'Filter current page objects…' : '筛选当前页对象名…'"
-              />
-            </div>
-            <button
-              type="button"
-              class="rw-btn rw-btn-xs"
-              :disabled="busy || !context"
-              @click="loadObjects()"
-            >
-              <i class="i-mdi-refresh" :class="{ 'rw-spin': objects.loading }" aria-hidden="true" />
-              <span>{{ t('storageManagement.refreshObjects') }}</span>
-            </button>
-            <button
-              type="button"
-              class="rw-btn rw-btn-xs rw-btn-primary"
-              :disabled="contextLocked || !context"
-              @click="uploadOpen = true"
-            >
-              <i class="i-mdi-upload" aria-hidden="true" />
-              <span>{{ t('storageManagement.upload') }}</span>
-            </button>
+            <template v-if="activeTab === 'objects'">
+              <div v-if="selectedBucket" class="rw-search-box">
+                <i class="i-mdi-magnify" aria-hidden="true" />
+                <input
+                  v-model="objectKeyword"
+                  type="search"
+                  :placeholder="isEn ? 'Filter current page objects…' : '筛选当前页对象名…'"
+                />
+              </div>
+              <button
+                type="button"
+                class="rw-btn rw-btn-xs"
+                :disabled="busy || !context"
+                @click="loadObjects()"
+              >
+                <i class="i-mdi-refresh" :class="{ 'rw-spin': objects.loading }" aria-hidden="true" />
+                <span>{{ t('storageManagement.refreshObjects') }}</span>
+              </button>
+              <button
+                type="button"
+                class="rw-btn rw-btn-xs rw-btn-primary"
+                :disabled="contextLocked || !context"
+                @click="uploadOpen = true"
+              >
+                <i class="i-mdi-upload" aria-hidden="true" />
+                <span>{{ t('storageManagement.upload') }}</span>
+              </button>
+            </template>
+
+            <template v-else-if="activeTab === 'pars'">
+              <button
+                type="button"
+                class="rw-btn rw-btn-xs"
+                :disabled="busy || !context || parLoading"
+                @click="loadPars()"
+              >
+                <i class="i-mdi-refresh" :class="{ 'rw-spin': parLoading }" aria-hidden="true" />
+                <span>{{ isEn ? 'Refresh' : '刷新' }}</span>
+              </button>
+              <button
+                type="button"
+                class="rw-btn rw-btn-xs rw-btn-primary"
+                :disabled="contextLocked || !context"
+                @click="openCreateParDrawer()"
+              >
+                <i class="i-mdi-link-plus" aria-hidden="true" />
+                <span>{{ isEn ? 'Create PAR' : '创建 PAR 外链' }}</span>
+              </button>
+            </template>
+
+            <template v-else>
+              <button
+                type="button"
+                class="rw-btn rw-btn-xs"
+                :disabled="busy || !context || bucketDetailLoading"
+                @click="loadBucketDetails()"
+              >
+                <i class="i-mdi-refresh" :class="{ 'rw-spin': bucketDetailLoading }" aria-hidden="true" />
+                <span>{{ isEn ? 'Refresh' : '刷新' }}</span>
+              </button>
+            </template>
           </div>
         </div>
 
-        <PageErrorNotice v-if="objects.problem" class="rw-pane-err">
-          <span>{{ errorText(objects.problem) }}</span>
-          <GhostBtn :disabled="busy" :loading="objects.loading" @click="retryObjects">{{ t('storageManagement.retry') }}</GhostBtn>
-        </PageErrorNotice>
-
-        <div v-if="resumable.count && !resumable.loading" class="rw-resume-banner" role="status">
-          <i class="i-mdi-cloud-upload-outline" aria-hidden="true" />
-          <span>{{ t('storageManagement.resumableCount', { count: resumable.count }) }}</span>
-          <button type="button" class="rw-btn rw-btn-xs rw-btn-pine-outline" :disabled="contextLocked" @click="uploadOpen = true">
-            {{ t('storageManagement.viewResumable') }}
+        <!-- Underline Tabs for Bucket Sub-Resources -->
+        <div v-if="selectedBucket" class="rw-sto-tabs" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            class="rw-sto-tab"
+            :class="{ active: activeTab === 'objects' }"
+            :aria-selected="activeTab === 'objects'"
+            @click="activeTab = 'objects'"
+          >
+            <i class="i-mdi-file-multiple-outline" aria-hidden="true" />
+            <span>{{ isEn ? 'Objects' : '对象列表' }}</span>
+            <span class="rw-tab-cnt rw-mono">{{ objects.rows.length }}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="rw-sto-tab"
+            :class="{ active: activeTab === 'pars' }"
+            :aria-selected="activeTab === 'pars'"
+            @click="activeTab = 'pars'"
+          >
+            <i class="i-mdi-link-variant" aria-hidden="true" />
+            <span>{{ isEn ? 'Pre-Authenticated Requests (PAR)' : '预认证外链 (PAR)' }}</span>
+            <span class="rw-tab-cnt rw-mono">{{ parActiveCount }}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="rw-sto-tab"
+            :class="{ active: activeTab === 'settings' }"
+            :aria-selected="activeTab === 'settings'"
+            @click="activeTab = 'settings'"
+          >
+            <i class="i-mdi-tune-vertical" aria-hidden="true" />
+            <span>{{ isEn ? 'Bucket Settings & Quota' : '存储桶属性与配额' }}</span>
           </button>
         </div>
 
@@ -623,106 +974,279 @@ onBeforeUnmount(() => {
           <span>{{ t('storageManagement.chooseBucketHint') }}</span>
         </div>
 
-        <div v-else-if="objects.loading && !objects.rows.length" class="rw-sub-empty rw-empty-lg">
-          {{ t('storageManagement.loading') }}
+        <!-- Tab 1: Objects -->
+        <div v-else-if="activeTab === 'objects'" class="rw-tab-panel" v-loading="objects.loading">
+          <PageErrorNotice v-if="objects.problem" class="rw-pane-err">
+            <span>{{ errorText(objects.problem) }}</span>
+            <GhostBtn :disabled="busy" :loading="objects.loading" @click="retryObjects">{{ t('storageManagement.retry') }}</GhostBtn>
+          </PageErrorNotice>
+
+          <div v-if="resumable.count && !resumable.loading" class="rw-resume-banner" role="status">
+            <i class="i-mdi-cloud-upload-outline" aria-hidden="true" />
+            <span>{{ t('storageManagement.resumableCount', { count: resumable.count }) }}</span>
+            <button type="button" class="rw-btn rw-btn-xs rw-btn-pine-outline" :disabled="contextLocked" @click="uploadOpen = true">
+              {{ t('storageManagement.viewResumable') }}
+            </button>
+          </div>
+
+          <div v-if="!objects.loading && !visibleObjects.length" class="rw-sub-empty rw-sub-empty-col rw-empty-lg">
+            <i class="i-mdi-file-outline rw-empty-ic" aria-hidden="true" />
+            <span>{{ t('storageManagement.emptyObjects') }}</span>
+            <button type="button" class="rw-btn rw-btn-xs rw-btn-primary" :disabled="contextLocked" @click="uploadOpen = true">
+              <i class="i-mdi-upload" aria-hidden="true" />
+              <span>{{ t('storageManagement.upload') }}</span>
+            </button>
+          </div>
+
+          <div v-else class="rw-table-wrap">
+            <table class="rw-data-table">
+              <thead>
+                <tr>
+                  <th scope="col">{{ t('storageManagement.name') }}</th>
+                  <th scope="col" class="num">{{ t('storageManagement.size') }}</th>
+                  <th scope="col">{{ t('storageManagement.modified') }}</th>
+                  <th scope="col" class="act">{{ t('storageManagement.actions') }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="row in visibleObjects" :key="row.name">
+                  <td>
+                    <div class="rw-obj-name">
+                      <i :class="fileIcon(row.name)" aria-hidden="true" />
+                      <span class="rw-mono" :title="row.name">{{ row.name }}</span>
+                    </div>
+                  </td>
+                  <td class="rw-mono num">{{ fileSize(row.size) }}</td>
+                  <td class="rw-mono">{{ formatDate(row.timeModified) }}</td>
+                  <td class="act">
+                    <div class="rw-row-acts">
+                      <button
+                        v-if="isPreviewable(row.name)"
+                        type="button"
+                        class="rw-btn rw-btn-xs"
+                        :disabled="contextLocked"
+                        @click="preview(row)"
+                      >
+                        <i class="i-mdi-eye-outline" aria-hidden="true" />
+                        <span>{{ t('storageManagement.preview') }}</span>
+                      </button>
+                      <a
+                        class="rw-btn rw-btn-xs"
+                        :href="busy ? undefined : downloadUrl(row)"
+                        :download="row.name.split('/').pop() || row.name"
+                        @click="busy && $event.preventDefault()"
+                      >
+                        <i class="i-mdi-download" aria-hidden="true" />
+                        <span>{{ t('storageManagement.download') }}</span>
+                      </a>
+                      <button
+                        type="button"
+                        class="rw-btn rw-btn-xs rw-btn-pine-outline"
+                        :disabled="contextLocked"
+                        @click="openCreateParDrawer(row.name)"
+                      >
+                        <i class="i-mdi-link-variant" aria-hidden="true" />
+                        <span>{{ isEn ? 'PAR' : '外链' }}</span>
+                      </button>
+                      <button
+                        type="button"
+                        class="rw-btn rw-btn-xs rw-btn-danger-outline"
+                        :disabled="contextLocked"
+                        @click="openObjectAction('deleteObject', row)"
+                      >
+                        <i class="i-mdi-trash-can-outline" aria-hidden="true" />
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="rw-pager-bar">
+            <span class="rw-muted">{{ t('storageManagement.pageHint') }} · {{ isEn ? `Page ${objects.page}` : `第 ${objects.page} 页` }}</span>
+            <div class="rw-pager-nav">
+              <button
+                type="button"
+                class="rw-pager-btn"
+                :disabled="busy || objects.loading || objects.page <= 1"
+                @click="loadObjects(objects.page - 1)"
+              >
+                <i class="i-mdi-chevron-left" aria-hidden="true" />
+                <span>{{ t('redwood.prevPage') }}</span>
+              </button>
+              <span class="rw-pager-page rw-mono">{{ objects.page }}</span>
+              <button
+                type="button"
+                class="rw-pager-btn"
+                :disabled="busy || objects.loading || !objects.next"
+                @click="loadObjects(objects.page + 1)"
+              >
+                <span>{{ t('redwood.nextPage') }}</span>
+                <i class="i-mdi-chevron-right" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
         </div>
 
-        <div v-else-if="!visibleObjects.length" class="rw-sub-empty rw-sub-empty-col rw-empty-lg">
-          <i class="i-mdi-file-outline rw-empty-ic" aria-hidden="true" />
-          <span>{{ t('storageManagement.emptyObjects') }}</span>
-          <button type="button" class="rw-btn rw-btn-xs rw-btn-primary" :disabled="contextLocked" @click="uploadOpen = true">
-            <i class="i-mdi-upload" aria-hidden="true" />
-            <span>{{ t('storageManagement.upload') }}</span>
-          </button>
-        </div>
+        <!-- Tab 2: Pre-Authenticated Requests (PAR) -->
+        <div v-else-if="activeTab === 'pars'" class="rw-tab-panel" v-loading="parLoading">
+          <div class="rw-par-info-bar">
+            <i class="i-mdi-information-outline" aria-hidden="true" />
+            <span>{{ isEn
+              ? 'Pre-Authenticated Requests grant timed direct HTTP read/write access to objects or the entire bucket without exposing API keys.'
+              : '预认证请求 (PAR) 可在不暴露 API 密钥的前提下，为单个文件或整个存储桶生成带过期时间的直连下载 / curl 上传外链，支持随时吊销。' }}</span>
+          </div>
 
-        <div v-else class="rw-table-wrap">
-          <table class="rw-data-table">
-            <thead>
-              <tr>
-                <th scope="col">{{ t('storageManagement.name') }}</th>
-                <th scope="col" class="num">{{ t('storageManagement.size') }}</th>
-                <th scope="col">{{ t('storageManagement.modified') }}</th>
-                <th scope="col" class="act">{{ t('storageManagement.actions') }}</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="row in visibleObjects" :key="row.name">
-                <td>
-                  <div class="rw-obj-name">
-                    <i :class="fileIcon(row.name)" aria-hidden="true" />
-                    <span class="rw-mono" :title="row.name">{{ row.name }}</span>
-                  </div>
-                </td>
-                <td class="rw-mono num">{{ fileSize(row.size) }}</td>
-                <td class="rw-mono">{{ formatDate(row.timeModified) }}</td>
-                <td class="act">
-                  <div class="rw-row-acts">
-                    <button
-                      v-if="isPreviewable(row.name)"
-                      type="button"
-                      class="rw-btn rw-btn-xs"
-                      :disabled="contextLocked"
-                      @click="preview(row)"
-                    >
-                      <i class="i-mdi-eye-outline" aria-hidden="true" />
-                      <span>{{ t('storageManagement.preview') }}</span>
-                    </button>
-                    <a
-                      class="rw-btn rw-btn-xs"
-                      :href="busy ? undefined : downloadUrl(row)"
-                      :download="row.name.split('/').pop() || row.name"
-                      @click="busy && $event.preventDefault()"
-                    >
-                      <i class="i-mdi-download" aria-hidden="true" />
-                      <span>{{ t('storageManagement.download') }}</span>
-                    </a>
-                    <button
-                      type="button"
-                      class="rw-btn rw-btn-xs rw-btn-pine-outline"
-                      :disabled="contextLocked"
-                      @click="openObjectAction('share', row)"
-                    >
-                      <i class="i-mdi-link-variant" aria-hidden="true" />
-                      <span>{{ t('storageManagement.share') }}</span>
-                    </button>
+          <PageErrorNotice v-if="parError" class="rw-pane-err">
+            <span>{{ parError }}</span>
+            <GhostBtn :disabled="parLoading" @click="loadPars">{{ t('storageManagement.retry') }}</GhostBtn>
+          </PageErrorNotice>
+
+          <div v-if="!parLoading && !parItems.length" class="rw-sub-empty rw-sub-empty-col rw-empty-lg">
+            <i class="i-mdi-link-variant-off rw-empty-ic" aria-hidden="true" />
+            <span>{{ isEn ? 'No Pre-Authenticated Requests in this bucket yet.' : '当前存储桶暂无预认证请求 (PAR)' }}</span>
+            <button type="button" class="rw-btn rw-btn-xs rw-btn-primary" @click="openCreateParDrawer()">
+              <i class="i-mdi-link-plus" aria-hidden="true" />
+              <span>{{ isEn ? 'Create PAR' : '创建 PAR 外链' }}</span>
+            </button>
+          </div>
+
+          <div v-else class="rw-table-wrap">
+            <table class="rw-data-table">
+              <thead>
+                <tr>
+                  <th scope="col">{{ isEn ? 'Name / ID' : '名称 / ID' }}</th>
+                  <th scope="col">{{ isEn ? 'Access Scope' : '权限模式' }}</th>
+                  <th scope="col">{{ isEn ? 'Target / Prefix' : '作用对象 / 前缀' }}</th>
+                  <th scope="col">{{ isEn ? 'Status / Expires' : '状态 / 过期时间' }}</th>
+                  <th scope="col" class="act">{{ t('storageManagement.actions') }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="par in parItems" :key="par.id">
+                  <td>
+                    <div class="rw-par-name-cell">
+                      <span class="rw-par-name">{{ par.name || '—' }}</span>
+                      <RedwoodCopyValue :value="par.id" compact :head="10" :tail="6" />
+                    </div>
+                  </td>
+                  <td>
+                    <div class="rw-par-scope-cell">
+                      <span class="rw-pill">{{ parAccessLabel(par.accessType) }}</span>
+                      <span v-if="par.bucketListingAction === 'ListObjects'" class="rw-pill ok">
+                        {{ isEn ? 'ListObjects' : '允许列举' }}
+                      </span>
+                    </div>
+                  </td>
+                  <td class="rw-mono">
+                    <span v-if="par.objectName" :title="par.objectName">{{ par.objectName }}</span>
+                    <span v-else class="rw-muted">{{ isEn ? 'Entire Bucket' : '整个存储桶' }}</span>
+                  </td>
+                  <td>
+                    <div class="rw-par-status-cell">
+                      <span class="rw-pill" :class="par.expired ? 'neutral' : 'ok'">
+                        {{ par.expired ? (isEn ? 'Expired' : '已过期') : (isEn ? 'Active' : '生效中') }}
+                      </span>
+                      <span class="rw-mono rw-muted">{{ formatDate(par.timeExpires) }}</span>
+                    </div>
+                  </td>
+                  <td class="act">
                     <button
                       type="button"
                       class="rw-btn rw-btn-xs rw-btn-danger-outline"
-                      :disabled="contextLocked"
-                      @click="openObjectAction('deleteObject', row)"
+                      :disabled="parRevokingId === par.id"
+                      @click="revokePar(par)"
                     >
-                      <i class="i-mdi-trash-can-outline" aria-hidden="true" />
+                      <i class="i-mdi-link-off" aria-hidden="true" />
+                      <span>{{ isEn ? 'Revoke' : '吊销' }}</span>
                     </button>
-                  </div>
-                </td>
-              </tr>
-            </tbody>
-          </table>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </div>
 
-        <div v-if="selectedBucket" class="rw-pager-bar">
-          <span class="rw-muted">{{ t('storageManagement.pageHint') }} · {{ isEn ? `Page ${objects.page}` : `第 ${objects.page} 页` }}</span>
-          <div class="rw-pager-nav">
-            <button
-              type="button"
-              class="rw-pager-btn"
-              :disabled="busy || objects.loading || objects.page <= 1"
-              @click="loadObjects(objects.page - 1)"
-            >
-              <i class="i-mdi-chevron-left" aria-hidden="true" />
-              <span>{{ t('redwood.prevPage') }}</span>
-            </button>
-            <span class="rw-pager-page rw-mono">{{ objects.page }}</span>
-            <button
-              type="button"
-              class="rw-pager-btn"
-              :disabled="busy || objects.loading || !objects.next"
-              @click="loadObjects(objects.page + 1)"
-            >
-              <span>{{ t('redwood.nextPage') }}</span>
-              <i class="i-mdi-chevron-right" aria-hidden="true" />
-            </button>
+        <!-- Tab 3: Bucket Settings & Quota -->
+        <div v-else class="rw-tab-panel rw-settings-panel" v-loading="bucketDetailLoading">
+          <PageErrorNotice v-if="bucketDetailError" class="rw-pane-err">
+            <span>{{ bucketDetailError }}</span>
+            <GhostBtn :disabled="bucketDetailLoading" @click="loadBucketDetails">{{ t('storageManagement.retry') }}</GhostBtn>
+          </PageErrorNotice>
+
+          <div v-if="bucketDetail" class="rw-settings-grid">
+            <div class="rw-settings-card">
+              <div class="rw-settings-head">
+                <h4>{{ isEn ? 'Storage Usage & Free Tier Reference' : '存储桶容量与免费额度参考' }}</h4>
+                <span class="rw-pill ok">Always Free · 20 GiB</span>
+              </div>
+              <div class="rw-quota-bar-wrap">
+                <div class="rw-quota-meta">
+                  <span>{{ isEn ? 'Current Bucket Size' : '当前桶近似占用' }}</span>
+                  <strong class="rw-mono">{{ fileSize(bucketDetail.approximateSize) }} / 20 GiB ({{ bucketUsagePercent }}%)</strong>
+                </div>
+                <div class="rw-quota-track">
+                  <div class="rw-quota-fill" :style="{ width: `${bucketUsagePercent}%` }" />
+                </div>
+              </div>
+              <dl class="rw-kv-list">
+                <div>
+                  <dt>{{ isEn ? 'Approximate Objects' : '近似对象总数' }}</dt>
+                  <dd class="rw-mono">{{ bucketDetail.approximateCount ?? '—' }}</dd>
+                </div>
+                <div>
+                  <dt>{{ isEn ? 'Storage Tier' : '存储层' }}</dt>
+                  <dd class="rw-mono">{{ bucketDetail.storageTier }}</dd>
+                </div>
+                <div>
+                  <dt>{{ isEn ? 'Created At' : '创建时间' }}</dt>
+                  <dd class="rw-mono">{{ formatDate(bucketDetail.timeCreated) }}</dd>
+                </div>
+                <div v-if="bucketDetail.id">
+                  <dt>Bucket OCID</dt>
+                  <dd><RedwoodCopyValue :value="bucketDetail.id" compact /></dd>
+                </div>
+              </dl>
+            </div>
+
+            <div class="rw-settings-card">
+              <div class="rw-settings-head">
+                <h4>{{ isEn ? 'Visibility & Protection Policies' : '访问权限与存储策略' }}</h4>
+              </div>
+              <div class="rw-settings-form">
+                <div class="rw-field">
+                  <label>{{ isEn ? 'Public Visibility' : '公共访问权限 (Visibility)' }}</label>
+                  <el-select v-model="bucketForm.publicAccessType" :disabled="bucketSaving" style="width: 100%">
+                    <el-option v-for="value in accessTypes" :key="value" :value="value" :label="accessLabel(value)" />
+                  </el-select>
+                  <span class="rw-field-hint">{{ isEn ? 'Private buckets can still share individual files via timed PAR links.' : '私有桶同样可以通过上方 PAR 功能按需生成带有效期的直连外链。' }}</span>
+                </div>
+
+                <div class="rw-field">
+                  <label>{{ isEn ? 'Object Versioning' : '对象版本控制 (Versioning)' }}</label>
+                  <el-select v-model="bucketForm.versioning" :disabled="bucketSaving" clearable :placeholder="bucketDetail.versioning" style="width: 100%">
+                    <el-option value="Enabled" :label="isEn ? 'Enabled (keep previous versions)' : '启用 (Enabled · 保留历史版本防误删)'" />
+                    <el-option value="Suspended" :label="isEn ? 'Suspended (stop creating new versions)' : '暂停 (Suspended · 不再生成新版本)'" />
+                  </el-select>
+                </div>
+
+                <div class="rw-field">
+                  <label>{{ isEn ? 'Auto-Tiering' : '自动分层 (Auto-Tiering)' }}</label>
+                  <el-select v-model="bucketForm.autoTiering" :disabled="bucketSaving" style="width: 100%">
+                    <el-option value="Disabled" :label="isEn ? 'Disabled (Standard only)' : '关闭 (Disabled · 仅标准存储)'" />
+                    <el-option value="InfrequentAccess" :label="isEn ? 'Infrequent Access (auto optimize cold objects)' : '自动转为低频访问 (InfrequentAccess)'" />
+                  </el-select>
+                </div>
+
+                <div class="rw-settings-actions">
+                  <button type="button" class="rw-btn rw-btn-sm rw-btn-primary" :disabled="bucketSaving" @click="saveBucketSettings">
+                    <i class="i-mdi-content-save-outline" aria-hidden="true" />
+                    <span>{{ bucketSaving ? (isEn ? 'Saving…' : '保存中…') : (isEn ? 'Save Changes' : '保存属性配置') }}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </section>
@@ -730,6 +1254,140 @@ onBeforeUnmount(() => {
 
     <StorageUploadDialog v-model="uploadOpen" :context="context" @busy="uploadBusy = $event" @changed="afterUploadChanged" />
     <StoragePreviewDialog v-model="previewOpen" :target="previewTarget" :size="previewSize" />
+
+    <!-- Right Slide-Over Drawer: Create Pre-Authenticated Request (PAR) -->
+    <el-drawer
+      v-model="parDrawerOpen"
+      direction="rtl"
+      size="520px"
+      append-to-body
+      :title="isEn ? 'Create Pre-Authenticated Request (PAR)' : '创建预认证请求 (PAR 外链)'"
+      :close-on-click-modal="!parCreating"
+    >
+      <div class="rw-par-drawer">
+        <div v-if="selectedBucket" class="rw-dialog-context rw-mono">
+          <strong>{{ selectedBucket.name }}</strong>
+          <span>{{ selectedBucket.namespace }}</span>
+        </div>
+
+        <!-- Created Result Panel -->
+        <div v-if="parCreatedResult" class="rw-par-created-box">
+          <div class="rw-par-created-warn">
+            <i class="i-mdi-alert-circle-outline" aria-hidden="true" />
+            <span>{{ isEn
+              ? 'This full PAR URL is shown ONLY ONCE. Copy and save it now — it cannot be retrieved later.'
+              : '该完整预认证外链仅在此处展示一次，关闭后云端无法再次查看，请立即复制保存。' }}</span>
+          </div>
+
+          <div class="rw-field">
+            <label>{{ isEn ? 'Pre-Authenticated Request URL' : '预认证直连外链 (PAR URL)' }}</label>
+            <el-input :model-value="parCreatedResult.fullUrl" type="textarea" :rows="3" readonly />
+            <div class="rw-par-copy-row">
+              <button type="button" class="rw-btn rw-btn-xs rw-btn-primary" @click="copyPlainText(parCreatedResult.fullUrl)">
+                <i class="i-mdi-content-copy" aria-hidden="true" />
+                <span>{{ isEn ? 'Copy URL' : '复制外链' }}</span>
+              </button>
+              <span class="rw-muted rw-mono">{{ isEn ? 'Expires:' : '到期：' }} {{ formatDate(parCreatedResult.timeExpires) }}</span>
+            </div>
+          </div>
+
+          <div v-if="createdParCurlSnippet" class="rw-field">
+            <label>{{ isEn ? 'Quick curl Command' : '快捷 curl 命令示例' }}</label>
+            <pre class="rw-code-block rw-mono">{{ createdParCurlSnippet }}</pre>
+            <div class="rw-par-copy-row">
+              <button type="button" class="rw-btn rw-btn-xs" @click="copyPlainText(createdParCurlSnippet)">
+                <i class="i-mdi-console" aria-hidden="true" />
+                <span>{{ isEn ? 'Copy curl' : '复制 curl 命令' }}</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="rw-drawer-foot">
+            <button type="button" class="rw-btn rw-btn-sm" @click="parCreatedResult = null">
+              {{ isEn ? 'Create Another' : '继续创建' }}
+            </button>
+            <button type="button" class="rw-btn rw-btn-sm rw-btn-primary" @click="parDrawerOpen = false">
+              {{ isEn ? 'Done' : '完成' }}
+            </button>
+          </div>
+        </div>
+
+        <!-- Create Form -->
+        <form v-else class="rw-settings-form" @submit.prevent="submitCreatePar">
+          <div class="rw-field">
+            <label>{{ isEn ? 'Name (optional)' : '名称（可选）' }}</label>
+            <el-input
+              v-model="parForm.name"
+              :disabled="parCreating"
+              :placeholder="isEn ? 'Auto-generated if left blank' : '留空则自动生成，如 PAR-AnyObjectRead-...'"
+            />
+          </div>
+
+          <div class="rw-field">
+            <label>{{ isEn ? 'Access Type' : '权限范围与模式' }}</label>
+            <el-select v-model="parForm.accessType" :disabled="parCreating" style="width: 100%">
+              <el-option
+                v-for="opt in parAccessOptions"
+                :key="opt.value"
+                :value="opt.value"
+                :label="isEn ? `${opt.en} (${opt.value})` : `${opt.zh} (${opt.value})`"
+              />
+            </el-select>
+            <span class="rw-field-hint">
+              {{ parAccessOptions.find(o => o.value === parForm.accessType)?.[isEn ? 'descEn' : 'descZh'] }}
+            </span>
+          </div>
+
+          <div class="rw-field">
+            <label>
+              {{ isSingleObjectPar
+                ? (isEn ? 'Target Object Name *' : '目标对象名称（必填）*')
+                : (isEn ? 'Object Name Prefix (optional)' : '对象前缀过滤（可选，留空覆盖整桶）') }}
+            </label>
+            <el-input
+              v-model="parForm.objectName"
+              :disabled="parCreating"
+              :placeholder="isSingleObjectPar ? 'path/to/file.zip' : 'backups/2026/'"
+            />
+          </div>
+
+          <div v-if="!isSingleObjectPar" class="rw-field">
+            <label>{{ isEn ? 'Bucket Listing Action' : '存储桶列举权限' }}</label>
+            <el-radio-group v-model="parForm.bucketListingAction" :disabled="parCreating">
+              <el-radio value="Deny">{{ isEn ? 'Deny listing (recommended)' : '禁止列举对象列表（推荐）' }}</el-radio>
+              <el-radio value="ListObjects">{{ isEn ? 'Allow listing objects' : '允许列举对象列表' }}</el-radio>
+            </el-radio-group>
+          </div>
+
+          <div class="rw-field">
+            <label>{{ isEn ? 'Expiration' : '有效期' }}</label>
+            <el-select v-model="parForm.ttlPreset" :disabled="parCreating" style="width: 100%">
+              <el-option value="3600" :label="isEn ? '1 Hour' : '1 小时'" />
+              <el-option value="86400" :label="isEn ? '24 Hours (1 Day)' : '24 小时（1 天）'" />
+              <el-option value="604800" :label="isEn ? '7 Days' : '7 天'" />
+              <el-option value="2592000" :label="isEn ? '30 Days' : '30 天'" />
+              <el-option value="31536000" :label="isEn ? '1 Year' : '1 年'" />
+              <el-option value="custom" :label="isEn ? 'Custom Date & Time' : '自定义过期时间'" />
+            </el-select>
+          </div>
+
+          <div v-if="parForm.ttlPreset === 'custom'" class="rw-field">
+            <label>{{ isEn ? 'Custom Expiration (Local Time)' : '自定义过期时间' }}</label>
+            <input v-model="parForm.customExpires" type="datetime-local" class="rw-datetime-input" :disabled="parCreating" />
+          </div>
+
+          <div class="rw-drawer-foot">
+            <button type="button" class="rw-btn rw-btn-sm" :disabled="parCreating" @click="parDrawerOpen = false">
+              {{ t('storageManagement.cancel') }}
+            </button>
+            <button type="submit" class="rw-btn rw-btn-sm rw-btn-primary" :disabled="parCreating">
+              <i class="i-mdi-link-plus" aria-hidden="true" />
+              <span>{{ parCreating ? (isEn ? 'Creating…' : '创建中…') : (isEn ? 'Create PAR' : '立即生成外链') }}</span>
+            </button>
+          </div>
+        </form>
+      </div>
+    </el-drawer>
 
     <el-dialog
       :model-value="!!action"
@@ -956,9 +1614,80 @@ onBeforeUnmount(() => {
 .rw-dialog-warn { margin: 0; font-size: 12.5px; color: #b45309; line-height: 1.5; }
 .rw-dialog-err { margin: 0; font-size: 12.5px; color: #c43625; }
 
+.rw-sto-tabs {
+  display: flex; align-items: center; gap: 4px; padding: 0 16px;
+  border-bottom: 1px solid var(--rw-border); background: var(--rw-surface); overflow-x: auto;
+}
+.rw-sto-tab {
+  display: inline-flex; align-items: center; gap: 6px; padding: 10px 12px;
+  border: 0; border-bottom: 2px solid transparent; background: transparent;
+  color: var(--rw-text-2); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap;
+  transition: color 140ms ease, border-color 140ms ease;
+}
+.rw-sto-tab:hover { color: var(--rw-text); }
+.rw-sto-tab.active { color: var(--rw-pine); border-bottom-color: var(--rw-pine); }
+.rw-tab-cnt {
+  padding: 0 6px; border-radius: 999px; font-size: 11px; line-height: 18px;
+  background: var(--rw-banner); color: var(--rw-text-2); border: 1px solid var(--rw-border);
+}
+.rw-sto-tab.active .rw-tab-cnt { background: var(--rw-pine-bg); color: var(--rw-pine); border-color: var(--rw-pine-border); }
+
+.rw-tab-panel { display: flex; flex-direction: column; flex: 1; min-height: 320px; position: relative; }
+.rw-par-info-bar {
+  display: flex; align-items: flex-start; gap: 8px; padding: 10px 16px;
+  border-bottom: 1px solid var(--rw-divider); background: var(--rw-banner); font-size: 12.5px; color: var(--rw-text-2); line-height: 1.5;
+}
+.rw-par-info-bar > i { font-size: 16px; color: var(--rw-pine); margin-top: 1px; flex: none; }
+.rw-par-name-cell { display: flex; flex-direction: column; gap: 3px; }
+.rw-par-name { font-weight: 600; color: var(--rw-text); font-size: 13px; }
+.rw-par-scope-cell { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.rw-par-status-cell { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; }
+
+.rw-settings-panel { padding: 16px; }
+.rw-settings-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.rw-settings-card {
+  border: 1px solid var(--rw-border); border-radius: 6px; background: var(--rw-surface);
+  padding: 16px; display: flex; flex-direction: column; gap: 14px;
+}
+.rw-settings-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.rw-settings-head h4 { margin: 0; font-size: 14px; font-weight: 600; color: var(--rw-text); }
+.rw-quota-bar-wrap { display: flex; flex-direction: column; gap: 6px; }
+.rw-quota-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px; color: var(--rw-text-2); }
+.rw-quota-track { height: 8px; border-radius: 4px; background: var(--rw-banner); border: 1px solid var(--rw-border); overflow: hidden; }
+.rw-quota-fill { height: 100%; background: var(--rw-pine); transition: width 240ms ease; }
+.rw-kv-list { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.rw-kv-list > div { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 8px; border-top: 1px solid var(--rw-divider); }
+.rw-kv-list dt { font-size: 12.5px; color: var(--rw-text-muted); }
+.rw-kv-list dd { margin: 0; font-size: 13px; color: var(--rw-text); text-align: right; }
+
+.rw-settings-form { display: flex; flex-direction: column; gap: 14px; }
+.rw-field { display: flex; flex-direction: column; gap: 6px; }
+.rw-field label { font-size: 12.5px; font-weight: 600; color: var(--rw-text); }
+.rw-field-hint { font-size: 12px; color: var(--rw-text-muted); line-height: 1.5; }
+.rw-settings-actions { display: flex; justify-content: flex-end; padding-top: 4px; }
+
+.rw-par-drawer { display: flex; flex-direction: column; gap: 16px; }
+.rw-par-created-box { display: flex; flex-direction: column; gap: 14px; }
+.rw-par-created-warn {
+  display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; border-radius: 4px;
+  border: 1px solid rgba(180, 83, 9, 0.35); background: rgba(180, 83, 9, 0.08); color: #b45309; font-size: 12.5px; line-height: 1.5;
+}
+.rw-par-created-warn > i { font-size: 17px; flex: none; margin-top: 1px; }
+.rw-par-copy-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: 12px; }
+.rw-code-block {
+  margin: 0; padding: 10px 12px; border-radius: 4px; border: 1px solid var(--rw-border);
+  background: var(--rw-banner); color: var(--rw-text); font-size: 12px; overflow-x: auto; white-space: pre-wrap; word-break: break-all;
+}
+.rw-datetime-input {
+  height: 32px; padding: 0 10px; border: 1px solid var(--rw-border); border-radius: 4px;
+  background: var(--rw-surface); color: var(--rw-text); font: inherit; font-size: 13px;
+}
+.rw-drawer-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding-top: 8px; border-top: 1px solid var(--rw-divider); }
+
 @media (max-width: 1100px) {
   .rw-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .rw-storage-split { grid-template-columns: 1fr; }
+  .rw-settings-grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 640px) {
   .rw-kpi-grid { grid-template-columns: 1fr; }

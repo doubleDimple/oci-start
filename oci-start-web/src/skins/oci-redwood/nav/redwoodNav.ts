@@ -76,6 +76,7 @@ export const TENANT_TAB_ITEMS: RedwoodNavItem[] = [
   { id: 'tab-credits', href: '/redwood/billing/credits', labelKey: 'redwood.nav.tenantCredits', icon: 'i-mdi-gift-outline', scopedTenantQuery: true, requiresTenant: true },
   { id: 'tab-network', href: '/redwood/network', labelKey: 'redwood.nav.tenantNetwork', icon: 'i-mdi-lan', scopedTenantQuery: true, requiresTenant: true },
   { id: 'tab-block-storage', href: '/redwood/block-storage', labelKey: 'redwood.nav.blockStorage', icon: 'i-mdi-harddisk', scopedTenantQuery: true, requiresTenant: true },
+  { id: 'tab-container-registry', href: '/redwood/container-registry', labelKey: 'redwood.nav.containerRegistry', icon: 'i-mdi-docker', scopedTenantQuery: true, requiresTenant: true },
   { id: 'tab-iam', href: '/tenants/users', labelKey: 'redwood.nav.tenantIam', icon: 'i-mdi-account-key-outline', scopedTenantQuery: true, requiresTenant: true },
   { id: 'tab-subs', href: '/tenants/regionSubList', labelKey: 'redwood.nav.tenantSubs', icon: 'i-mdi-earth', scopedTenantQuery: true, requiresTenant: true },
   { id: 'tab-traffic', href: '/monitor/homePage', labelKey: 'redwood.nav.tenantTraffic', icon: 'i-mdi-chart-bar', scopedTenantQuery: true, requiresTenant: true },
@@ -100,6 +101,7 @@ export const TENANT_SCOPED_PATHS = new Set<string>([
   '/redwood/billing/credits',
   '/redwood/network',
   '/redwood/block-storage',
+  '/redwood/container-registry',
   '/redwood/announcements',
   '/tenants/users',
   '/tenants/regionSubList',
@@ -149,6 +151,7 @@ export const SINGLE_ACCOUNT_GROUPS: RedwoodNavGroup[] = [
     items: [
       { id: 'sa-block-storage', href: '/redwood/block-storage', labelKey: 'redwood.nav.blockStorage', icon: 'i-mdi-harddisk', scopedTenantQuery: true, requiresTenant: true },
       { id: 'sa-storage', href: '/oci/storage/page', labelKey: 'redwood.nav.storageBuckets', icon: 'i-mdi-database-outline', scopedTenantQuery: true },
+      { id: 'sa-container-registry', href: '/redwood/container-registry', labelKey: 'redwood.nav.containerRegistry', icon: 'i-mdi-docker', scopedTenantQuery: true, requiresTenant: true },
       { id: 'sa-email', href: '/email/management', labelKey: 'redwood.nav.emailService', icon: 'i-mdi-email-outline', scopedTenantQuery: true },
       { id: 'sa-ai', href: '/system/ai/models', labelKey: 'redwood.nav.aiModels', icon: 'i-mdi-brain', scopedTenantQuery: true },
     ],

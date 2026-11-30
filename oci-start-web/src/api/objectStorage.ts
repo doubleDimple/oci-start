@@ -379,3 +379,190 @@ export function storageError(cause: unknown): StorageApiError {
 export function isStorageWriteUncertain(cause: unknown): boolean {
   return storageError(cause).key !== 'invalidInput'
 }
+
+export type StorageParAccessType =
+  | 'ObjectRead'
+  | 'ObjectWrite'
+  | 'ObjectReadWrite'
+  | 'AnyObjectRead'
+  | 'AnyObjectWrite'
+  | 'AnyObjectReadWrite'
+
+export type StorageBucketListingAction = 'Deny' | 'ListObjects'
+
+export interface StorageBucketDetails {
+  id: string | null
+  name: string
+  namespace: string
+  compartmentId: string | null
+  publicAccessType: StorageAccessType | string
+  storageTier: string
+  versioning: string
+  autoTiering: string
+  approximateCount: number | null
+  approximateSize: number | null
+  objectEventsEnabled: boolean
+  isReadOnly: boolean
+  timeCreated: string | null
+  freeLimitBytes: number
+}
+
+export interface StorageParSummary {
+  id: string
+  name: string
+  objectName: string | null
+  accessType: StorageParAccessType | string
+  bucketListingAction: StorageBucketListingAction | string
+  timeCreated: string | null
+  timeExpires: string | null
+  expired: boolean
+}
+
+export interface StorageParListResult {
+  namespace: string
+  bucketName: string
+  items: StorageParSummary[]
+  totalCount: number
+  activeCount: number
+  expiredCount: number
+}
+
+export interface StorageCreateParInput extends StorageBucketContext {
+  name?: string
+  accessType: StorageParAccessType
+  objectName?: string
+  bucketListingAction?: StorageBucketListingAction
+  validitySeconds?: number
+  timeExpires?: string
+}
+
+export interface StorageCreateParResult {
+  id: string
+  name: string
+  objectName: string | null
+  accessType: StorageParAccessType | string
+  bucketListingAction: StorageBucketListingAction | string
+  accessUri: string | null
+  fullPath: string | null
+  fullUrl: string
+  timeCreated: string | null
+  timeExpires: string | null
+}
+
+export async function getStorageBucketDetails(
+  input: StorageBucketContext,
+  signal?: AbortSignal,
+): Promise<StorageBucketDetails> {
+  const ctx = bucketContext(input)
+  const body = dataObject(await tenantGet<unknown>('/oci/storage/bucket/details', { ...ctx }, { ...responseConfig, signal }))
+  return {
+    id: body.id == null ? null : text(body.id),
+    name: requiredText(body.name),
+    namespace: requiredText(body.namespace),
+    compartmentId: body.compartmentId == null ? null : text(body.compartmentId),
+    publicAccessType: text(body.publicAccessType) || 'NoPublicAccess',
+    storageTier: text(body.storageTier) || 'Standard',
+    versioning: text(body.versioning) || 'Disabled',
+    autoTiering: text(body.autoTiering) || 'Disabled',
+    approximateCount: nullableCount(body.approximateCount),
+    approximateSize: nullableCount(body.approximateSize),
+    objectEventsEnabled: Boolean(body.objectEventsEnabled),
+    isReadOnly: Boolean(body.isReadOnly),
+    timeCreated: body.timeCreated == null ? null : text(body.timeCreated),
+    freeLimitBytes: nullableCount(body.freeLimitBytes) ?? 20 * 1024 * 1024 * 1024,
+  }
+}
+
+export async function updateStorageBucket(input: StorageBucketContext & {
+  publicAccessType?: StorageAccessType
+  versioning?: 'Enabled' | 'Suspended'
+  autoTiering?: 'Disabled' | 'InfrequentAccess'
+}): Promise<StorageBucketDetails> {
+  const ctx = bucketContext(input)
+  const body = dataObject(await tenantPost<unknown>('/oci/storage/bucket/update', {
+    ...ctx,
+    publicAccessType: input.publicAccessType,
+    versioning: input.versioning,
+    autoTiering: input.autoTiering,
+  }, writeConfig))
+  return {
+    id: body.id == null ? null : text(body.id),
+    name: requiredText(body.name),
+    namespace: requiredText(body.namespace),
+    compartmentId: body.compartmentId == null ? null : text(body.compartmentId),
+    publicAccessType: text(body.publicAccessType) || 'NoPublicAccess',
+    storageTier: text(body.storageTier) || 'Standard',
+    versioning: text(body.versioning) || 'Disabled',
+    autoTiering: text(body.autoTiering) || 'Disabled',
+    approximateCount: nullableCount(body.approximateCount),
+    approximateSize: nullableCount(body.approximateSize),
+    objectEventsEnabled: Boolean(body.objectEventsEnabled),
+    isReadOnly: Boolean(body.isReadOnly),
+    timeCreated: body.timeCreated == null ? null : text(body.timeCreated),
+    freeLimitBytes: nullableCount(body.freeLimitBytes) ?? 20 * 1024 * 1024 * 1024,
+  }
+}
+
+export async function listStoragePars(
+  input: StorageBucketContext & { objectNamePrefix?: string },
+  signal?: AbortSignal,
+): Promise<StorageParListResult> {
+  const ctx = bucketContext(input)
+  const body = dataObject(await tenantGet<unknown>('/oci/storage/par/list', {
+    ...ctx,
+    objectNamePrefix: input.objectNamePrefix || undefined,
+  }, { ...responseConfig, signal }))
+  if (!Array.isArray(body.items)) return invalidResponse()
+  const items: StorageParSummary[] = body.items.map(item => {
+    if (!object(item)) return invalidResponse()
+    return {
+      id: requiredText(item.id),
+      name: text(item.name),
+      objectName: item.objectName == null ? null : text(item.objectName),
+      accessType: text(item.accessType),
+      bucketListingAction: text(item.bucketListingAction) || 'Deny',
+      timeCreated: item.timeCreated == null ? null : text(item.timeCreated),
+      timeExpires: item.timeExpires == null ? null : text(item.timeExpires),
+      expired: Boolean(item.expired),
+    }
+  })
+  return {
+    namespace: text(body.namespace) || ctx.namespace,
+    bucketName: text(body.bucketName) || ctx.bucketName,
+    items,
+    totalCount: nullableCount(body.totalCount) ?? items.length,
+    activeCount: nullableCount(body.activeCount) ?? items.filter(i => !i.expired).length,
+    expiredCount: nullableCount(body.expiredCount) ?? items.filter(i => i.expired).length,
+  }
+}
+
+export async function createStoragePar(input: StorageCreateParInput): Promise<StorageCreateParResult> {
+  const ctx = bucketContext(input)
+  const body = dataObject(await tenantPost<unknown>('/oci/storage/par/create', {
+    ...ctx,
+    name: input.name?.trim() || undefined,
+    accessType: input.accessType,
+    objectName: input.objectName?.trim() || undefined,
+    bucketListingAction: input.bucketListingAction || undefined,
+    validitySeconds: input.validitySeconds,
+    timeExpires: input.timeExpires || undefined,
+  }, writeConfig))
+  return {
+    id: requiredText(body.id),
+    name: text(body.name),
+    objectName: body.objectName == null ? null : text(body.objectName),
+    accessType: text(body.accessType),
+    bucketListingAction: text(body.bucketListingAction) || 'Deny',
+    accessUri: body.accessUri == null ? null : text(body.accessUri),
+    fullPath: body.fullPath == null ? null : text(body.fullPath),
+    fullUrl: requiredText(body.fullUrl),
+    timeCreated: body.timeCreated == null ? null : text(body.timeCreated),
+    timeExpires: body.timeExpires == null ? null : text(body.timeExpires),
+  }
+}
+
+export async function deleteStoragePar(input: StorageBucketContext & { parId: string }): Promise<void> {
+  const ctx = bucketContext(input)
+  const parId = inputText(input.parId)
+  accepted(await tenantPost<unknown>('/oci/storage/par/delete', { ...ctx, parId }, writeConfig))
+}
