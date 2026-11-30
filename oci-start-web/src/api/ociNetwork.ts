@@ -318,3 +318,29 @@ export async function mutateOciNatGateway(payload: {
   const res = await tenantPost<ApiEnvelope<unknown>>('/api/oci/network/nat-gateway/action', payload, { timeout: 45000 })
   unwrap(res, 'Failed to update NAT gateway')
 }
+
+export async function createOciReservedPublicIp(payload: {
+  tenantId: string
+  compartmentId?: string
+  displayName?: string
+  privateIpId?: string
+}): Promise<OciPublicIpItem> {
+  const res = await tenantPost<ApiEnvelope<OciPublicIpItem>>('/api/oci/network/public-ip/create', payload, { timeout: 45000 })
+  return unwrap(res, 'Failed to create reserved public IP')
+}
+
+export async function updateOciReservedPublicIp(payload: {
+  tenantId: string
+  publicIpId: string
+  displayName?: string
+  privateIpId?: string
+  unassign?: boolean
+}): Promise<OciPublicIpItem> {
+  const res = await tenantPost<ApiEnvelope<OciPublicIpItem>>('/api/oci/network/public-ip/update', payload, { timeout: 45000 })
+  return unwrap(res, 'Failed to update reserved public IP')
+}
+
+export async function deleteOciReservedPublicIp(tenantId: string, publicIpId: string): Promise<void> {
+  const res = await tenantPost<ApiEnvelope<unknown>>('/api/oci/network/public-ip/delete', { tenantId, publicIpId }, { timeout: 45000 })
+  unwrap(res, 'Failed to delete reserved public IP')
+}

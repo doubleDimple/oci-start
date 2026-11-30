@@ -3,7 +3,9 @@ package com.doubledimple.ociserver.service;
 import com.doubledimple.dao.entity.Tenant;
 import com.doubledimple.dao.repository.TenantRepository;
 import com.doubledimple.ocicommon.param.ApiResponse;
+import com.doubledimple.ociserver.pojo.request.CreateOciUserApiKeyRequest;
 import com.doubledimple.ociserver.pojo.request.DeleteOciUserApiKeyRequest;
+import com.doubledimple.ociserver.pojo.response.CreateOciUserApiKeyResp;
 import com.doubledimple.ociserver.pojo.response.OciUserApiKeyResp;
 import com.doubledimple.ociserver.service.permissions.OciPermissionDeniedException;
 import com.doubledimple.ociserver.service.permissions.OciPermissions;
@@ -13,9 +15,11 @@ import com.oracle.bmc.identity.model.RegionSubscription;
 import com.oracle.bmc.identity.requests.DeleteApiKeyRequest;
 import com.oracle.bmc.identity.requests.ListApiKeysRequest;
 import com.oracle.bmc.identity.requests.ListRegionSubscriptionsRequest;
+import com.oracle.bmc.identity.requests.UploadApiKeyRequest;
 import com.oracle.bmc.identity.responses.DeleteApiKeyResponse;
 import com.oracle.bmc.identity.responses.ListApiKeysResponse;
 import com.oracle.bmc.identity.responses.ListRegionSubscriptionsResponse;
+import com.oracle.bmc.identity.responses.UploadApiKeyResponse;
 import com.oracle.bmc.model.BmcException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -254,5 +258,115 @@ class OciUserApiKeyServiceTest {
 
         assertFalse(response.isSuccess());
         assertTrue(response.getMessage().contains("403"));
+    }
+
+    @Test
+    void createUserApiKeyGeneratesRsaKeyPairAndUploadsPublicKeyInHomeRegion() throws Exception {
+        Tenant tenant = createTenant(false, null);
+        when(tenantRepository.findById(42L)).thenReturn(Optional.of(tenant));
+        when(identityClient.listApiKeys(any(ListApiKeysRequest.class)))
+                .thenReturn(ListApiKeysResponse.builder().items(Collections.emptyList()).build());
+        when(identityClient.uploadApiKey(any(UploadApiKeyRequest.class)))
+                .thenReturn(UploadApiKeyResponse.builder()
+                        .apiKey(ApiKey.builder()
+                                .keyId(TENANCY_OCID + "/" + PANEL_USER_OCID + "/" + EXTRA_FP)
+                                .fingerprint(EXTRA_FP)
+                                .lifecycleState(ApiKey.LifecycleState.Active)
+                                .timeCreated(new Date())
+                                .build())
+                        .build());
+
+        CreateOciUserApiKeyRequest req = new CreateOciUserApiKeyRequest();
+        req.setTenantId("42");
+        req.setUserId(PANEL_USER_OCID);
+
+        ApiResponse resp = service.createUserApiKey(req);
+
+        assertTrue(resp.isSuccess());
+        CreateOciUserApiKeyResp data = (CreateOciUserApiKeyResp) resp.getData();
+        assertNotNull(data);
+        assertTrue(data.isGenerated());
+        assertEquals(EXTRA_FP, data.getFingerprint());
+        assertNotNull(data.getPrivateKeyPem());
+        assertTrue(data.getPrivateKeyPem().startsWith("-----BEGIN PRIVATE KEY-----"));
+        assertTrue(data.getPublicKeyPem().startsWith("-----BEGIN PUBLIC KEY-----"));
+        assertTrue(data.getOciConfigSnippet().contains("fingerprint=" + EXTRA_FP));
+        assertTrue(data.getOciConfigSnippet().contains("tenancy=" + TENANCY_OCID));
+
+        verify(identityClient).setRegion("us-phoenix-1");
+        ArgumentCaptor<UploadApiKeyRequest> captor = ArgumentCaptor.forClass(UploadApiKeyRequest.class);
+        verify(identityClient).uploadApiKey(captor.capture());
+        assertEquals(PANEL_USER_OCID, captor.getValue().getUserId());
+        assertTrue(captor.getValue().getCreateApiKeyDetails().getKey().startsWith("-----BEGIN PUBLIC KEY-----"));
+        verify(identityClient).close();
+    }
+
+    @Test
+    void createUserApiKeyUploadsSuppliedPublicKeyWithoutReturningPrivateKey() {
+        Tenant tenant = createTenant(false, null);
+        when(tenantRepository.findById(42L)).thenReturn(Optional.of(tenant));
+        when(identityClient.listApiKeys(any(ListApiKeysRequest.class)))
+                .thenReturn(ListApiKeysResponse.builder().items(Collections.emptyList()).build());
+        when(identityClient.uploadApiKey(any(UploadApiKeyRequest.class)))
+                .thenReturn(UploadApiKeyResponse.builder()
+                        .apiKey(ApiKey.builder()
+                                .keyId("k-new")
+                                .fingerprint(EXTRA_FP)
+                                .lifecycleState(ApiKey.LifecycleState.Active)
+                                .build())
+                        .build());
+
+        CreateOciUserApiKeyRequest req = new CreateOciUserApiKeyRequest();
+        req.setTenantId("42");
+        req.setUserId(PANEL_USER_OCID);
+        req.setPublicKeyPem("-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8A\n-----END PUBLIC KEY-----");
+
+        ApiResponse resp = service.createUserApiKey(req);
+
+        assertTrue(resp.isSuccess());
+        CreateOciUserApiKeyResp data = (CreateOciUserApiKeyResp) resp.getData();
+        assertNotNull(data);
+        assertFalse(data.isGenerated());
+        assertNull(data.getPrivateKeyPem());
+    }
+
+    @Test
+    void createUserApiKeyBlocksWhenThreeKeysExistAndRejectsPrivateKeyUpload() {
+        Tenant tenant = createTenant(false, null);
+        when(tenantRepository.findById(42L)).thenReturn(Optional.of(tenant));
+
+        // 1. Reject accidentally pasted private key before touching OCI
+        CreateOciUserApiKeyRequest privReq = new CreateOciUserApiKeyRequest();
+        privReq.setTenantId("42");
+        privReq.setUserId(PANEL_USER_OCID);
+        privReq.setPublicKeyPem("-----BEGIN PRIVATE KEY-----\nsecret\n-----END PRIVATE KEY-----");
+        ApiResponse privResp = service.createUserApiKey(privReq);
+        assertFalse(privResp.isSuccess());
+        verifyNoInteractions(identityClient);
+
+        // 2. Reject when 3 keys already exist
+        ApiKey dummy = ApiKey.builder().fingerprint(EXTRA_FP).lifecycleState(ApiKey.LifecycleState.Active).build();
+        when(identityClient.listApiKeys(any(ListApiKeysRequest.class)))
+                .thenReturn(ListApiKeysResponse.builder().items(Arrays.asList(dummy, dummy, dummy)).build());
+        CreateOciUserApiKeyRequest maxReq = new CreateOciUserApiKeyRequest();
+        maxReq.setTenantId("42");
+        maxReq.setUserId(PANEL_USER_OCID);
+        ApiResponse maxResp = service.createUserApiKey(maxReq);
+        assertFalse(maxResp.isSuccess());
+        assertTrue(maxResp.getMessage().contains("3"));
+        verify(identityClient, never()).uploadApiKey(any());
+    }
+
+    @Test
+    void managedTenantCannotCreateApiKeys() {
+        Tenant tenant = createTenant(true, "[\"BASIC_READ\",\"USER_READ\"]");
+        when(tenantRepository.findById(42L)).thenReturn(Optional.of(tenant));
+
+        CreateOciUserApiKeyRequest req = new CreateOciUserApiKeyRequest();
+        req.setTenantId("42");
+        req.setUserId(PANEL_USER_OCID);
+
+        assertThrows(OciPermissionDeniedException.class, () -> service.createUserApiKey(req));
+        verifyNoInteractions(identityClient);
     }
 }

@@ -176,7 +176,7 @@ onBeforeUnmount(() => { disposed = true; generation++; controller?.abort() })
       </div>
     </form>
 
-    <div class="cost-body">
+    <div v-loading="busy" :element-loading-text="t('ociCost.loading')" class="cost-body">
       <div class="query-context"><span v-if="validTenant">{{ t('ociCost.tenant', { id: tenantId }) }}</span><span v-if="rangeLabel">{{ rangeLabel }}</span><span>{{ t('ociCost.dailyUsd') }}</span></div>
       <PageErrorNotice v-if="error">{{ error }}</PageErrorNotice>
       <dl class="cost-metrics" :aria-busy="busy">

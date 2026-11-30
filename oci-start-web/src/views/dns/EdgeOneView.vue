@@ -135,7 +135,7 @@ onBeforeRouteUpdate(() => !credentialsBusy.value)
     <PageErrorNotice v-if="readProblem"><span>{{ problemText(readProblem) }} {{ readProblem.detail }} <span v-if="loaded">{{ t('edgeoneDns.retained') }}</span></span></PageErrorNotice>
     <div v-if="requiresReview && !operation" class="edgeone-notice is-warning" role="alert"><span>{{ t('edgeoneDns.writeUnknown') }} <span v-if="reviewZone">{{ t('edgeoneDns.reviewTarget', { name: reviewZone.name, mode: t(`edgeoneDns.${reviewMode}`) }) }}</span> {{ t('edgeoneDns.recheckHint') }}</span><GhostBtn :loading="loading" :disabled="contextLocked || !selectedZone" @click="refresh"><i class="i-mdi-refresh" aria-hidden="true" />{{ t('edgeoneDns.recheck') }}</GhostBtn><GhostBtn :disabled="!reviewReady || contextLocked" @click="acknowledgeReview"><i class="i-mdi-check" aria-hidden="true" />{{ t('edgeoneDns.reviewed') }}</GhostBtn></div>
 
-    <div class="edgeone-body" :aria-busy="loading || zonesLoading">
+    <div v-loading="loading || zonesLoading" :element-loading-text="t('pageLoading.loading')" class="edgeone-body" :aria-busy="loading || zonesLoading">
       <div class="edgeone-table-wrap">
         <MobileRecordList v-if="compact" drilldown :list-id="`edgeone-${zoneId}-${mode}`" :record-keys="records.map(record => record.id)" :loading="loading">
           <MobileRecordCard v-for="record in records" :key="record.id" :record-key="record.id" :summary-title="text(record.name)" :summary-meta="text(record.content)" :summary-status="mode === 'dns' ? text(record.type) : status(record.status)">

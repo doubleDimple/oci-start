@@ -67,12 +67,16 @@ test('security onboarding tracks all 4 hardening steps including ipWhitelist', a
   const defaultLayout = await readFile(new URL('../src/layouts/DefaultLayout.vue', import.meta.url), 'utf8')
 
   assert.match(composable, /TOTAL_SECURITY_ONBOARDING_STEPS\s*=\s*4/)
+  assert.match(composable, /SECURITY_ONBOARDING_MUTE_KEY/)
+  assert.match(composable, /setSecurityOnboardingMuted/)
   assert.match(composable, /fetchIpWhitelistSummary/)
   assert.match(composable, /ipWhitelistEnabled/)
 
   assert.match(modal, /id:\s*'ipWhitelist'/)
   assert.match(modal, /order:\s*'04'/)
   assert.match(modal, /\/system\/settings\?section=ipWhitelist/)
+  assert.match(modal, /dontRemindChecked/)
+  assert.match(modal, /<dialog\b/)
 
   assert.match(settingsView, /SecurityIpWhitelistPanel/)
   assert.match(settingsView, /id:\s*'ipWhitelist'/)

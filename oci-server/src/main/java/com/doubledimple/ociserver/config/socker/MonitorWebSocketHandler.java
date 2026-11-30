@@ -1,8 +1,10 @@
 package com.doubledimple.ociserver.config.socker;
 
 import com.doubledimple.ocicommon.param.monitor.MonitorReportDTO;
+import com.doubledimple.ociserver.config.socket.WebSocketSessionGuard;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
@@ -24,12 +26,18 @@ import java.util.concurrent.ConcurrentHashMap;
 @Component
 public class MonitorWebSocketHandler extends TextWebSocketHandler {
 
+    @Autowired(required = false)
+    private WebSocketSessionGuard sessionGuard;
+
     private final Map<String, WebSocketSession> sessions = new ConcurrentHashMap<>();
 
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     @Override
     public void afterConnectionEstablished(WebSocketSession session) throws Exception {
+        if (sessionGuard != null && !sessionGuard.registerAndVerify(session)) {
+            return;
+        }
         String sessionId = session.getId();
         sessions.put(sessionId, session);
 
@@ -40,6 +48,10 @@ public class MonitorWebSocketHandler extends TextWebSocketHandler {
 
     @Override
     protected void handleTextMessage(WebSocketSession session, TextMessage message) throws Exception {
+        if (sessionGuard != null && !sessionGuard.verifyActive(session)) {
+            sessions.remove(session.getId());
+            return;
+        }
         String payload = message.getPayload();
         if ("ping".equalsIgnoreCase(payload) || payload.contains("ping")) {
             sendMessage(session, "pong", "pong");
@@ -48,6 +60,10 @@ public class MonitorWebSocketHandler extends TextWebSocketHandler {
 
     @Override
     public void handleTransportError(WebSocketSession session, Throwable exception) throws Exception {
+        if (sessionGuard != null) {
+            sessionGuard.unregister(session);
+        }
+        sessions.remove(session.getId());
         log.error("WebSocket传输错误: sessionId={}", session.getId(), exception);
         if (session.isOpen()) {
             session.close();
@@ -56,6 +72,9 @@ public class MonitorWebSocketHandler extends TextWebSocketHandler {
 
     @Override
     public void afterConnectionClosed(WebSocketSession session, CloseStatus status) throws Exception {
+        if (sessionGuard != null) {
+            sessionGuard.unregister(session);
+        }
         String sessionId = session.getId();
         sessions.remove(sessionId);
         log.debug("监控面板连接关闭: sessionId={}, closeStatus={}", sessionId, status);
@@ -76,6 +95,10 @@ public class MonitorWebSocketHandler extends TextWebSocketHandler {
             String jsonMessage = objectMapper.writeValueAsString(reportDto);
             TextMessage message = new TextMessage(jsonMessage);
             sessions.values().forEach(session -> {
+                if (sessionGuard != null && !sessionGuard.verifyActive(session)) {
+                    sessions.remove(session.getId());
+                    return;
+                }
                 if (session.isOpen()) {
                     try {
                         // synchronized 避免高并发下多线程同时写入同一个session报错

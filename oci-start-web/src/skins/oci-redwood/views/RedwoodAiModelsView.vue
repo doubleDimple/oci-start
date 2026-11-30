@@ -437,7 +437,7 @@ onBeforeUnmount(() => {
     <!-- Split Workspace -->
     <div class="rw-ai-split">
       <!-- Left: Available Cloud Models -->
-      <section class="rw-card" :aria-busy="models.loading">
+      <section class="rw-card" :aria-busy="models.loading" v-loading="models.loading">
         <div class="rw-card-head">
           <div class="rw-head-title-wrap">
             <h3>{{ t('aiModels.available') }}</h3>

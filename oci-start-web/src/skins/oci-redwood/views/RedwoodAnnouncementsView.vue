@@ -407,7 +407,7 @@ onBeforeUnmount(() => {
       </section>
 
       <!-- Main Section Card -->
-      <section class="rw-card">
+      <section class="rw-card" v-loading="loading" :element-loading-text="t('pageLoading.loading')">
         <div class="rw-card-head rw-section-head">
           <div class="rw-subtab-bar" role="tablist">
             <button

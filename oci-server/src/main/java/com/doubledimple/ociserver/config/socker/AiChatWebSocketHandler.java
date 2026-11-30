@@ -4,10 +4,12 @@ import com.doubledimple.dao.entity.Tenant;
 import com.doubledimple.dao.repository.TenantRepository;
 import com.doubledimple.ociai.utils.OciAiChatUtils;
 import com.doubledimple.ociai.utils.OciAiClientManager;
+import com.doubledimple.ociserver.config.socket.WebSocketSessionGuard;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.oracle.bmc.model.BmcException;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.CloseStatus;
@@ -53,6 +55,9 @@ public class AiChatWebSocketHandler extends TextWebSocketHandler {
     @Resource
     private ScheduledThreadPoolExecutor delayedTaskExecutor;
 
+    @Autowired(required = false)
+    private WebSocketSessionGuard sessionGuard;
+
     // 存储所有活动的WebSocket会话
     private final Map<String, WebSocketSession> sessions = new ConcurrentHashMap<>();
 
@@ -76,6 +81,9 @@ public class AiChatWebSocketHandler extends TextWebSocketHandler {
 
     @Override
     public void afterConnectionEstablished(WebSocketSession session) throws Exception {
+        if (sessionGuard != null && !sessionGuard.registerAndVerify(session)) {
+            return;
+        }
         String sessionId = session.getId();
         sessions.put(sessionId, session);
         conversationHistory.put(sessionId, new ArrayList<>());
@@ -92,6 +100,9 @@ public class AiChatWebSocketHandler extends TextWebSocketHandler {
 
     @Override
     protected void handleTextMessage(WebSocketSession session, TextMessage message) throws Exception {
+        if (sessionGuard != null && !sessionGuard.verifyActive(session)) {
+            return;
+        }
         String sessionId = session.getId();
         String payload = message.getPayload();
 
@@ -577,6 +588,9 @@ public class AiChatWebSocketHandler extends TextWebSocketHandler {
 
     @Override
     public void afterConnectionClosed(WebSocketSession session, CloseStatus status) throws Exception {
+        if (sessionGuard != null) {
+            sessionGuard.unregister(session);
+        }
         String sessionId = session.getId();
 
         // 清理资源

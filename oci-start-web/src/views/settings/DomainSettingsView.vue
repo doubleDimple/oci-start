@@ -77,7 +77,7 @@ onBeforeUnmount(cancelDiscard)
 
     <PageErrorNotice v-if="loadProblem"><span>{{ errorText(loadProblem) }} {{ loadProblem.detail }} <span v-if="loaded">{{ t('domainProviders.retainedHint') }}</span></span></PageErrorNotice>
 
-    <div class="domain-providers-body" :aria-busy="loading">
+    <div v-loading="loading" :element-loading-text="t('domainProviders.loading')" class="domain-providers-body" :aria-busy="loading">
       <section v-for="provider in providerNames" :key="provider" class="domain-provider" :aria-labelledby="`${provider}-heading`">
         <header class="domain-provider-heading" data-page-error-anchor>
           <h2 :id="`${provider}-heading`">{{ t(`domainProviders.${provider}`) }}</h2>

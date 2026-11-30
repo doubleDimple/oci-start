@@ -192,6 +192,27 @@ public class Tenant {
     @Transient
     private String activeDays;
 
+    @Transient
+    private Integer instanceCount = 0;
+
+    @Transient
+    private Integer runningInstanceCount = 0;
+
+    @Transient
+    private Integer totalOcpus = 0;
+
+    @Transient
+    private Integer totalMemoryGb = 0;
+
+    @Transient
+    private Long totalBootVolumeGb = 0L;
+
+    @Transient
+    private Integer mysqlCount = 0;
+
+    @Transient
+    private Integer runningBootTaskCount = 0;
+
     public Tenant() {
         this.createdAt = LocalDateTime.now();
     }
@@ -501,5 +522,61 @@ public class Tenant {
 
     public void setActive(Boolean active) {
         isActive = active;
+    }
+
+    public Integer getInstanceCount() {
+        return instanceCount;
+    }
+
+    public void setInstanceCount(Integer instanceCount) {
+        this.instanceCount = instanceCount;
+    }
+
+    public Integer getRunningInstanceCount() {
+        return runningInstanceCount;
+    }
+
+    public void setRunningInstanceCount(Integer runningInstanceCount) {
+        this.runningInstanceCount = runningInstanceCount;
+    }
+
+    public Integer getTotalOcpus() {
+        return totalOcpus;
+    }
+
+    public void setTotalOcpus(Integer totalOcpus) {
+        this.totalOcpus = totalOcpus;
+    }
+
+    public Integer getTotalMemoryGb() {
+        return totalMemoryGb;
+    }
+
+    public void setTotalMemoryGb(Integer totalMemoryGb) {
+        this.totalMemoryGb = totalMemoryGb;
+    }
+
+    public Long getTotalBootVolumeGb() {
+        return totalBootVolumeGb;
+    }
+
+    public void setTotalBootVolumeGb(Long totalBootVolumeGb) {
+        this.totalBootVolumeGb = totalBootVolumeGb;
+    }
+
+    public Integer getMysqlCount() {
+        return mysqlCount;
+    }
+
+    public void setMysqlCount(Integer mysqlCount) {
+        this.mysqlCount = mysqlCount;
+    }
+
+    public Integer getRunningBootTaskCount() {
+        return runningBootTaskCount;
+    }
+
+    public void setRunningBootTaskCount(Integer runningBootTaskCount) {
+        this.runningBootTaskCount = runningBootTaskCount;
     }
 }

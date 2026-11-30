@@ -79,7 +79,7 @@ onBeforeUnmount(() => { disposed = true; clearInterval(clock) })
     <div v-if="connection === 'unsupported'" class="open-logs-notice" role="status"><i class="i-mdi-information-outline" aria-hidden="true" /><span>{{ t('openLogs.unsupportedHint') }}</span></div>
     <div v-else-if="hasStreamGap" class="open-logs-notice" role="status"><i class="i-mdi-information-outline" aria-hidden="true" /><span>{{ t('openLogs.gapHint') }}</span></div>
 
-    <div ref="body" class="open-logs-body" role="log" aria-live="off" :aria-label="t('openLogs.logArea')" :aria-busy="history.loading" tabindex="0">
+    <div ref="body" v-loading="history.loading" :element-loading-text="t('openLogs.loadingHistory')" class="open-logs-body" role="log" aria-live="off" :aria-label="t('openLogs.logArea')" :aria-busy="history.loading" tabindex="0">
       <p v-if="!rows.length" class="open-logs-empty" role="status">{{ emptyText }}</p>
       <div v-for="row in rows" :key="row.key" class="open-logs-line">
         <span class="open-logs-level" :class="row.level" :title="t(`openLogs.level.${row.level}`)"><span class="open-logs-sr-only">{{ t(`openLogs.level.${row.level}`) }}: </span></span>

@@ -83,7 +83,7 @@ const chartLabel = (name: string) => tr('chartDescription', { name, count: readi
 </script>
 
 <template>
-  <div ref="root" class="dash monitor-dashboard">
+  <div ref="root" v-loading="loading && !metrics" :element-loading-text="t('pageLoading.loading')" class="dash monitor-dashboard">
     <div class="monitor-toolbar" data-motion-enter>
       <div class="monitor-host"><span class="monitor-state" :class="liveState"><span class="live-dot" />{{ tr(liveState) }}</span><span class="host-name" :title="m.hostname">{{ m.hostname || '—' }}</span></div>
       <div class="monitor-controls">

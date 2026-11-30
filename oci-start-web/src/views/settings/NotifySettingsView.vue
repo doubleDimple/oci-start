@@ -225,7 +225,7 @@ onBeforeUnmount(() => {
           <i :class="section.icon" aria-hidden="true" /><span>{{ t(`notificationSettings.sections.${section.id}`) }}</span>
         </button>
       </nav>
-      <div class="notification-content">
+      <div v-loading="loading" :element-loading-text="t('notificationSettings.loading')" class="notification-content">
         <div ref="scrollArea" class="notification-scroll">
           <div v-if="requiresReview" class="notification-notice is-warning" role="alert">
             <p>{{ t(`notificationSettings.${unknownKey}`) }}</p>

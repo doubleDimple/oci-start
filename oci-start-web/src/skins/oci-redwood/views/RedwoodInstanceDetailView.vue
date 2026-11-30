@@ -8,6 +8,9 @@ import { getInstances, type InstanceRow } from '@/api/instances'
 import RedwoodCopyValue from '../components/RedwoodCopyValue.vue'
 import { useRedwoodScopeStore } from '../stores/useRedwoodScope'
 
+const RedwoodRunCommandPanel = defineAsyncComponent(
+  () => import('../components/RedwoodRunCommandPanel.vue'),
+)
 const InstanceOperationDialog = defineAsyncComponent(
   () => import('@/views/instances/components/InstanceOperationDialog.vue'),
 )
@@ -19,7 +22,7 @@ const InstanceReinstallDialog = defineAsyncComponent(
 )
 
 type Operation = 'start' | 'stop' | 'terminate' | 'remark' | 'name' | 'config' | 'volume' | 'vpu' | 'delete'
-type DetailTab = 'overview' | 'network' | 'storage' | 'tools'
+type DetailTab = 'overview' | 'network' | 'storage' | 'runCommand' | 'tools'
 
 const { t, locale } = useI18n()
 const route = useRoute()
@@ -70,6 +73,7 @@ const tabs = computed<{ id: DetailTab; label: string }[]>(() => [
   { id: 'overview', label: t('redwood.instanceDetail.tabOverview') },
   { id: 'network', label: t('redwood.instanceDetail.tabNetwork') },
   { id: 'storage', label: t('redwood.instanceDetail.tabStorage') },
+  { id: 'runCommand', label: t('redwood.instanceDetail.tabRunCommand') },
   { id: 'tools', label: t('redwood.instanceDetail.tabTools') },
 ])
 
@@ -148,6 +152,12 @@ function openAccountWorkspace() {
   void router.push({ path: `/redwood/tenant/${encodeURIComponent(row.value.tenantId)}`, query: { tab: 'info' } })
 }
 
+function openBlockStorage() {
+  const tid = row.value?.tenantId || (typeof route.query.tenantId === 'string' ? route.query.tenantId : scope.effectiveTenantId)
+  if (!tid) return
+  void router.push({ path: '/redwood/block-storage', query: { tenantId: String(tid), cloudType: '1' } })
+}
+
 function closeDialogs() {
   operation.value = ''
   networkAction.value = ''
@@ -171,7 +181,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="rw-inst-detail">
-    <div v-if="loading && !row" class="rw-card rw-empty-box">{{ t('pageLoading.loading') }}</div>
+    <div v-if="loading && !row" v-loading="true" :element-loading-text="t('pageLoading.loading')" class="rw-card rw-empty-box" />
 
     <div v-else-if="!row" class="rw-card rw-empty-box">
       <p>{{ t('redwood.instanceDetail.notFound') }}</p>
@@ -509,6 +519,10 @@ onBeforeUnmount(() => {
         <div class="rw-card-head">
           <h2>{{ t('redwood.instanceDetail.bootVolumeTitle') }}</h2>
           <div class="rw-head-actions">
+            <button type="button" class="rw-btn rw-btn-sm" @click="openBlockStorage">
+              <i class="i-mdi-harddisk" aria-hidden="true" />
+              <span>{{ t('redwood.nav.blockStorage') }}</span>
+            </button>
             <button v-if="canDo('volume')" type="button" class="rw-btn rw-btn-sm rw-btn-primary" @click="openOp('volume')">{{ t('instances.resize') }}</button>
             <button v-if="canDo('vpu') && row.bootVolumeId && row.bootVolumeId !== '-1'" type="button" class="rw-btn rw-btn-sm" @click="openOp('vpu')">{{ t('instances.vpu') }}</button>
           </div>
@@ -526,7 +540,14 @@ onBeforeUnmount(() => {
         </div>
       </section>
 
-      <!-- TAB 4: Reinstall & Remote Console -->
+      <!-- TAB 4: Cloud Run Command (No SSH) -->
+      <RedwoodRunCommandPanel
+        v-else-if="activeTab === 'runCommand'"
+        :instance-id="String(row.id)"
+        :instance-state="row.state"
+      />
+
+      <!-- TAB 5: Reinstall & Remote Console -->
       <section v-else class="rw-card">
         <div class="rw-card-head">
           <h2>{{ t('redwood.instanceDetail.reinstallTitle') }}</h2>
@@ -987,7 +1008,9 @@ onBeforeUnmount(() => {
 .rw-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .rw-btn-sm { height: 28px; padding: 0 10px; font-size: 12.5px; }
 .rw-btn-primary { background: var(--brand-solid); border-color: var(--brand-solid); color: var(--text-on-solid); }
+.rw-btn-primary:hover:not(:disabled) { background: var(--brand-solid-hover); border-color: var(--brand-solid-hover); color: var(--text-on-solid); }
 .rw-btn-pine { background: var(--rw-pine); border-color: var(--rw-pine); color: #ffffff; }
+.rw-btn-pine:hover:not(:disabled) { background: var(--rw-pine-hover, #005471); border-color: var(--rw-pine-hover, #005471); color: #ffffff; }
 .rw-btn-danger { color: var(--rw-danger); }
 .rw-btn-danger:hover:not(:disabled) { background: var(--rw-danger-bg); border-color: var(--rw-danger); }
 

@@ -365,7 +365,7 @@ onBeforeUnmount(() => {
           <i :class="section.icon" aria-hidden="true" /><span>{{ t(`securitySettings.sections.${section.id}`) }}</span>
         </button>
       </nav>
-      <div class="security-content">
+      <div v-loading="loading" :element-loading-text="t('securitySettings.loading')" class="security-content">
         <div ref="scrollArea" class="security-scroll">
           <div v-if="needRelogin" class="security-notice" role="status">
             <p>{{ t(`securitySettings.${mutation.outcome === 'unknown' ? 'reloginUnknown' : 'relogin'}`) }}</p>

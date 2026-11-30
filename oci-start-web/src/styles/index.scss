@@ -315,6 +315,33 @@ html:root[data-content-theme] {
 
   .el-loading-mask {
     background-color: color-mix(in srgb, var(--bg-card) 72%, transparent);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .el-loading-mask .el-loading-spinner {
+    position: static;
+    top: auto;
+    margin-top: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    width: auto;
+    max-width: min(320px, calc(100% - 32px));
+    padding: 8px 12px;
+  }
+
+  .el-loading-mask .el-loading-spinner .el-loading-text {
+    margin: 0;
+    text-align: center;
+    line-height: 1.45;
+  }
+
+  .el-loading-parent--relative {
+    min-height: min(240px, 45dvh);
   }
 }
 

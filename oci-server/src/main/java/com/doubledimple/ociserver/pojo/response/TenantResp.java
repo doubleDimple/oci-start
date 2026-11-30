@@ -25,17 +25,19 @@ public class TenantResp {
     // 从Tenant实体构造DTO
     public static TenantResp fromTenant(Tenant tenant) {
         TenantResp dto = new TenantResp();
-        String newUserName = "";
-        if (StringUtils.isNotBlank(tenant.getTenancyName())){
-            newUserName = tenant.getTenancyName();
-        }else {
-            newUserName = tenant.getUserName();
+        String displayName;
+        if (StringUtils.isNotBlank(tenant.getDefName())) {
+            displayName = tenant.getDefName();
+        } else if (StringUtils.isNotBlank(tenant.getUserName())) {
+            displayName = tenant.getUserName();
+        } else {
+            displayName = tenant.getTenancyName() != null ? tenant.getTenancyName() : "";
         }
         // 关键点：将Long型ID转为字符串
         dto.setId(tenant.getId() != null ? tenant.getId().toString() : null);
         dto.setTenantId(tenant.getTenantId());
-        dto.setUserName(newUserName);
-        dto.setTenancyName(StringUtils.isNotBlank(tenant.getTenancyName()) ? tenant.getTenancyName() : newUserName);
+        dto.setUserName(displayName);
+        dto.setTenancyName(StringUtils.isNotBlank(tenant.getTenancyName()) ? tenant.getTenancyName() : displayName);
         dto.setRegion(tenant.getRegion());
         dto.setHasChildren(tenant.getHasChildren());
         dto.setIsHomeRegion(tenant.getIsHomeRegion());

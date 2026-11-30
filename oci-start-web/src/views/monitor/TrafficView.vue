@@ -243,7 +243,7 @@ onBeforeUnmount(() => { disposed = true; ++contextVersion; ++queryVersion; conte
       <el-date-picker v-if="preset === 'custom'" v-model="customDates" type="daterange" value-format="YYYY-MM-DD" :format="locale === 'en' ? 'MMM D, YYYY' : 'YYYY-MM-DD'" :start-placeholder="t('tenantTraffic.startDate')" :end-placeholder="t('tenantTraffic.endDate')" :range-separator="t('tenantTraffic.to')" :aria-label="t('tenantTraffic.range')" :disabled="loading" class="traffic-dates" popper-class="tenant-traffic-date-picker" @change="clearValidation" />
       <div class="traffic-query-actions" data-page-error-anchor><PrimaryBtn :loading="loading" :disabled="regionsLoading || !regions.length || !tenantId" type="submit"><i class="i-mdi-magnify" aria-hidden="true" />{{ t(loading ? 'tenantTraffic.querying' : 'tenantTraffic.query') }}</PrimaryBtn></div>
     </form>
-    <div class="traffic-body">
+    <div v-loading="loading || regionsLoading" :element-loading-text="t(regionsLoading ? 'tenantTraffic.regionsLoading' : 'tenantTraffic.loading')" class="traffic-body">
       <p class="traffic-hint">{{ t('tenantTraffic.dateHint') }}</p>
       <p v-if="validationKey" class="traffic-error" role="alert">{{ t(validationKey) }}</p>
       <PageErrorNotice v-if="regionsFailure"><div><strong>{{ t('tenantTraffic.regionsFailed') }}</strong><p>{{ failureText(regionsFailure) }}</p></div><GhostBtn :disabled="regionsLoading || loading" @click="initialize">{{ t('tenantTraffic.retry') }}</GhostBtn></PageErrorNotice>

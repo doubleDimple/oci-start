@@ -163,6 +163,8 @@ test('redwood skin SCSS is strictly scoped under html[data-ui-skin] and contains
     '../src/skins/oci-redwood/views/RedwoodBillingInvoicesView.vue',
     '../src/skins/oci-redwood/views/RedwoodBillingCreditsView.vue',
     '../src/skins/oci-redwood/views/RedwoodNetworkView.vue',
+    '../src/skins/oci-redwood/views/RedwoodBlockStorageView.vue',
+    '../src/skins/oci-redwood/components/RedwoodRunCommandPanel.vue',
     '../src/skins/oci-redwood/views/RedwoodAnnouncementsView.vue',
     '../src/skins/oci-redwood/views/RedwoodStorageView.vue',
     '../src/skins/oci-redwood/views/RedwoodEmailView.vue',
@@ -183,6 +185,21 @@ test('redwood skin SCSS is strictly scoped under html[data-ui-skin] and contains
     'utf8',
   )
   assert.match(shellContent, /class="rw-unified-back"/, 'Redwood shell must render unified back button across all pages')
+  assert.match(shellContent, /delete nextQuery\.page/, 'Redwood shell must strip stale page param when switching account or region')
+
+  const scopeContent = await readFile(
+    new URL('../src/skins/oci-redwood/stores/useRedwoodScope.ts', import.meta.url),
+    'utf8',
+  )
+  assert.match(scopeContent, /activeIsValidParent && activeAccountId\.value === id[\s\S]*?selectRegion\(id\)/, 'syncFromRouteTenantId must reset activeRegionId when returning to Home Region')
+
+  const tenantsViewContent = await readFile(
+    new URL('../src/skins/oci-redwood/views/RedwoodTenantsView.vue', import.meta.url),
+    'utf8',
+  )
+  assert.match(tenantsViewContent, /scope\.activeAccountId/, 'RedwoodTenantsView must react to topbar selected account')
+  assert.match(tenantsViewContent, /fetchScopedTenantRow/, 'RedwoodTenantsView must filter list to scoped tenant when selected')
+  assert.match(tenantsViewContent, /clearTenantScope/, 'RedwoodTenantsView must allow clearing tenant scope back to fleet list')
 })
 
 test('redwood navigation routes tenancy workspace tabs and instance detail paths cleanly', async () => {
@@ -206,6 +223,7 @@ test('redwood navigation routes tenancy workspace tabs and instance detail paths
   assert.equal(mod.isTenantTabPath('/redwood/billing/invoices'), true)
   assert.equal(mod.isTenantTabPath('/redwood/billing/credits'), true)
   assert.equal(mod.isTenantTabPath('/redwood/network'), true)
+  assert.equal(mod.isTenantTabPath('/redwood/block-storage'), true)
   assert.equal(mod.isTenantTabPath('/redwood/announcements'), false)
   assert.equal(mod.isTenantTabPath('/oci/list'), false)
 

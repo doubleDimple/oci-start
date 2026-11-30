@@ -311,7 +311,7 @@ onMounted(async () => {
     <div class="nginx-body">
       <NginxSetupCard v-if="showRuntimeBanner && status" :status="status" />
 
-      <div v-if="activeTab === 'sites'" class="nginx-tab-pane">
+      <div v-if="activeTab === 'sites'" v-loading="store.sitesState.value.loading" class="nginx-tab-pane">
         <div v-if="store.sitesState.value.error" class="nginx-banner-slot">
           <div class="nginx-inline-note is-error" role="alert">
             <i class="i-mdi-alert-circle-outline" aria-hidden="true" />
@@ -328,7 +328,7 @@ onMounted(async () => {
         />
       </div>
 
-      <div v-else-if="activeTab === 'certs'" class="nginx-tab-pane">
+      <div v-else-if="activeTab === 'certs'" v-loading="store.certificatesState.value.loading" class="nginx-tab-pane">
         <div v-if="store.certificatesState.value.error" class="nginx-banner-slot">
           <div class="nginx-inline-note is-error" role="alert">
             <i class="i-mdi-alert-circle-outline" aria-hidden="true" />
@@ -345,7 +345,7 @@ onMounted(async () => {
         />
       </div>
 
-      <div v-else-if="activeTab === 'streams'" class="nginx-tab-pane">
+      <div v-else-if="activeTab === 'streams'" v-loading="store.streamsState.value.loading" class="nginx-tab-pane">
         <div v-if="status?.installed && !status.streamSupported" class="nginx-banner-slot">
           <div class="nginx-inline-note is-warning" role="status">
             <i class="i-mdi-alert-outline" aria-hidden="true" />

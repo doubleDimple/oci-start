@@ -472,7 +472,7 @@ onBeforeUnmount(() => {
     <!-- Split Storage Workspace -->
     <div v-else class="rw-storage-split">
       <!-- Left: Buckets Rail -->
-      <aside class="rw-card rw-bucket-pane" :aria-busy="buckets.loading">
+      <aside class="rw-card rw-bucket-pane" :aria-busy="buckets.loading" v-loading="buckets.loading" :element-loading-text="t('storageManagement.loading')">
         <div class="rw-card-head">
           <div class="rw-head-title-wrap">
             <h3>{{ t('storageManagement.buckets') }}</h3>

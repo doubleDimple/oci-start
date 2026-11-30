@@ -297,7 +297,11 @@ export const useRedwoodScopeStore = defineStore('redwoodScope', () => {
     const activeIsValidParent = Boolean(
       activeAccountId.value && accounts.value.some(item => item.id === activeAccountId.value),
     )
-    if (activeIsValidParent && (activeRegionId.value === id || activeAccountId.value === id)) {
+    if (activeIsValidParent && activeRegionId.value === id) {
+      return
+    }
+    if (activeIsValidParent && activeAccountId.value === id) {
+      selectRegion(id)
       return
     }
 

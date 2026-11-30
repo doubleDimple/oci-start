@@ -285,7 +285,7 @@ async function loadOverviewData(id: string) {
       if (!disposed && !active.signal.aborted) instancesLoading.value = false
     })
 
-  const regPromise = getInstanceRegions(id, active.signal)
+  const regPromise = getInstanceRegions(scope.activeAccountId || id, active.signal)
     .then(list => {
       if (disposed || active.signal.aborted) return
       tenantRegions.value = list
@@ -384,9 +384,7 @@ onBeforeUnmount(() => {
       <GhostBtn @click="loadTenant">{{ t('tenant.common.retry') }}</GhostBtn>
     </PageErrorNotice>
 
-    <div v-else-if="loading && !tenant" class="rw-card rw-loading-box">
-      {{ t('pageLoading.loading') }}
-    </div>
+    <div v-else-if="loading && !tenant" v-loading="true" :element-loading-text="t('pageLoading.loading')" class="rw-card rw-loading-box" />
 
     <!-- TAB 1: Tenancy Information -->
     <template v-else-if="tenant && activeTab === 'info'">
@@ -1139,7 +1137,11 @@ a.rw-btn {
   gap: 4px;
 }
 .rw-loading-box {
+  min-height: 260px;
   padding: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   text-align: center;
   color: var(--rw-text-muted);
 }
@@ -1340,16 +1342,26 @@ a.rw-btn {
   border-color: var(--brand-solid);
   color: var(--text-on-solid);
 }
+.rw-btn-primary:hover:not(:disabled) {
+  background: var(--brand-solid-hover);
+  border-color: var(--brand-solid-hover);
+  color: var(--text-on-solid);
+}
 .rw-btn-danger {
   color: var(--rw-danger);
 }
-.rw-btn-danger:hover {
+.rw-btn-danger:hover:not(:disabled) {
   background: var(--rw-danger-bg);
   border-color: var(--rw-danger);
 }
 .rw-btn-danger-solid {
   background: var(--rw-danger);
   border-color: var(--rw-danger);
+  color: #ffffff;
+}
+.rw-btn-danger-solid:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--rw-danger) 86%, #000000);
+  border-color: color-mix(in srgb, var(--rw-danger) 86%, #000000);
   color: #ffffff;
 }
 .rw-edit-form {

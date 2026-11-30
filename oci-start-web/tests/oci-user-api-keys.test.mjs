@@ -15,9 +15,11 @@ const i18nPath = resolve(
 const workspaceSource = readFileSync(workspacePath, 'utf8')
 const i18nSource = readFileSync(i18nPath, 'utf8')
 
-test('identity workspace wires OCI user API key list and revoke endpoints', () => {
+test('identity workspace wires OCI user API key list, create, and revoke endpoints', () => {
   assert.match(workspaceSource, /tenantGet\(['"]\/tenants\/oracle-users\/api-keys['"]/)
+  assert.match(workspaceSource, /tenantPost\(['"]\/tenants\/oracle-users\/api-keys\/create['"]/)
   assert.match(workspaceSource, /tenantPost\(['"]\/tenants\/oracle-users\/api-keys\/delete['"]/)
+  assert.match(workspaceSource, /downloadCreatedPrivateKey/)
   assert.match(workspaceSource, /openApiKeys\(row\)/)
   assert.match(workspaceSource, /class="identity-drawer identity-apikeys-drawer"/)
 })
@@ -44,8 +46,18 @@ test('identity workspace collapses Key ID by default with copy and expand action
 })
 
 test('identity i18n defines zh and en keys for OCI API key management', () => {
-  for (const key of ['apiKeys:', 'deleteApiKey:', 'copyKeyId:', 'expandKeyId:', 'collapseKeyId:', 'fingerprint:', 'currentInUse:', 'protectedKey:', 'extraKeysWarning:', 'apiKeyDeleted:']) {
+  for (const key of ['apiKeys:', 'createApiKey:', 'deleteApiKey:', 'downloadPrivateKey:', 'copyOciConfig:', 'copyKeyId:', 'expandKeyId:', 'collapseKeyId:', 'fingerprint:', 'currentInUse:', 'protectedKey:', 'extraKeysWarning:', 'apiKeyCreated:', 'apiKeyDeleted:']) {
     const matches = i18nSource.match(new RegExp(key, 'g')) || []
     assert.ok(matches.length >= 2, `Expected zh and en entries for ${key}`)
   }
+})
+
+test('identity workspace wires S3 secret keys, auth tokens, user capabilities, and IAM policy audit', () => {
+  assert.match(workspaceSource, /tenantGet\(['"]\/tenants\/oracle-users\/credentials['"]/)
+  assert.match(workspaceSource, /tenantPost\(['"]\/tenants\/oracle-users\/secret-keys\/create['"]/)
+  assert.match(workspaceSource, /tenantPost\(['"]\/tenants\/oracle-users\/secret-keys\/delete['"]/)
+  assert.match(workspaceSource, /tenantPost\(['"]\/tenants\/oracle-users\/auth-tokens\/create['"]/)
+  assert.match(workspaceSource, /tenantPost\(['"]\/tenants\/oracle-users\/auth-tokens\/delete['"]/)
+  assert.match(workspaceSource, /tenantPost\(['"]\/tenants\/oracle-users\/capabilities['"]/)
+  assert.match(workspaceSource, /tenantGet\(['"]\/tenants\/oracle-policies['"]/)
 })

@@ -1,10 +1,12 @@
 package com.doubledimple.ociserver.config.socker;
 
+import com.doubledimple.ociserver.config.socket.WebSocketSessionGuard;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jcraft.jsch.ChannelShell;
 import com.jcraft.jsch.JSch;
 import com.jcraft.jsch.Session;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.*;
@@ -21,6 +23,9 @@ import java.util.concurrent.ConcurrentHashMap;
 @Component("sshWebSocketHandler")
 @Qualifier("sshWebSocketHandler")
 public class SshWebSocketHandler extends TextWebSocketHandler {
+
+    @Autowired(required = false)
+    private WebSocketSessionGuard sessionGuard;
 
     private final Map<String, SshConnection> connections = new ConcurrentHashMap<>();
     private final ObjectMapper objectMapper = new ObjectMapper();
@@ -44,6 +49,9 @@ public class SshWebSocketHandler extends TextWebSocketHandler {
 
     @Override
     public void afterConnectionEstablished(WebSocketSession session) {
+        if (sessionGuard != null && !sessionGuard.registerAndVerify(session)) {
+            return;
+        }
         connections.put(session.getId(), new SshConnection(session));
         log.debug("WebSocket 建立: {}", session.getId());
     }
@@ -53,6 +61,10 @@ public class SshWebSocketHandler extends TextWebSocketHandler {
     protected void handleTextMessage(WebSocketSession ws, TextMessage message) {
         SshConnection connection = connections.get(ws.getId());
         if (connection == null || !isActive(connection)) return;
+        if (sessionGuard != null && !sessionGuard.verifyActive(ws)) {
+            closeConnection(connection, WebSocketSessionGuard.UNAUTHORIZED_CLOSE, false);
+            return;
+        }
         try {
             Map<String, Object> request = objectMapper.readValue(message.getPayload(), Map.class);
             Object type = request.get("type");
@@ -243,6 +255,9 @@ public class SshWebSocketHandler extends TextWebSocketHandler {
 
     @Override
     public void afterConnectionClosed(WebSocketSession session, CloseStatus status) {
+        if (sessionGuard != null) {
+            sessionGuard.unregister(session);
+        }
         SshConnection connection = connections.get(session.getId());
         if (connection != null) closeConnection(connection, status, false);
     }

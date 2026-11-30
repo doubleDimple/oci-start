@@ -235,7 +235,7 @@ onBeforeUnmount(() => {
       <GhostBtn :disabled="!reviewReady || !reviewChecked" @click="acknowledgeReview">{{ t('apiTokens.finishReview') }}</GhostBtn>
     </div>
 
-    <div class="api-tokens-scroll" :aria-busy="loading">
+    <div v-loading="loading" :element-loading-text="t('apiTokens.loading')" class="api-tokens-scroll" :aria-busy="loading">
       <div class="api-tokens-hero">
         <div class="api-tokens-hero-lead">
           <span class="api-tokens-hero-icon" aria-hidden="true"><i class="i-mdi-key-chain-variant" /></span>

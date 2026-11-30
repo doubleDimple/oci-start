@@ -54,7 +54,8 @@ public class OciPermissionAspect {
         rule("BootVolumeServiceImpl", "handleShrink", "instance", 0, "", "VOLUME_MANAGE");
         rule("TenantServiceImpl", "listUsers,getPageUsers", "tenant", 0, "", "USER_READ");
         rule("OciUserApiKeyService", "listUserApiKeys", "tenant", 0, "", "USER_READ");
-        rule("OciUserApiKeyService", "deleteUserApiKey", "tenant", 0, "tenantId", "USER_READ");
+        rule("OciUserApiKeyService", "createUserApiKey,deleteUserApiKey", "tenant", 0, "tenantId", "USER_READ");
+        rule("OciUserCredentialsService", "getUserCredentialsSummary,createCustomerSecretKey,deleteCustomerSecretKey,createAuthToken,deleteAuthToken,updateUserCapabilities,listPoliciesAudit", "tenant", 0, "", "USER_READ");
         rule("TenantServiceImpl", "createUser", "tenant", 0, "", "USER_CREATE");
         rule("TenantServiceImpl", "deleteUser", "tenant", 0, "tenantId", "USER_DELETE");
         rule("TenantServiceImpl", "resetPassword", "tenant", 0, "tenantId", "USER_PASSWORD_RESET");
@@ -70,6 +71,15 @@ public class OciPermissionAspect {
         rule("TenantServiceImpl", "findGroups", "tenant", 0, "", "USER_READ");
         rule("TenantServiceImpl", "deleteBootVolume", "tenant", 0, "", "BOOT_VOLUME_DELETE");
         rule("TenantServiceImpl", "updateBootVolumeVpus", "tenant", 1, "tenantId", "VOLUME_MANAGE");
+        rule("OciBlockStorageService", "getOverview", "tenant", 0, "", "BASIC_READ");
+        rule("OciBlockStorageService",
+                "createBlockVolume,updateBlockVolume,deleteBlockVolume,attachBlockVolume,detachBlockVolume,"
+                        + "createVolumeBackup,deleteVolumeBackup,copyVolumeBackup,updateBootVolume,"
+                        + "createBootVolumeBackup,deleteBootVolumeBackup,copyBootVolumeBackup",
+                "tenant", 0, "", "VOLUME_MANAGE");
+        rule("OciBlockStorageService", "deleteBootVolume", "tenant", 0, "", "BOOT_VOLUME_DELETE");
+        rule("OciRunCommandService", "listExecutions,getExecution", "instance", 0, "", "BASIC_READ");
+        rule("OciRunCommandService", "createCommand,cancelCommand", "instance", 0, "", "INSTANCE_REINSTALL");
         rule("CloudBusinessServiceImpl", "queryDailyCost", "tenant", 0, "tenantId", "COST_READ");
         rule("OciBillingService", "getPaymentsAndInvoices,listInvoiceLines,downloadInvoicePdf,getMyCredits", "tenant", 0, "", "COST_READ");
         rule("OciAnnouncementService", "listAnnouncements,getAnnouncementDetail,acknowledgeAnnouncement", "tenant", 0, "", "BASIC_READ");

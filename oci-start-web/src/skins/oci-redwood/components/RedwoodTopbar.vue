@@ -172,7 +172,7 @@ async function toggleRegionPopover() {
   closeAllPopovers(next ? 'region' : undefined)
   regionPopOpen.value = next
   if (next && scope.activeAccountId) {
-    void scope.loadRegions(scope.activeAccountId)
+    void scope.loadRegions(scope.activeAccountId, true)
     await nextTick()
     regionSearchEl.value?.focus()
   }
@@ -493,7 +493,7 @@ onBeforeUnmount(() => {
                   </button>
                 </template>
 
-                <div v-if="scope.regionsLoadingId === scope.activeAccountId" class="rw-dropdown-state">
+                <div v-if="scope.regionsLoadingId === scope.activeAccountId && !scope.activeAccountRegions.length" class="rw-dropdown-state">
                   {{ t('redwood.regionLoading') }}
                 </div>
                 <div v-else-if="scope.regionsError" class="rw-dropdown-state">

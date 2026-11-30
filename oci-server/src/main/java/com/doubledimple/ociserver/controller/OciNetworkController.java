@@ -190,6 +190,51 @@ public class OciNetworkController extends BaseController {
         }
     }
 
+    @PostMapping("/public-ip/create")
+    public ApiResponse createReservedPublicIp(@RequestBody Map<String, Object> body) {
+        try {
+            return ApiResponse.success(ociNetworkService.createReservedPublicIp(
+                    readLong(body, "tenantId"),
+                    readStr(body, "compartmentId"),
+                    readStr(body, "displayName"),
+                    readStr(body, "privateIpId")
+            ));
+        } catch (Exception e) {
+            log.warn("创建保留公网 IP 失败: {}", e.getMessage());
+            return ApiResponse.error(safeMessage(e, "创建保留公网 IP 失败"));
+        }
+    }
+
+    @PostMapping("/public-ip/update")
+    public ApiResponse updateReservedPublicIp(@RequestBody Map<String, Object> body) {
+        try {
+            return ApiResponse.success(ociNetworkService.updateReservedPublicIp(
+                    readLong(body, "tenantId"),
+                    readStr(body, "publicIpId"),
+                    readStr(body, "displayName"),
+                    readStr(body, "privateIpId"),
+                    readBool(body, "unassign", false)
+            ));
+        } catch (Exception e) {
+            log.warn("更新保留公网 IP 失败: {}", e.getMessage());
+            return ApiResponse.error(safeMessage(e, "更新保留公网 IP 失败"));
+        }
+    }
+
+    @PostMapping("/public-ip/delete")
+    public ApiResponse deleteReservedPublicIp(@RequestBody Map<String, Object> body) {
+        try {
+            ociNetworkService.deleteReservedPublicIp(
+                    readLong(body, "tenantId"),
+                    readStr(body, "publicIpId")
+            );
+            return ApiResponse.success("已释放保留公网 IP");
+        } catch (Exception e) {
+            log.warn("释放保留公网 IP 失败: {}", e.getMessage());
+            return ApiResponse.error(safeMessage(e, "释放保留公网 IP 失败"));
+        }
+    }
+
     private static Long readLong(Map<String, Object> body, String key) {
         if (body == null || body.get(key) == null) return null;
         String val = String.valueOf(body.get(key)).trim();

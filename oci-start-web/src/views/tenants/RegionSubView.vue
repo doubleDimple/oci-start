@@ -372,7 +372,7 @@ onBeforeUnmount(cancelRequests)
         <GhostBtn :loading="loading[activeTab]" @click="loadSource(activeTab)">{{ t('tenantSubscription.retry') }}</GhostBtn>
       </PageErrorNotice>
 
-      <div id="subscription-panel" class="table-stage" role="tabpanel" :aria-labelledby="`subscription-tab-${activeTab}`" :aria-busy="loading[activeTab]" tabindex="0">
+      <div id="subscription-panel" v-loading="loading[activeTab]" :element-loading-text="t('pageLoading.loading')" class="table-stage" role="tabpanel" :aria-labelledby="`subscription-tab-${activeTab}`" :aria-busy="loading[activeTab]" tabindex="0">
         <div v-if="loading[activeTab]" class="refresh-track" aria-hidden="true"><span /></div>
         <div ref="scrollArea" class="table-scroll">
           <div v-if="!tenantId" class="tenant-empty">

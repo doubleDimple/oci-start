@@ -95,7 +95,7 @@ const updated = computed(() => overview.value ? new Date(overview.value.generate
 </script>
 
 <template>
-  <div ref="root" class="monitor-dashboard business-dashboard" :aria-busy="loading">
+  <div ref="root" v-loading="loading && !overview" :element-loading-text="tr('loading')" class="monitor-dashboard business-dashboard" :aria-busy="loading">
     <div class="monitor-toolbar" data-motion-enter>
       <div class="business-scope"><span class="oci-badge"><i class="i-mdi-cloud-outline" aria-hidden="true" />{{ tr('scope') }}</span><span class="business-sync" :class="{ failed }" role="status"><span class="live-dot" />{{ tr(failed ? 'stale' : loading ? 'loading' : 'synced') }}</span></div>
       <div class="monitor-controls business-controls"><div class="time-window" role="group" :aria-label="tr('period')"><button v-for="period in ([7, 30] as const)" :key="period" type="button" :aria-pressed="days === period" @click="days = period">{{ tr('days', { days: period }) }}</button></div><button type="button" class="monitor-icon-button" :disabled="loading" :aria-label="tr('refresh')" :title="tr('refresh')" @click="refresh()"><i class="i-mdi-refresh" :class="{ refreshing: loading }" aria-hidden="true" /></button></div>

@@ -9,10 +9,12 @@ import PagePagination from '@/components/PagePagination.vue'
 import PrimaryBtn from '@/components/PrimaryBtn.vue'
 import GhostBtn from '@/components/GhostBtn.vue'
 import { accountActiveDays, describeTenantAccount } from '@/utils/tenantAccount'
+import { loadTenantPermissionContext } from '@/utils/tenantPermissions'
 import { tenantError, tenantGet, tenantPost, type TenantRow } from '@/api/tenant'
 import { getInstanceRegions, instanceError, type InstanceTenant } from '@/api/instances'
 import {
   REDWOOD_PAGE_SIZE,
+  accountDisplayName,
   paginateFive,
   splitAccountRegions,
   useRedwoodScopeStore,
@@ -74,6 +76,17 @@ const pages = computed(() => Math.max(1, Math.ceil(total.value / size.value)))
 const editOpen = computed(() => action.value === 'name' || action.value === 'cost')
 const operationOpen = computed(() => ['proxy', 'import', 'export', 'batchCheck'].includes(action.value))
 const resourceOpen = computed(() => action.value === 'detail')
+const scopedAccountId = computed(() => scope.activeAccountId || '')
+const scopedAccountLabel = computed(() => {
+  if (!scopedAccountId.value) return ''
+  const direct = accountDisplayName(scope.activeAccount)
+  if (direct) return direct
+  const cached = scope.tenantDetailCache[scopedAccountId.value]
+  if (cached?.defName || cached?.tenancyName || cached?.userName) {
+    return String(cached.defName || cached.tenancyName || cached.userName)
+  }
+  return `#${scopedAccountId.value}`
+})
 
 const extraDrawerSplit = computed(() => {
   const row = extraDrawerTenant.value
@@ -167,6 +180,57 @@ function proxyTitle(row: TenantRow): string {
       : t('tenant.proxy.configure')
 }
 
+function normalizeTenantRow(item: Record<string, any>): TenantRow {
+  const normalized: TenantRow = { ...item, id: String(item.idStr ?? item.id) }
+  scope.cacheTenantRow(normalized)
+  return normalized
+}
+
+async function fetchScopedTenantRow(activeId: string, signal: AbortSignal): Promise<TenantRow | null> {
+  if (!scope.accountsLoaded) {
+    await scope.loadAccounts()
+  }
+  const activeAcc = scope.accounts.find(item => item.id === activeId) || scope.activeAccount
+  const cached = scope.tenantDetailCache[activeId]
+  const lookupKeywords = [
+    activeAcc?.tenancyName,
+    activeAcc?.userName,
+    cached?.tenancyName,
+    cached?.defName,
+  ].filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+
+  const uniqueKeywords = Array.from(new Set(lookupKeywords))
+  for (const kw of uniqueKeywords) {
+    const res = await tenantGet<{ content?: Record<string, any>[] }>(
+      '/tenants/list/json',
+      { cloudType: 1, page: 0, size: 50, keyword: kw },
+      { signal },
+    )
+    const hit = (res?.content || []).find(item => String(item.idStr ?? item.id) === activeId)
+    if (hit) return normalizeTenantRow(hit)
+  }
+
+  const fallbackList = await tenantGet<{ content?: Record<string, any>[] }>(
+    '/tenants/list/json',
+    { cloudType: 1, page: 0, size: 100 },
+    { signal },
+  )
+  const fallbackHit = (fallbackList?.content || []).find(item => String(item.idStr ?? item.id) === activeId)
+  if (fallbackHit) return normalizeTenantRow(fallbackHit)
+
+  try {
+    const context = await loadTenantPermissionContext(activeId, signal)
+    return normalizeTenantRow({
+      ...(cached || {}),
+      ...(activeAcc ? { userName: activeAcc.userName, tenancyName: activeAcc.tenancyName, region: activeAcc.region } : {}),
+      ...context,
+      id: String(context.id || activeId),
+    })
+  } catch {
+    return cached || null
+  }
+}
+
 async function load() {
   const current = ++requestId
   listController?.abort()
@@ -174,6 +238,23 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
+    const activeId = scopedAccountId.value
+    if (activeId) {
+      const matched = await fetchScopedTenantRow(activeId, listController.signal)
+      if (current !== requestId || disposed) return
+      const q = submittedKeyword.value.trim().toLowerCase()
+      const passesSearch = !q || !matched || [
+        matched.defName,
+        matched.userName,
+        matched.tenancyName,
+        matched.region,
+        matched.regionEn,
+      ].some(val => String(val || '').toLowerCase().includes(q))
+      rows.value = matched && passesSearch ? [matched] : []
+      total.value = rows.value.length
+      loaded.value = true
+      return
+    }
     const result = await tenantGet<{ content: Record<string, any>[]; totalElements: number }>(
       '/tenants/list/json',
       {
@@ -190,11 +271,7 @@ async function load() {
       return
     }
     total.value = Number(result.totalElements || 0)
-    rows.value = result.content.map(item => {
-      const normalized: TenantRow = { ...item, id: String(item.idStr ?? item.id) }
-      scope.cacheTenantRow(normalized)
-      return normalized
-    })
+    rows.value = result.content.map(normalizeTenantRow)
     loaded.value = true
   } catch (cause) {
     if (current === requestId && !disposed && !isCancel(cause)) {
@@ -203,6 +280,10 @@ async function load() {
   } finally {
     if (current === requestId && !disposed) loading.value = false
   }
+}
+
+function clearTenantScope() {
+  scope.selectFleet()
 }
 
 function handleSearchInput(event: Event) {
@@ -389,6 +470,14 @@ function handleChanged() {
   void scope.loadAccounts(true)
 }
 
+watch(
+  () => scope.activeAccountId,
+  () => {
+    page.value = 0
+    void load()
+  },
+)
+
 onMounted(() => {
   void load()
 })
@@ -415,6 +504,14 @@ onBeforeUnmount(() => {
           @input="handleSearchInput"
         />
       </form>
+
+      <div v-if="scopedAccountId" class="rw-scope-pill">
+        <span class="rw-scope-pill-dot" aria-hidden="true" />
+        <span class="rw-scope-pill-text">{{ t('redwood.tenants.scopedBanner', { name: scopedAccountLabel }) }}</span>
+        <button type="button" class="rw-scope-pill-clear" @click="clearTenantScope">
+          {{ t('redwood.tenants.showAllTenants') }}
+        </button>
+      </div>
 
       <div class="rw-toolbar-spacer" />
 
@@ -469,7 +566,7 @@ onBeforeUnmount(() => {
       </PageErrorNotice>
     </div>
 
-    <div class="rw-table-wrap">
+    <div class="rw-table-wrap" v-loading="loading" :element-loading-text="t('tenant.list.loading')">
       <table class="rw-table">
         <thead>
           <tr>
@@ -801,6 +898,49 @@ onBeforeUnmount(() => {
 }
 .rw-toolbar-spacer {
   flex: 1;
+}
+
+.rw-scope-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--rw-pine, #0f766e) 32%, var(--rw-border));
+  background: color-mix(in srgb, var(--rw-pine, #0f766e) 8%, var(--rw-surface));
+  font-size: 12.5px;
+  color: var(--rw-text);
+}
+
+.rw-scope-pill-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--rw-pine, #0f766e);
+  flex-shrink: 0;
+}
+
+.rw-scope-pill-text {
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.rw-scope-pill-clear {
+  border: 0;
+  background: transparent;
+  padding: 2px 4px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--rw-pine, #0f766e);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.rw-scope-pill-clear:hover,
+.rw-scope-pill-clear:focus-visible {
+  text-decoration: underline;
 }
 
 .rw-btn {

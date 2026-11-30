@@ -467,15 +467,13 @@ html[data-ui-skin='oci-redwood'] {
     }
     .host-uptime {
       border-radius: 4px !important;
-      border: 1px solid var(--rw-pine-border);
-      border-left: 3px solid var(--rw-pine);
-      background: var(--rw-pine-bg);
+      border: 1px solid var(--rw-border);
+      background: var(--rw-banner);
     }
     .business-attention {
       border-radius: 4px !important;
       border: 1px solid var(--rw-border);
-      border-left: 3px solid var(--rw-warn);
-      background: var(--rw-warn-bg);
+      background: var(--rw-banner);
     }
   }
 
@@ -644,7 +642,7 @@ html[data-ui-skin='oci-redwood'] {
   .tenant-audit-page .tenant-audit-error,
   .subscription-page .operation-notice {
     border-radius: 4px !important;
-    border-left: 3px solid currentColor;
+    border: 1px solid var(--rw-border) !important;
   }
 
   /* =========================================================================
@@ -778,10 +776,10 @@ html[data-ui-skin='oci-redwood'] {
     }
     .open-logs-notice {
       background: var(--rw-surface-subtle);
-      border-left: 3px solid var(--rw-pine);
+      border: 1px solid var(--rw-border);
     }
     .open-logs-notice.error {
-      border-left-color: var(--rw-danger);
+      border-color: var(--rw-border-strong);
     }
     .open-logs-text {
       font-family: var(--mono);
@@ -826,6 +824,210 @@ html[data-ui-skin='oci-redwood'] {
 
   .tenant-audit-page .tenant-audit-card > .footer {
     background: var(--rw-banner);
+  }
+
+  /* =========================================================================
+     5. PLATFORM OPS, SETTINGS, DNS, VPS, NGINX, LOGS & TOOLS UNIFICATION
+        (Ensures every non-dedicated page shares crisp Redwood surfaces,
+         4px/6px geometry, neutral 1px borders, Pine accents & clean loading)
+     ========================================================================= */
+  .vps-page,
+  .metrics-page,
+  .cloudflare-page,
+  .edgeone-page,
+  .domain-providers-page,
+  .nginx-page,
+  .system-logs-page,
+  .security-settings,
+  .ip-bans-page,
+  .vpn-proxies,
+  .notification-settings,
+  .memos-page,
+  .mfa-page,
+  .migration-page,
+  .api-tokens-page,
+  .api-docs-page {
+    border-radius: 6px !important;
+    border: 1px solid var(--rw-border) !important;
+    background: var(--rw-surface);
+    box-shadow: none !important;
+  }
+
+  /* Unified Redwood Banner Toolbars & Footers */
+  .vps-page .vps-toolbar,
+  .metrics-page .metrics-toolbar,
+  .cloudflare-page .cloudflare-toolbar,
+  .cloudflare-page .cloudflare-filter-bar,
+  .edgeone-page .edgeone-toolbar,
+  .edgeone-page .edgeone-filter-bar,
+  .domain-providers-page .domain-providers-toolbar,
+  .nginx-page .nginx-bar,
+  .system-logs-page .system-logs-toolbar,
+  .system-logs-page .system-logs-footer,
+  .security-settings .security-toolbar,
+  .ip-bans-page .ip-bans-toolbar,
+  .vpn-proxies .vpn-toolbar,
+  .notification-settings .notification-toolbar,
+  .memos-page .memos-toolbar,
+  .memos-page .memos-footer,
+  .mfa-page .mfa-toolbar,
+  .migration-page .migration-toolbar,
+  .api-tokens-page .api-tokens-toolbar,
+  .api-docs-page .api-docs-toolbar {
+    background: var(--rw-banner) !important;
+    border-color: var(--rw-border) !important;
+  }
+
+  .vps-page .vps-statusbar,
+  .system-logs-page .system-logs-meta {
+    background: var(--rw-surface-subtle) !important;
+    border-color: var(--rw-border) !important;
+  }
+
+  /* Unified Redwood Table Headers & Row Hovers Across All Native Tables */
+  .vps-page .vps-table th,
+  .metrics-page .metrics-table th,
+  .cloudflare-page .cloudflare-table th,
+  .edgeone-page .edgeone-table th,
+  .ip-bans-page .ip-bans-table th,
+  .vpn-proxies .vpn-table th,
+  .vpn-proxies .vpn-results-table th,
+  .memos-page .memos-table th,
+  .mfa-page .mfa-table th,
+  .mfa-page .mfa-preview-table th,
+  .nginx-page table th {
+    background: var(--rw-surface-subtle) !important;
+    color: var(--rw-text-2) !important;
+    font-size: 12.5px !important;
+    font-weight: 700 !important;
+    border-bottom: 1px solid var(--rw-border) !important;
+  }
+
+  .vps-page .vps-table td,
+  .metrics-page .metrics-table td,
+  .cloudflare-page .cloudflare-table td,
+  .edgeone-page .edgeone-table td,
+  .ip-bans-page .ip-bans-table td,
+  .vpn-proxies .vpn-table td,
+  .memos-page .memos-table td,
+  .mfa-page .mfa-table td,
+  .nginx-page table td {
+    border-bottom: 1px solid var(--rw-divider) !important;
+  }
+
+  .vps-page .vps-table tbody tr:hover > td,
+  .metrics-page .metrics-table tbody tr:hover > td,
+  .cloudflare-page .cloudflare-table tbody tr:hover > td,
+  .edgeone-page .edgeone-table tbody tr:hover > td,
+  .ip-bans-page .ip-bans-table tbody tr:hover > td,
+  .vpn-proxies .vpn-table tbody tr:hover > td,
+  .memos-page .memos-table tbody tr:hover > td,
+  .mfa-page .mfa-table tbody tr:hover > td,
+  .nginx-page table tbody tr:hover > td {
+    background: var(--rw-surface-hover) !important;
+  }
+
+  /* Segmented Switches & Left Settings Rails -> Crisp Redwood Geometry */
+  .vps-page .oci-filter-tabs,
+  .edgeone-page .edgeone-mode-switch,
+  .migration-page .migration-tabs {
+    border-radius: 4px !important;
+    padding: 2px;
+    background: var(--rw-surface-subtle) !important;
+    border: 1px solid var(--rw-border) !important;
+  }
+  .vps-page .oci-filter-tabs button,
+  .edgeone-page .edgeone-mode-switch button,
+  .migration-page .migration-tabs button {
+    border-radius: 3px !important;
+    font-weight: 600;
+  }
+  .vps-page .oci-filter-tabs button.is-active,
+  .vps-page .oci-filter-tabs button[aria-checked='true'],
+  .edgeone-page .edgeone-mode-switch button.is-active,
+  .edgeone-page .edgeone-mode-switch button[aria-pressed='true'],
+  .migration-page .migration-tabs button.is-active {
+    background: var(--rw-surface) !important;
+    color: var(--rw-pine) !important;
+    box-shadow: 0 1px 2px rgba(22, 21, 19, 0.08);
+  }
+
+  .security-settings .security-nav,
+  .notification-settings .notification-nav {
+    background: var(--rw-banner) !important;
+    border-right: 1px solid var(--rw-border) !important;
+  }
+  .security-settings .security-nav button,
+  .notification-settings .notification-nav button {
+    border-radius: 4px !important;
+    font-weight: 500;
+  }
+  .security-settings .security-nav button.is-active,
+  .notification-settings .notification-nav button.is-active {
+    background: var(--rw-pine-bg) !important;
+    color: var(--rw-pine) !important;
+    font-weight: 600;
+  }
+
+  /* Flatten Oversized Cards, Hero Panels & Remove Gradients */
+  .domain-providers-page .domain-provider,
+  .security-settings .security-card,
+  .notification-settings .notification-card,
+  .api-tokens-page .api-tokens-hero,
+  .api-tokens-page .api-tokens-card,
+  .api-docs-page .api-docs-card,
+  .migration-page .migration-card,
+  .ip-bans-page .ip-ban-card,
+  .nginx-page .nginx-card,
+  .nginx-page .nginx-panel,
+  .nginx-page .nginx-site-card {
+    border-radius: 6px !important;
+    border: 1px solid var(--rw-border) !important;
+    background: var(--rw-surface) !important;
+    box-shadow: none !important;
+  }
+
+  .nginx-page .nginx-beta-trigger {
+    background: var(--rw-surface-subtle) !important;
+    border: 1px solid var(--rw-border-strong) !important;
+    color: var(--rw-text-2) !important;
+    border-radius: 4px !important;
+    box-shadow: none !important;
+  }
+  .nginx-page .nginx-icon-btn,
+  .cloudflare-page .cloudflare-search-button,
+  .edgeone-page .edgeone-search-button {
+    border-radius: 4px !important;
+    border-color: var(--rw-border-strong) !important;
+  }
+
+  /* Crisp 4px Search Inputs & Badges Across All Platform Ops Views */
+  .vps-page .vps-search,
+  .metrics-page .metrics-search,
+  .system-logs-page .system-logs-search,
+  .memos-page .memos-search,
+  .mfa-page .mfa-search,
+  .nginx-page .nginx-search,
+  .ip-bans-page .ip-bans-search,
+  .api-docs-page .api-docs-token-field {
+    border-radius: 4px !important;
+    border-color: var(--rw-border-strong) !important;
+    background: var(--rw-surface) !important;
+  }
+
+  /* Subtle Warm Redwood Loading Backdrop & Pine Spinner */
+  .el-loading-mask {
+    background-color: rgba(255, 255, 255, 0.78) !important;
+    backdrop-filter: blur(1px);
+  }
+  .el-loading-spinner .path {
+    stroke: var(--rw-pine) !important;
+  }
+  .el-loading-spinner .el-loading-text {
+    color: var(--rw-text-2) !important;
+    font-size: 12.5px;
+    font-weight: 500;
+    margin-top: 8px;
   }
 
   @media (max-width: 760px) {
@@ -966,5 +1168,9 @@ html[data-ui-skin='oci-redwood'][data-theme='dark'] {
   .page-pagination .el-pagination.is-background .el-pager li.is-active,
   .page-pagination .page-pagination-cursor > span {
     color: #161513 !important;
+  }
+
+  .el-loading-mask {
+    background-color: rgba(22, 21, 19, 0.72) !important;
   }
 }

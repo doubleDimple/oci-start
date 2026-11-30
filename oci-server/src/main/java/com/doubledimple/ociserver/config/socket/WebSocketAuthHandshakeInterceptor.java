@@ -1,28 +1,38 @@
 package com.doubledimple.ociserver.config.socket;
 
+import cn.dev33.satoken.SaManager;
 import cn.dev33.satoken.exception.NotLoginException;
 import cn.dev33.satoken.stp.StpUtil;
 import com.doubledimple.ocicommon.utils.IpUtils;
+import com.doubledimple.ociserver.config.exception.IpBannedException;
 import com.doubledimple.ociserver.config.security.IpWhitelistService;
+import com.doubledimple.ociserver.service.LoginAttemptService;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.server.ServerHttpRequest;
 import org.springframework.http.server.ServerHttpResponse;
 import org.springframework.http.server.ServletServerHttpRequest;
+import org.springframework.http.server.ServletServerHttpResponse;
 import org.springframework.stereotype.Component;
+import org.springframework.web.context.request.RequestAttributes;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 import org.springframework.web.socket.WebSocketHandler;
 import org.springframework.web.socket.server.HandshakeInterceptor;
 
 import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletResponse;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.Map;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
- * Enforces Sa-Token session authentication and same-origin (anti-CSWSH) validation before
- * upgrading any WebSocket connection ({@code /log/ws}, {@code /ws/ssh}, {@code /ws/console},
- * {@code /ws/rescue}, {@code /ws/aiChat}, {@code /ws/monitor}).
+ * Enforces IP-ban, Sa-Token session authentication, query-token rejection, and same-origin
+ * (anti-CSWSH) validation before upgrading any WebSocket connection ({@code /log/ws},
+ * {@code /ws/ssh}, {@code /ws/console}, {@code /ws/rescue}, {@code /ws/aiChat}, {@code /ws/monitor}).
  *
  * <p>Spring MVC {@code WebMvcConfigurer.addInterceptors} does NOT run on
  * {@code WebSocketHandlerMapping}, so every WebSocket endpoint MUST register this interceptor.</p>
@@ -32,19 +42,36 @@ import java.util.function.Supplier;
 public class WebSocketAuthHandshakeInterceptor implements HandshakeInterceptor {
 
     public static final String ATTR_LOGIN_ID = "wsLoginId";
+    public static final String ATTR_TOKEN_VALUE = "wsTokenValue";
 
-    private final Supplier<String> loginVerifier;
+    private final Supplier<AuthenticatedPrincipal> principalResolver;
+    private Consumer<String> ipBanChecker;
 
-    public WebSocketAuthHandshakeInterceptor() {
+    @Autowired
+    public WebSocketAuthHandshakeInterceptor(
+            @Autowired(required = false) LoginAttemptService loginAttemptService) {
         this(() -> {
             StpUtil.checkLogin();
-            return StpUtil.getLoginIdAsString();
-        });
+            String loginId = StpUtil.getLoginIdAsString();
+            String tokenValue = StpUtil.getTokenValue();
+            return new AuthenticatedPrincipal(loginId, tokenValue);
+        }, loginAttemptService == null ? null : loginAttemptService::assertAllowed);
     }
 
     /** Package-private constructor for unit testing without global SaToken static state. */
     WebSocketAuthHandshakeInterceptor(Supplier<String> loginVerifier) {
-        this.loginVerifier = loginVerifier;
+        this(() -> {
+            String loginId = loginVerifier.get();
+            return new AuthenticatedPrincipal(loginId, loginId == null ? null : "test-token-" + loginId);
+        }, null);
+    }
+
+    /** Package-private constructor for unit testing IP ban and token capture. */
+    WebSocketAuthHandshakeInterceptor(
+            Supplier<AuthenticatedPrincipal> principalResolver,
+            Consumer<String> ipBanChecker) {
+        this.principalResolver = principalResolver;
+        this.ipBanChecker = ipBanChecker;
     }
 
     @Override
@@ -56,14 +83,47 @@ public class WebSocketAuthHandshakeInterceptor implements HandshakeInterceptor {
         HttpServletRequest servletRequest = request instanceof ServletServerHttpRequest
                 ? ((ServletServerHttpRequest) request).getServletRequest()
                 : null;
+        HttpServletResponse servletResponse = response instanceof ServletServerHttpResponse
+                ? ((ServletServerHttpResponse) response).getServletResponse()
+                : null;
         String path = request != null && request.getURI() != null ? request.getURI().getPath() : "unknown";
         String clientIp = servletRequest != null ? IpUtils.getClientIpAddress(servletRequest) : "unknown";
 
-        // 1. Require valid authenticated Sa-Token session before upgrading
-        String loginId;
+        // 0. Reject banned client IPs before doing anything else
+        if (ipBanChecker != null && servletRequest != null) {
+            try {
+                ipBanChecker.accept(clientIp);
+            } catch (IpBannedException e) {
+                log.warn("[WebSocketAuth] 拒绝已封禁 IP 的 WebSocket 握手: path={}, ip={}", path, clientIp);
+                response.setStatusCode(HttpStatus.FORBIDDEN);
+                return false;
+            } catch (Exception e) {
+                log.warn("[WebSocketAuth] IP 封禁检查异常，按安全优先拒绝握手: path={}, ip={}", path, clientIp);
+                response.setStatusCode(HttpStatus.FORBIDDEN);
+                return false;
+            }
+        }
+
+        // 1. Reject tokens passed in URL query string to prevent token leakage in proxy/access logs
+        if (hasQueryTokenParameter(request)) {
+            log.warn("[WebSocketAuth] 拒绝 URL 查询参数携带凭据的 WebSocket 握手: path={}, ip={}", path, clientIp);
+            response.setStatusCode(HttpStatus.UNAUTHORIZED);
+            return false;
+        }
+
+        // 2. Require valid authenticated Sa-Token session before upgrading (ensure RequestContext is bound)
+        AuthenticatedPrincipal principal;
+        RequestAttributes previousAttributes = RequestContextHolder.getRequestAttributes();
+        boolean boundRequestContext = false;
+        if (previousAttributes == null && servletRequest != null) {
+            RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(servletRequest, servletResponse));
+            boundRequestContext = true;
+        }
         try {
-            loginId = loginVerifier.get();
-            if (loginId == null || loginId.trim().isEmpty()) {
+            principal = principalResolver.get();
+            if (principal == null
+                    || principal.loginId == null || principal.loginId.trim().isEmpty()
+                    || principal.tokenValue == null || principal.tokenValue.trim().isEmpty()) {
                 log.warn("[WebSocketAuth] 拒绝未登录 WebSocket 握手: path={}, ip={}", path, clientIp);
                 response.setStatusCode(HttpStatus.UNAUTHORIZED);
                 return false;
@@ -77,9 +137,13 @@ public class WebSocketAuthHandshakeInterceptor implements HandshakeInterceptor {
                     path, clientIp, e.getClass().getSimpleName());
             response.setStatusCode(HttpStatus.UNAUTHORIZED);
             return false;
+        } finally {
+            if (boundRequestContext) {
+                RequestContextHolder.resetRequestAttributes();
+            }
         }
 
-        // 2. Anti-CSWSH Origin check for browser requests (native desktop clients omit Origin)
+        // 3. Anti-CSWSH Origin check for browser requests (native desktop clients omit Origin)
         if (servletRequest != null && !isAllowedOrigin(servletRequest)) {
             log.warn("[WebSocketAuth] 拒绝跨站 WebSocket 握手: path={}, ip={}, origin={}",
                     path, clientIp, servletRequest.getHeader("Origin"));
@@ -88,7 +152,8 @@ public class WebSocketAuthHandshakeInterceptor implements HandshakeInterceptor {
         }
 
         if (attributes != null) {
-            attributes.put(ATTR_LOGIN_ID, loginId);
+            attributes.put(ATTR_LOGIN_ID, principal.loginId);
+            attributes.put(ATTR_TOKEN_VALUE, principal.tokenValue);
         }
         return true;
     }
@@ -100,6 +165,33 @@ public class WebSocketAuthHandshakeInterceptor implements HandshakeInterceptor {
             WebSocketHandler wsHandler,
             Exception exception) {
         // No-op
+    }
+
+    static boolean hasQueryTokenParameter(ServerHttpRequest request) {
+        if (request == null || request.getURI() == null) {
+            return false;
+        }
+        String query = request.getURI().getRawQuery();
+        if (query == null || query.isEmpty()) {
+            return false;
+        }
+        String tokenName = "satoken";
+        try {
+            if (SaManager.getConfig() != null && SaManager.getConfig().getTokenName() != null
+                    && !SaManager.getConfig().getTokenName().trim().isEmpty()) {
+                tokenName = SaManager.getConfig().getTokenName().trim();
+            }
+        } catch (Exception ignored) {
+            // Fallback to default token name in unit test contexts without SaManager initialized.
+        }
+        for (String pair : query.split("&")) {
+            int eq = pair.indexOf('=');
+            String key = eq >= 0 ? pair.substring(0, eq) : pair;
+            if (tokenName.equalsIgnoreCase(key) || "satoken".equalsIgnoreCase(key)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     static boolean isAllowedOrigin(HttpServletRequest request) {
@@ -185,6 +277,16 @@ public class WebSocketAuthHandshakeInterceptor implements HandshakeInterceptor {
             return new HostPort(unbracket(u.getHost()).toLowerCase(), u.getPort());
         } catch (URISyntaxException e) {
             return null;
+        }
+    }
+
+    static final class AuthenticatedPrincipal {
+        final String loginId;
+        final String tokenValue;
+
+        AuthenticatedPrincipal(String loginId, String tokenValue) {
+            this.loginId = loginId;
+            this.tokenValue = tokenValue;
         }
     }
 

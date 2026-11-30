@@ -422,7 +422,7 @@ onBeforeUnmount(() => {
       </PageErrorNotice>
     </div>
 
-    <div class="rw-table-wrap">
+    <div class="rw-table-wrap" v-loading="loading" :element-loading-text="t('pageLoading.loading')">
       <table class="rw-table">
         <thead>
           <tr>

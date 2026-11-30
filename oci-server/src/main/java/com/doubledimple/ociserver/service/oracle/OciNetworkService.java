@@ -11,6 +11,7 @@ import com.oracle.bmc.auth.SimpleAuthenticationDetailsProvider;
 import com.oracle.bmc.core.VirtualNetworkClient;
 import com.oracle.bmc.core.model.CreateInternetGatewayDetails;
 import com.oracle.bmc.core.model.CreateNatGatewayDetails;
+import com.oracle.bmc.core.model.CreatePublicIpDetails;
 import com.oracle.bmc.core.model.CreateSubnetDetails;
 import com.oracle.bmc.core.model.CreateVcnDetails;
 import com.oracle.bmc.core.model.DhcpDnsOption;
@@ -35,15 +36,18 @@ import com.oracle.bmc.core.model.Subnet;
 import com.oracle.bmc.core.model.TcpOptions;
 import com.oracle.bmc.core.model.UdpOptions;
 import com.oracle.bmc.core.model.UpdateInternetGatewayDetails;
+import com.oracle.bmc.core.model.UpdatePublicIpDetails;
 import com.oracle.bmc.core.model.UpdateRouteTableDetails;
 import com.oracle.bmc.core.model.UpdateSecurityListDetails;
 import com.oracle.bmc.core.model.Vcn;
 import com.oracle.bmc.core.requests.CreateInternetGatewayRequest;
 import com.oracle.bmc.core.requests.CreateNatGatewayRequest;
+import com.oracle.bmc.core.requests.CreatePublicIpRequest;
 import com.oracle.bmc.core.requests.CreateSubnetRequest;
 import com.oracle.bmc.core.requests.CreateVcnRequest;
 import com.oracle.bmc.core.requests.DeleteInternetGatewayRequest;
 import com.oracle.bmc.core.requests.DeleteNatGatewayRequest;
+import com.oracle.bmc.core.requests.DeletePublicIpRequest;
 import com.oracle.bmc.core.requests.DeleteSubnetRequest;
 import com.oracle.bmc.core.requests.DeleteVcnRequest;
 import com.oracle.bmc.core.requests.GetRouteTableRequest;
@@ -61,6 +65,7 @@ import com.oracle.bmc.core.requests.ListServiceGatewaysRequest;
 import com.oracle.bmc.core.requests.ListSubnetsRequest;
 import com.oracle.bmc.core.requests.ListVcnsRequest;
 import com.oracle.bmc.core.requests.UpdateInternetGatewayRequest;
+import com.oracle.bmc.core.requests.UpdatePublicIpRequest;
 import com.oracle.bmc.core.requests.UpdateRouteTableRequest;
 import com.oracle.bmc.core.requests.UpdateSecurityListRequest;
 import lombok.extern.slf4j.Slf4j;
@@ -151,18 +156,7 @@ public class OciNetworkService {
 
                     // 区域级保留公网 IP
                     for (PublicIp ip : safeListRegionalPublicIps(vcnClient, compartmentId)) {
-                        Map<String, Object> item = new LinkedHashMap<>();
-                        item.put("id", safeStr(ip.getId()));
-                        item.put("displayName", safeStr(ip.getDisplayName()));
-                        item.put("ipAddress", safeStr(ip.getIpAddress()));
-                        item.put("lifetime", ip.getLifetime() != null ? ip.getLifetime().getValue() : "");
-                        item.put("scope", ip.getScope() != null ? ip.getScope().getValue() : "");
-                        item.put("lifecycleState", ip.getLifecycleState() != null ? ip.getLifecycleState().getValue() : "");
-                        item.put("assignedEntityType", ip.getAssignedEntityType() != null ? ip.getAssignedEntityType().getValue() : "");
-                        item.put("assignedEntityId", safeStr(ip.getAssignedEntityId()));
-                        item.put("compartmentId", safeStr(ip.getCompartmentId()));
-                        item.put("timeCreated", formatDate(ip.getTimeCreated()));
-                        publicIpItems.add(item);
+                        publicIpItems.add(serializePublicIp(ip));
                     }
                 }
             }
@@ -819,6 +813,103 @@ public class OciNetworkService {
                 return null;
             }
         });
+    }
+
+    public Map<String, Object> createReservedPublicIp(Long tenantId, String compartmentIdParam,
+                                                      String displayName, String privateIpId) {
+        final Tenant tenant = loadOciTenant(tenantId);
+        OciPermissions.require(tenant, "NETWORK_MANAGE");
+        return TenantProxyBinder.callWithTenant(tenant, () -> {
+            SimpleAuthenticationDetailsProvider provider = OciUtils.getProvider(tenant);
+            String compartmentId = StringUtils.isNotBlank(compartmentIdParam)
+                    ? compartmentIdParam.trim()
+                    : provider.getTenantId();
+            CreatePublicIpDetails.Builder details = CreatePublicIpDetails.builder()
+                    .compartmentId(compartmentId)
+                    .lifetime(CreatePublicIpDetails.Lifetime.Reserved)
+                    .displayName(StringUtils.isNotBlank(displayName)
+                            ? displayName.trim()
+                            : "reserved-ip-" + System.currentTimeMillis());
+            if (StringUtils.isNotBlank(privateIpId)) {
+                details.privateIpId(privateIpId.trim());
+            }
+            try (VirtualNetworkClient vcnClient = createClient(provider)) {
+                PublicIp created = vcnClient.createPublicIp(CreatePublicIpRequest.builder()
+                        .createPublicIpDetails(details.build())
+                        .build()).getPublicIp();
+                return serializePublicIp(created);
+            }
+        });
+    }
+
+    public Map<String, Object> updateReservedPublicIp(Long tenantId, String publicIpId,
+                                                      String displayName, String privateIpId, boolean unassign) {
+        if (StringUtils.isBlank(publicIpId)) {
+            throw new IllegalArgumentException("publicIpId 不能为空");
+        }
+        final Tenant tenant = loadOciTenant(tenantId);
+        OciPermissions.require(tenant, "NETWORK_MANAGE");
+        return TenantProxyBinder.callWithTenant(tenant, () -> {
+            SimpleAuthenticationDetailsProvider provider = OciUtils.getProvider(tenant);
+            UpdatePublicIpDetails.Builder details = UpdatePublicIpDetails.builder();
+            boolean changed = false;
+            if (StringUtils.isNotBlank(displayName)) {
+                details.displayName(displayName.trim());
+                changed = true;
+            }
+            if (unassign) {
+                details.privateIpId("");
+                changed = true;
+            } else if (StringUtils.isNotBlank(privateIpId)) {
+                details.privateIpId(privateIpId.trim());
+                changed = true;
+            }
+            if (!changed) {
+                throw new IllegalArgumentException("请至少指定新的名称或绑定/解绑操作");
+            }
+            try (VirtualNetworkClient vcnClient = createClient(provider)) {
+                PublicIp updated = vcnClient.updatePublicIp(UpdatePublicIpRequest.builder()
+                        .publicIpId(publicIpId.trim())
+                        .updatePublicIpDetails(details.build())
+                        .build()).getPublicIp();
+                return serializePublicIp(updated);
+            }
+        });
+    }
+
+    public void deleteReservedPublicIp(Long tenantId, String publicIpId) {
+        if (StringUtils.isBlank(publicIpId)) {
+            throw new IllegalArgumentException("publicIpId 不能为空");
+        }
+        final Tenant tenant = loadOciTenant(tenantId);
+        OciPermissions.require(tenant, "NETWORK_MANAGE");
+        TenantProxyBinder.callWithTenant(tenant, () -> {
+            SimpleAuthenticationDetailsProvider provider = OciUtils.getProvider(tenant);
+            try (VirtualNetworkClient vcnClient = createClient(provider)) {
+                vcnClient.deletePublicIp(DeletePublicIpRequest.builder()
+                        .publicIpId(publicIpId.trim())
+                        .build());
+                return null;
+            }
+        });
+    }
+
+    private Map<String, Object> serializePublicIp(PublicIp ip) {
+        Map<String, Object> item = new LinkedHashMap<>();
+        if (ip == null) {
+            return item;
+        }
+        item.put("id", safeStr(ip.getId()));
+        item.put("displayName", safeStr(ip.getDisplayName()));
+        item.put("ipAddress", safeStr(ip.getIpAddress()));
+        item.put("lifetime", ip.getLifetime() != null ? ip.getLifetime().getValue() : "");
+        item.put("scope", ip.getScope() != null ? ip.getScope().getValue() : "");
+        item.put("lifecycleState", ip.getLifecycleState() != null ? ip.getLifecycleState().getValue() : "");
+        item.put("assignedEntityType", ip.getAssignedEntityType() != null ? ip.getAssignedEntityType().getValue() : "");
+        item.put("assignedEntityId", safeStr(ip.getAssignedEntityId()));
+        item.put("compartmentId", safeStr(ip.getCompartmentId()));
+        item.put("timeCreated", formatDate(ip.getTimeCreated()));
+        return item;
     }
 
     private Tenant loadOciTenant(Long tenantId) {

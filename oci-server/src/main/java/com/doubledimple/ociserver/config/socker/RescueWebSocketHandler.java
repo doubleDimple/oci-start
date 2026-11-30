@@ -18,6 +18,8 @@ import com.doubledimple.ociserver.pojo.enums.AccountTypeEnum;
 import com.doubledimple.ociserver.pojo.enums.ArchitectureEnum;
 import com.doubledimple.ociserver.pojo.enums.MessageEnum;
 import com.doubledimple.ociserver.config.event.InstanceBackUpEvent;
+import com.doubledimple.ociserver.config.socket.WebSocketSessionGuard;
+import com.doubledimple.ociserver.service.permissions.OciPermissions;
 import com.doubledimple.ociserver.utils.oracle.OciClassLoader;
 import com.doubledimple.ociserver.service.message.factory.MessageFactory;
 import com.doubledimple.ociserver.service.oracle.OracleInstanceService;
@@ -40,6 +42,7 @@ import com.oracle.bmc.core.model.BootVolumeBackup;
 import com.oracle.bmc.core.model.Instance;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
@@ -144,6 +147,9 @@ public class RescueWebSocketHandler extends TextWebSocketHandler {
     @Resource
     ScheduledThreadPoolExecutor delayedTaskExecutor;
 
+    @Autowired(required = false)
+    private WebSocketSessionGuard sessionGuard;
+
 
     private final Map<String, Object> sessionLocks = new ConcurrentHashMap<>();
     private final ObjectMapper objectMapper = new ObjectMapper();
@@ -167,9 +173,15 @@ public class RescueWebSocketHandler extends TextWebSocketHandler {
 
     @Override
     public void afterConnectionEstablished(WebSocketSession session) {
+        if (sessionGuard != null && !sessionGuard.registerAndVerify(session)) {
+            return;
+        }
         // 添加心跳检测
         heartbeatExecutor.scheduleAtFixedRate(() -> {
             try {
+                if (sessionGuard != null && !sessionGuard.verifyActive(session)) {
+                    return;
+                }
                 if (session.isOpen()) {
                     Map<String, Object> heartbeat = new HashMap<>();
                     heartbeat.put("type", "heartbeat");
@@ -183,6 +195,9 @@ public class RescueWebSocketHandler extends TextWebSocketHandler {
 
     @Override
     protected void handleTextMessage(WebSocketSession session, TextMessage message) throws Exception {
+        if (sessionGuard != null && !sessionGuard.verifyActive(session)) {
+            return;
+        }
         try {
             log.info("收到WebSocket消息: {}", message.getPayload());
             Map<String, Object> request = objectMapper.readValue(message.getPayload(), Map.class);
@@ -263,6 +278,10 @@ public class RescueWebSocketHandler extends TextWebSocketHandler {
 
                 //查询下主区域的regionsCode
                 Tenant tenant = byId.get();
+                OciPermissions.require(tenant, "INSTANCE_REINSTALL");
+                if (Integer.valueOf(2).equals(rescueType)) {
+                    OciPermissions.require(tenant, "BOOT_VOLUME_DELETE");
+                }
                 String sourceRegionCode = StringUtils.EMPTY;
                 Long parenId = tenant.getParenId();
                 Tenant parentTenant = null;
@@ -1115,6 +1134,9 @@ public class RescueWebSocketHandler extends TextWebSocketHandler {
 
     @Override
     public void afterConnectionClosed(WebSocketSession session, CloseStatus status) {
+        if (sessionGuard != null) {
+            sessionGuard.unregister(session);
+        }
         String sessionId = session.getId();
         // 中断救援线程
         Future<?> future = sessionTasks.remove(sessionId);

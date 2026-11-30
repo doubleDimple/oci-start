@@ -477,7 +477,7 @@ onBeforeUnmount(() => {
       />
 
       <!-- Row 1: Subscription & Payment Methods + Billing Profile (Equal-Height 1.45fr : 1fr) -->
-      <div class="rw-detail-grid">
+      <div class="rw-detail-grid" v-loading="loading" :element-loading-text="t('pageLoading.loading')">
         <section class="rw-card">
           <div class="rw-card-head">
             <div class="rw-head-title-wrap">

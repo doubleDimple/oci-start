@@ -255,7 +255,7 @@ onBeforeUnmount(() => {
       </section>
 
       <!-- Credits & Commitments Table -->
-      <section class="rw-card">
+      <section class="rw-card" v-loading="loading" :element-loading-text="t('pageLoading.loading')">
         <div class="rw-card-head">
           <div class="rw-head-title-wrap">
             <h3>{{ t('redwood.billingCredits.poolTableTitle') }}</h3>

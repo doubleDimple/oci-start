@@ -122,7 +122,7 @@ function back() {
     <PageErrorNotice v-if="readProblem"><span>{{ errorMessage(readProblem) }} <span v-if="readProblem.detail">{{ readProblem.detail }}</span> <span v-if="loaded">{{ t('metrics.retainedHint') }}</span></span><GhostBtn :disabled="deletePending" :loading="loading" @click="refresh">{{ t('metrics.refresh') }}</GhostBtn></PageErrorNotice>
     <div v-if="duplicates" class="metrics-notice is-warning" role="status"><i class="i-mdi-information-outline" aria-hidden="true" /><span>{{ t('metrics.duplicateHint') }}</span></div>
 
-    <div class="metrics-body" :aria-busy="loading">
+    <div v-loading="loading" :element-loading-text="t('pageLoading.loading')" class="metrics-body" :aria-busy="loading">
       <div class="metrics-table-wrap">
         <MobileRecordList v-if="compact" drilldown :list-id="'metrics-table'" :record-keys="visibleRows.map(entry => entry.key)" :loading="loading">
           <MobileRecordCard v-for="entry in visibleRows" :key="entry.key" :record-key="entry.key" :summary-title="name(entry.row)" :summary-meta="text(entry.row.serverIp)" :summary-status="t(`metrics.${status(entry.row)}`)" :summary-tone="status(entry.row) === 'online' ? 'success' : status(entry.row) === 'offline' ? 'danger' : 'neutral'">

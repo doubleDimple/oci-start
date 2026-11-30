@@ -295,7 +295,7 @@ const ElTableColumn = BaseTableColumn<VnicRow>
       <button v-else class="vnic-icon-button" type="button" :aria-label="t('vnic.dismiss')" :title="t('vnic.dismiss')" @click="dismissResult"><i class="i-mdi-close" aria-hidden="true" /></button>
     </div>
 
-    <div class="vnic-table" :aria-busy="loading">
+    <div v-loading="loading" :element-loading-text="t('pageLoading.loading')" class="vnic-table" :aria-busy="loading">
       <MobileRecordList v-if="compact" drilldown list-id="vnics" :record-keys="filteredRows.map(row => row.vnicId)" :loading="loading">
         <MobileRecordCard v-for="row in filteredRows" :key="row.vnicId" :record-key="row.vnicId" :summary-title="name(row)" :summary-meta="typeLabel(row)" :summary-status="stateLabel(row.lifecycleState)" :summary-tone="stateClass(row.lifecycleState) === 'attached' ? 'success' : stateClass(row.lifecycleState) === 'pending' ? 'warning' : 'neutral'">
           <template #identity><div class="mobile-record-title">{{ name(row) }}</div><span class="mobile-record-subtitle">{{ typeLabel(row) }} · {{ stateLabel(row.lifecycleState) }}</span></template>

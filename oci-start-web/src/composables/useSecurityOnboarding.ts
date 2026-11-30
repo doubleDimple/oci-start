@@ -7,10 +7,20 @@ import { fetchIpWhitelistSummary } from '@/api/ipWhitelistSettings'
 export type SecurityPostureTone = 'danger' | 'warn' | 'done'
 
 export const TOTAL_SECURITY_ONBOARDING_STEPS = 4
+export const SECURITY_ONBOARDING_MUTE_KEY = 'oci_security_onboarding_muted_v1'
+
+function readStoredMuted(): boolean {
+  try {
+    return typeof localStorage !== 'undefined' && localStorage.getItem(SECURITY_ONBOARDING_MUTE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
 
 const visible = ref(false)
 const checking = ref(false)
 const checkedOnce = ref(false)
+const muted = ref(readStoredMuted())
 const username = ref('')
 const tenancyConfigured = ref(false)
 const vaultEnabled = ref(false)
@@ -52,6 +62,21 @@ export function setSecurityOnboardingUsername(value: string) {
   username.value = (value || '').trim()
 }
 
+export function setSecurityOnboardingMuted(value: boolean) {
+  muted.value = Boolean(value)
+  try {
+    if (typeof localStorage !== 'undefined') {
+      if (muted.value) {
+        localStorage.setItem(SECURITY_ONBOARDING_MUTE_KEY, '1')
+      } else {
+        localStorage.removeItem(SECURITY_ONBOARDING_MUTE_KEY)
+      }
+    }
+  } catch {
+    // Ignore storage quota/privacy mode errors
+  }
+}
+
 export async function refreshSecurityOnboardingStatus(options?: {
   username?: string
   openIfIncomplete?: boolean
@@ -91,7 +116,7 @@ export async function refreshSecurityOnboardingStatus(options?: {
 
     checkedOnce.value = true
     if (options?.openIfIncomplete) {
-      if (allCompleted.value) {
+      if (allCompleted.value || muted.value) {
         visible.value = false
       } else if (!options.canAutoOpen || options.canAutoOpen()) {
         visible.value = true
@@ -126,6 +151,7 @@ export function useSecurityOnboarding() {
     visible,
     checking,
     checkedOnce,
+    muted,
     username,
     tenancyConfigured,
     vaultEnabled,
@@ -141,6 +167,7 @@ export function useSecurityOnboarding() {
     closeSecurityOnboardingModal,
     refreshSecurityOnboardingStatus,
     setSecurityOnboardingUsername,
+    setSecurityOnboardingMuted,
     abortSecurityOnboardingChecks,
   }
 }

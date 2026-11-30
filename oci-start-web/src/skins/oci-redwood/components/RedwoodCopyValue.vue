@@ -6,12 +6,20 @@ const props = withDefaults(
   defineProps<{
     value: string
     truncate?: boolean
+    compact?: boolean
+    plain?: boolean
+    headChars?: number
+    tailChars?: number
     showCopyLabel?: boolean
     hoverOnly?: boolean
     ariaLabel?: string
   }>(),
   {
     truncate: false,
+    compact: false,
+    plain: false,
+    headChars: 12,
+    tailChars: 6,
     showCopyLabel: false,
     hoverOnly: false,
     ariaLabel: '',
@@ -28,6 +36,11 @@ let lastAnnounced = ''
 const displayText = computed(() => {
   const val = props.value || ''
   if (!val) return '—'
+  if (props.compact) {
+    const threshold = props.headChars + props.tailChars + 3
+    if (val.length <= threshold) return val
+    return `${val.slice(0, props.headChars)}...${val.slice(-props.tailChars)}`
+  }
   if (!props.truncate || revealed.value || val.length <= 28) return val
   return `${val.slice(0, 18)}...${val.slice(-8)}`
 })
@@ -86,11 +99,21 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <span class="rw-copyable" :class="{ 'is-hover-only': props.hoverOnly }">
-    <code class="rw-copyable-text" :class="{ 'is-ocid': props.truncate }">{{ displayText }}</code>
+  <span class="rw-copyable" :class="{ 'is-hover-only': props.hoverOnly, 'is-compact': props.compact }">
+    <span
+      v-if="props.plain"
+      class="rw-copyable-plain"
+      :title="props.value || undefined"
+    >{{ displayText }}</span>
+    <code
+      v-else
+      class="rw-copyable-text"
+      :class="{ 'is-ocid': props.truncate || props.compact, 'is-single-line': props.compact || (props.truncate && !revealed) }"
+      :title="props.value || undefined"
+    >{{ displayText }}</code>
 
     <button
-      v-if="props.truncate && props.value && props.value.length > 28"
+      v-if="!props.compact && props.truncate && props.value && props.value.length > 28"
       type="button"
       class="rw-copy-btn"
       :aria-pressed="revealed"
@@ -126,11 +149,25 @@ onBeforeUnmount(() => {
   gap: 6px;
   max-width: 100%;
 }
+.rw-copyable.is-compact {
+  flex-wrap: nowrap;
+  gap: 5px;
+}
+.rw-copyable-plain {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--rw-text);
+  white-space: nowrap;
+}
 .rw-copyable-text {
   font-family: var(--mono);
   font-size: 12.5px;
   color: var(--rw-text);
   word-break: break-all;
+}
+.rw-copyable-text.is-single-line {
+  white-space: nowrap;
+  word-break: normal;
 }
 .rw-copyable-text.is-ocid {
   padding: 2px 6px;

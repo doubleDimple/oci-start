@@ -95,7 +95,7 @@ function back() {
           </MobileRecordCard>
           <p v-if="!results.length" class="delay-empty" role="status">{{ regionEmpty }}</p>
         </MobileRecordList>
-        <div v-else class="delay-region-grid" :aria-busy="regions.loading">
+        <div v-else v-loading="regions.loading" :element-loading-text="t('delayTest.loadingRegions')" class="delay-region-grid" :aria-busy="regions.loading">
           <p v-if="!results.length" class="delay-empty" role="status">{{ regionEmpty }}</p>
           <DelayRegionItem v-for="row in results" :key="row.code" :row="row" :name="regionNames.get(row.code) || row.code" :number-formatter="numberFormatter" />
         </div>

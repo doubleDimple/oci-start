@@ -23,7 +23,9 @@ export default {
       later: '稍后处理',
       continueNext: '继续：{step}',
       finish: '完成并关闭',
-      persistNote: '4 项全部完成后自动永久关闭提醒',
+      dontRemind: '不再自动提示',
+      mutedNote: '已关闭自动提醒，随时可从左侧栏或右上角「安全加固」手动打开',
+      persistNote: '4 项全部完成后自动关闭提醒',
       allDoneNote: '恭喜！全部 4 项核心安全加固已完成',
       steps: {
         account: {
@@ -247,7 +249,9 @@ export default {
       later: 'Later',
       continueNext: 'Continue: {step}',
       finish: 'Done',
-      persistNote: 'Reminder automatically turns off once all 4 steps are complete',
+      dontRemind: "Don't show automatically again",
+      mutedNote: 'Auto-reminder muted. You can reopen Security Checklist anytime from the sidebar or profile menu.',
+      persistNote: 'Reminder turns off automatically once all 4 steps are complete',
       allDoneNote: 'Great! All 4 core security hardening controls are active',
       steps: {
         account: {

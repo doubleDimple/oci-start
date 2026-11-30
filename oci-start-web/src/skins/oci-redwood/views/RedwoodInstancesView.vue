@@ -347,6 +347,15 @@ function handleOutsideClick(event: MouseEvent) {
 }
 
 watch(
+  tenantId,
+  () => {
+    query.value = ''
+    statusFilter.value = 'ALL'
+    archFilter.value = 'ALL'
+  },
+)
+
+watch(
   () => `${route.path}|${tenantId.value}|${pageIndex.value}|${size.value}`,
   () => {
     void loadRows()
@@ -472,7 +481,7 @@ onBeforeUnmount(() => {
       </PageErrorNotice>
     </div>
 
-    <div class="rw-table-wrap">
+    <div class="rw-table-wrap" v-loading="loading" :element-loading-text="t('instances.loading')">
       <table class="rw-table">
         <thead>
           <tr>
@@ -947,7 +956,9 @@ onBeforeUnmount(() => {
 .rw-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .rw-btn-sm { height: 27px; padding: 0 9px; font-size: 12.5px; }
 .rw-btn-primary { background: var(--brand-solid); border-color: var(--brand-solid); color: var(--text-on-solid); }
+.rw-btn-primary:hover:not(:disabled) { background: var(--brand-solid-hover); border-color: var(--brand-solid-hover); color: var(--text-on-solid); }
 .rw-btn-pine { background: var(--rw-pine); border-color: var(--rw-pine); color: #ffffff; }
+.rw-btn-pine:hover:not(:disabled) { background: var(--rw-pine-hover, #005471); border-color: var(--rw-pine-hover, #005471); color: #ffffff; }
 .rw-btn-danger { color: var(--rw-danger); }
 .rw-btn-danger:hover:not(:disabled) { background: var(--rw-danger-bg); border-color: var(--rw-danger); }
 .rw-row-actions { display: inline-flex; align-items: center; gap: 6px; }

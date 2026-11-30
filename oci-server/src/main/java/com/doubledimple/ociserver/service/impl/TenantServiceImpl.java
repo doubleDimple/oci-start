@@ -15,6 +15,7 @@ import com.doubledimple.dao.entity.VpnProxyRecord;
 import com.doubledimple.dao.entity.VpnProxyTenantBind;
 import com.doubledimple.dao.repository.BootInstanceRepository;
 import com.doubledimple.dao.repository.CloudTenancyRepository;
+import com.doubledimple.dao.repository.DbConfigRepository;
 import com.doubledimple.dao.repository.OciComputerInfoRepository;
 import com.doubledimple.dao.repository.OciMultipartUploadRecordRepository;
 import com.doubledimple.dao.repository.OracleInstanceDetailRepository;
@@ -174,6 +175,9 @@ public class TenantServiceImpl implements TenantService {
 
     @Resource
     OracleInstanceDetailRepository oracleInstanceDetailRepository;
+
+    @Resource
+    DbConfigRepository dbConfigRepository;
 
     @Resource
     BootInstanceService bootInstanceService;
@@ -1872,6 +1876,9 @@ public class TenantServiceImpl implements TenantService {
 
         if (tenantOptional.isPresent()) {
             Tenant parentTenant = tenantOptional.get();
+            if (parentTenant.getParenId() != null && parentTenant.getParenId() > 0L) {
+                parentTenant = tenantRepository.findById(parentTenant.getParenId()).orElse(parentTenant);
+            }
             // 设置区域名称
             parentTenant.setRegion(RegionEnum.getNameByCode(parentTenant.getRegion()));
             if (getOpenInsTask(parentTenant.getId())){
@@ -1927,8 +1934,69 @@ public class TenantServiceImpl implements TenantService {
 
             // 将所有子租户也添加到结果列表
             resultList.addAll(children);
+
+            for (Tenant regionRow : resultList) {
+                populateRegionResourceSummary(regionRow);
+            }
         }
         return resultList;
+    }
+
+    private void populateRegionResourceSummary(Tenant regionRow) {
+        if (regionRow == null || regionRow.getId() == null) {
+            return;
+        }
+        Long regionId = regionRow.getId();
+        int totalInstances = 0;
+        int runningInstances = 0;
+        int ocpus = 0;
+        int memoryGb = 0;
+        long bootVolGb = 0L;
+        try {
+            List<InstanceDetails> instances = oracleInstanceDetailRepository.findByTenantId(regionId);
+            if (instances != null) {
+                for (InstanceDetails ins : instances) {
+                    if (ins == null) continue;
+                    totalInstances++;
+                    if ("RUNNING".equalsIgnoreCase(ins.getState())) {
+                        runningInstances++;
+                    }
+                    if (ins.getOcpus() != null && ins.getOcpus() > 0) {
+                        ocpus += ins.getOcpus();
+                    }
+                    if (ins.getMemoryInGBs() != null && ins.getMemoryInGBs() > 0) {
+                        memoryGb += ins.getMemoryInGBs();
+                    }
+                    if (ins.getBootVolumeSizeInGBs() != null && ins.getBootVolumeSizeInGBs() > 0) {
+                        bootVolGb += ins.getBootVolumeSizeInGBs();
+                    }
+                }
+            }
+        } catch (Exception e) {
+            log.debug("汇总区域实例统计失败 regionId={}: {}", regionId, e.getMessage());
+        }
+        int mysqlCount = 0;
+        try {
+            List<?> dbs = dbConfigRepository.findByTenantIdAndCloudTypeAndDbType(regionId, 1, 1);
+            if (dbs != null) {
+                mysqlCount = dbs.size();
+            }
+        } catch (Exception e) {
+            log.debug("汇总区域 MySQL 统计失败 regionId={}: {}", regionId, e.getMessage());
+        }
+        int runningBootTasks = 0;
+        try {
+            runningBootTasks = bootInstanceRepository.countRunningTasksByTenantId(regionId);
+        } catch (Exception e) {
+            log.debug("汇总区域开机任务统计失败 regionId={}: {}", regionId, e.getMessage());
+        }
+        regionRow.setInstanceCount(totalInstances);
+        regionRow.setRunningInstanceCount(runningInstances);
+        regionRow.setTotalOcpus(ocpus);
+        regionRow.setTotalMemoryGb(memoryGb);
+        regionRow.setTotalBootVolumeGb(bootVolGb);
+        regionRow.setMysqlCount(mysqlCount);
+        regionRow.setRunningBootTaskCount(runningBootTasks);
     }
 
     private boolean getOpenInsTask(Long tenantId) {
@@ -2109,6 +2177,15 @@ public class TenantServiceImpl implements TenantService {
                         (a, b) -> a.getId() >= b.getId() ? a : b));
 
         for (Tenant tenant : content) {
+            if (StringUtils.isNotBlank(tenant.getRegion())) {
+                tenant.setRegion(RegionEnum.getNameByCode(tenant.getRegion()));
+            }
+            Optional<CloudTenancy> cloudTenancyOpt = cloudTenancyRepository.findByTenancyNameAndCloudTypeAndType(tenant.getTenancy(), 1, 1);
+            if (cloudTenancyOpt.isPresent() && StringUtils.isNotBlank(cloudTenancyOpt.get().getDefName())) {
+                tenant.setDefName(cloudTenancyOpt.get().getDefName());
+            } else if (StringUtils.isNotBlank(tenant.getUserName())) {
+                tenant.setDefName(tenant.getUserName());
+            }
             RegisterDetail registerDetail = localRegisterDetails.getOrDefault(tenant.getId(),
                     registerDetailMap.get(tenant.getTenantId()));
 

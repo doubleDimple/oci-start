@@ -24,6 +24,7 @@ const TenantRegionMysqlDialog = defineAsyncComponent(
 type FilterMode = 'ALL' | 'HOME' | 'SYNCED' | 'BOOTING'
 
 const { t, locale } = useI18n()
+const isEn = computed(() => locale.value.startsWith('en'))
 const route = useRoute()
 const router = useRouter()
 const scope = useRedwoodScopeStore()
@@ -96,6 +97,35 @@ const visibleRows = computed(() =>
   filteredRows.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value),
 )
 
+const summaryStats = computed(() => {
+  let totalInstances = 0
+  let runningInstances = 0
+  let totalOcpus = 0
+  let totalMemoryGb = 0
+  let totalBootVolumeGb = 0
+  let totalMysql = 0
+  let runningBootTasks = 0
+  for (const row of rows.value) {
+    totalInstances += Number(row.instanceCount || 0)
+    runningInstances += Number(row.runningInstanceCount || 0)
+    totalOcpus += Number(row.totalOcpus || 0)
+    totalMemoryGb += Number(row.totalMemoryGb || 0)
+    totalBootVolumeGb += Number(row.totalBootVolumeGb || 0)
+    totalMysql += Number(row.mysqlCount || 0)
+    runningBootTasks += Number(row.runningBootTaskCount || 0)
+  }
+  return {
+    regionCount: rows.value.length,
+    totalInstances,
+    runningInstances,
+    totalOcpus,
+    totalMemoryGb,
+    totalBootVolumeGb,
+    totalMysql,
+    runningBootTasks,
+  }
+})
+
 function setFilterMode(mode: FilterMode) {
   filterMode.value = mode
   page.value = 1
@@ -154,6 +184,43 @@ function openBoot(row: TenantRow) {
     path: '/tenants/bootPage',
     query: { tenantId: scope.activeAccountId || tenantId.value, regionId: row.id, cloudType: '1' },
   })
+}
+
+function openNetwork(row: TenantRow) {
+  const validParent =
+    scope.activeAccountId && scope.accounts.some(item => item.id === scope.activeAccountId)
+      ? scope.activeAccountId
+      : ''
+  if (validParent) {
+    scope.selectAccount(validParent, row.id)
+  } else {
+    void scope.syncFromRouteTenantId(row.id)
+  }
+  void router.push({ path: '/redwood/network', query: { tenantId: row.id, cloudType: '1' } })
+}
+
+function openBlockStorage(row: TenantRow) {
+  const validParent =
+    scope.activeAccountId && scope.accounts.some(item => item.id === scope.activeAccountId)
+      ? scope.activeAccountId
+      : ''
+  if (validParent) {
+    scope.selectAccount(validParent, row.id)
+  } else {
+    void scope.syncFromRouteTenantId(row.id)
+  }
+  void router.push({ path: '/redwood/block-storage', query: { tenantId: row.id, cloudType: '1' } })
+}
+
+function handleRowCommand(row: TenantRow, cmd: string) {
+  if (cmd === 'instances') openInstances(row)
+  else if (cmd === 'boot') openBoot(row)
+  else if (cmd === 'volumes') openDialog('volumes', row)
+  else if (cmd === 'blockStorage') openBlockStorage(row)
+  else if (cmd === 'security') openDialog('security', row)
+  else if (cmd === 'mysql') openDialog('mysql', row)
+  else if (cmd === 'network') openNetwork(row)
+  else if (cmd === 'sync') void startSync(row)
 }
 
 function openDialog(kind: 'volumes' | 'security' | 'mysql', row: TenantRow) {
@@ -266,15 +333,46 @@ onBeforeUnmount(() => {
       </PageErrorNotice>
     </div>
 
-    <div class="rw-table-wrap">
+    <div v-if="rows.length" class="rw-summary-strip">
+      <div class="rw-summary-item">
+        <span class="rw-summary-k">{{ isEn ? 'Regions' : '订阅区域' }}</span>
+        <strong class="rw-summary-v rw-mono">{{ summaryStats.regionCount }}</strong>
+      </div>
+      <span class="rw-summary-div" aria-hidden="true" />
+      <div class="rw-summary-item">
+        <span class="rw-summary-k">{{ isEn ? 'Instances' : '计算实例' }}</span>
+        <strong class="rw-summary-v rw-mono">
+          {{ summaryStats.totalInstances }}
+          <span v-if="summaryStats.runningInstances > 0" class="rw-summary-ok">({{ isEn ? `${summaryStats.runningInstances} running` : `${summaryStats.runningInstances} 运行中` }})</span>
+        </strong>
+      </div>
+      <span class="rw-summary-div" aria-hidden="true" />
+      <div class="rw-summary-item">
+        <span class="rw-summary-k">{{ isEn ? 'Compute' : '总算力' }}</span>
+        <strong class="rw-summary-v rw-mono">{{ summaryStats.totalOcpus }} OCPU · {{ summaryStats.totalMemoryGb }} GB</strong>
+      </div>
+      <span class="rw-summary-div" aria-hidden="true" />
+      <div class="rw-summary-item">
+        <span class="rw-summary-k">{{ isEn ? 'Boot Volumes' : '引导卷总量' }}</span>
+        <strong class="rw-summary-v rw-mono">{{ summaryStats.totalBootVolumeGb }} GB</strong>
+      </div>
+      <span class="rw-summary-div" aria-hidden="true" />
+      <div class="rw-summary-item">
+        <span class="rw-summary-k">MySQL</span>
+        <strong class="rw-summary-v rw-mono">{{ summaryStats.totalMysql }}</strong>
+      </div>
+    </div>
+
+    <div class="rw-table-wrap" v-loading="loading" :element-loading-text="t('tenantRegions.list.loading')">
       <table class="rw-table">
         <thead>
           <tr>
             <th scope="col">{{ t('redwood.tenantRegions.colRegion') }}</th>
-            <th scope="col">{{ t('redwood.tenantRegions.colSync') }}</th>
-            <th scope="col">{{ t('redwood.tenantRegions.colBoot') }}</th>
-            <th scope="col">{{ t('redwood.tenantRegions.colCreated') }}</th>
-            <th scope="col">{{ t('redwood.tenantRegions.colResources') }}</th>
+            <th scope="col">{{ isEn ? 'Instances' : '计算实例' }}</th>
+            <th scope="col">{{ isEn ? 'Compute & Storage' : '算力与引导卷' }}</th>
+            <th scope="col">{{ isEn ? 'Database & Boot Tasks' : '数据库 / 开机任务' }}</th>
+            <th scope="col">{{ isEn ? 'Sync & Added' : '同步状态' }}</th>
+            <th scope="col" class="rw-col-act">{{ isEn ? 'Actions' : '操作' }}</th>
           </tr>
         </thead>
         <tbody>
@@ -286,6 +384,7 @@ onBeforeUnmount(() => {
                     {{ row.region || row.regionEn || '—' }}
                   </button>
                   <span v-if="row.isHomeRegion" class="rw-home-pill">{{ t('redwood.homeBadge') }}</span>
+                  <span v-if="row.supportAI === 1" class="rw-ai-pill">AI</span>
                 </div>
                 <span v-if="resolveOciRegionCode(row)" class="rw-subtext rw-mono">
                   {{ resolveOciRegionCode(row) }}
@@ -294,84 +393,127 @@ onBeforeUnmount(() => {
             </th>
 
             <td>
-              <span class="rw-status" :class="row.apiSynced ? 'ok' : 'neutral'">
-                <span class="rw-dot" aria-hidden="true" />
-                <span>{{ t(row.apiSynced ? 'tenantRegions.list.synced' : 'tenantRegions.list.unsynced') }}</span>
-              </span>
+              <button
+                v-if="canRow(row, 'BASIC_READ')"
+                type="button"
+                class="rw-metric-link rw-mono"
+                @click="openInstances(row)"
+              >
+                <span class="rw-metric-num">{{ Number(row.instanceCount || 0) }}</span>
+                <span class="rw-metric-unit">{{ isEn ? 'instances' : '台实例' }}</span>
+              </button>
+              <span v-else class="rw-mono">{{ Number(row.instanceCount || 0) }}</span>
+              <div v-if="Number(row.instanceCount || 0) > 0" class="rw-subtext">
+                <span class="rw-run-dot" aria-hidden="true" />
+                {{ isEn ? `${Number(row.runningInstanceCount || 0)} running` : `${Number(row.runningInstanceCount || 0)} 台运行中` }}
+              </div>
+            </td>
+
+            <td class="rw-mono">
+              <template v-if="Number(row.totalOcpus || 0) > 0 || Number(row.totalMemoryGb || 0) > 0 || Number(row.totalBootVolumeGb || 0) > 0">
+                <div class="rw-spec-primary">{{ Number(row.totalOcpus || 0) }} OCPU · {{ Number(row.totalMemoryGb || 0) }} GB</div>
+                <div class="rw-subtext">{{ isEn ? `${Number(row.totalBootVolumeGb || 0)} GB boot vol` : `${Number(row.totalBootVolumeGb || 0)} GB 引导卷` }}</div>
+              </template>
+              <span v-else class="rw-muted-cell">—</span>
             </td>
 
             <td>
-              <span class="rw-status" :class="row.openBootFlag ? 'ok' : 'neutral'">
-                <span class="rw-dot" aria-hidden="true" />
-                <span>{{ t(row.openBootFlag ? 'tenantRegions.list.booting' : 'tenantRegions.list.noTasks') }}</span>
-              </span>
+              <div class="rw-db-boot-cell">
+                <button
+                  v-if="canRow(row, 'MYSQL_READ')"
+                  type="button"
+                  class="rw-inline-meta-btn rw-mono"
+                  @click="openDialog('mysql', row)"
+                >
+                  MySQL {{ Number(row.mysqlCount || 0) }}
+                </button>
+                <span v-else class="rw-subtext rw-mono">MySQL {{ Number(row.mysqlCount || 0) }}</span>
+                <span class="rw-status" :class="row.openBootFlag || Number(row.runningBootTaskCount || 0) > 0 ? 'ok' : 'neutral'">
+                  <span class="rw-dot" aria-hidden="true" />
+                  <span>
+                    {{
+                      Number(row.runningBootTaskCount || 0) > 0
+                        ? (isEn ? `${row.runningBootTaskCount} booting` : `开机中 (${row.runningBootTaskCount})`)
+                        : t(row.openBootFlag ? 'tenantRegions.list.booting' : 'tenantRegions.list.noTasks')
+                    }}
+                  </span>
+                </span>
+              </div>
             </td>
 
-            <td class="rw-mono rw-muted-cell">{{ formatCreatedAt(row) }}</td>
-
             <td>
-              <div class="rw-res-actions">
+              <div class="rw-sync-cell">
+                <span class="rw-status" :class="row.apiSynced ? 'ok' : 'neutral'">
+                  <span class="rw-dot" aria-hidden="true" />
+                  <span>{{ t(row.apiSynced ? 'tenantRegions.list.synced' : 'tenantRegions.list.unsynced') }}</span>
+                </span>
+                <span class="rw-subtext rw-mono">{{ formatCreatedAt(row) }}</span>
+              </div>
+            </td>
+
+            <td class="rw-col-act">
+              <div class="rw-row-acts">
                 <button
                   v-if="canRow(row, 'BASIC_READ')"
                   type="button"
                   class="rw-btn rw-btn-sm rw-btn-pine-soft"
                   @click="openInstances(row)"
                 >
-                  <i class="i-mdi-server" aria-hidden="true" />
                   <span>{{ t('redwood.tenantRegions.actInstances') }}</span>
                 </button>
-                <button
-                  v-if="canRow(row, 'INSTANCE_CREATE')"
-                  type="button"
-                  class="rw-btn rw-btn-sm"
-                  @click="openBoot(row)"
-                >
-                  <i class="i-mdi-play" aria-hidden="true" />
-                  <span>{{ t('redwood.tenantRegions.actBoot') }}</span>
-                </button>
-                <button
-                  v-if="canRow(row, 'BASIC_READ')"
-                  type="button"
-                  class="rw-btn rw-btn-sm"
-                  @click="openDialog('volumes', row)"
-                >
-                  <i class="i-mdi-harddisk" aria-hidden="true" />
-                  <span>{{ t('redwood.tenantRegions.actVolumes') }}</span>
-                </button>
-                <button
-                  v-if="canRow(row, 'NETWORK_MANAGE')"
-                  type="button"
-                  class="rw-btn rw-btn-sm"
-                  @click="openDialog('security', row)"
-                >
-                  <i class="i-mdi-shield-check-outline" aria-hidden="true" />
-                  <span>{{ t('redwood.tenantRegions.actSecurity') }}</span>
-                </button>
-                <button
-                  v-if="canRow(row, 'MYSQL_READ')"
-                  type="button"
-                  class="rw-btn rw-btn-sm"
-                  @click="openDialog('mysql', row)"
-                >
-                  <i class="i-mdi-database-outline" aria-hidden="true" />
-                  <span>{{ t('redwood.tenantRegions.actMysql') }}</span>
-                </button>
-                <button
-                  v-if="canRow(row, 'BASIC_READ')"
-                  type="button"
-                  class="rw-btn rw-btn-sm"
-                  :disabled="syncState === 'running'"
-                  @click="startSync(row)"
-                >
-                  <i class="i-mdi-sync" aria-hidden="true" />
-                  <span>{{ t('redwood.tenantRegions.actSync') }}</span>
-                </button>
+                <el-dropdown trigger="click" placement="bottom-end" @command="cmd => handleRowCommand(row, String(cmd))">
+                  <button
+                    type="button"
+                    class="rw-btn rw-btn-sm rw-more-btn"
+                    :aria-label="isEn ? 'More region actions' : '更多区域操作'"
+                  >
+                    <span>{{ isEn ? 'More' : '更多' }}</span>
+                    <i class="i-mdi-chevron-down" aria-hidden="true" />
+                  </button>
+                  <template #dropdown>
+                    <el-dropdown-menu>
+                      <el-dropdown-item v-if="canRow(row, 'INSTANCE_CREATE')" command="boot">
+                        <i class="i-mdi-play-circle-outline rw-dd-ic" aria-hidden="true" />
+                        <span>{{ isEn ? 'Create Boot Task' : '创建开机任务' }}</span>
+                      </el-dropdown-item>
+                      <el-dropdown-item v-if="canRow(row, 'BASIC_READ')" command="blockStorage">
+                        <i class="i-mdi-harddisk rw-dd-ic" aria-hidden="true" />
+                        <span>{{ isEn ? 'Block Storage & Snapshots' : '块存储与快照' }}</span>
+                      </el-dropdown-item>
+                      <el-dropdown-item v-if="canRow(row, 'BASIC_READ')" command="volumes">
+                        <i class="i-mdi-disc rw-dd-ic" aria-hidden="true" />
+                        <span>{{ t('redwood.tenantRegions.actVolumes') }}</span>
+                      </el-dropdown-item>
+                      <el-dropdown-item v-if="canRow(row, 'NETWORK_MANAGE')" command="security">
+                        <i class="i-mdi-shield-check-outline rw-dd-ic" aria-hidden="true" />
+                        <span>{{ t('redwood.tenantRegions.actSecurity') }}</span>
+                      </el-dropdown-item>
+                      <el-dropdown-item v-if="canRow(row, 'MYSQL_READ')" command="mysql">
+                        <i class="i-mdi-database-outline rw-dd-ic" aria-hidden="true" />
+                        <span>{{ t('redwood.tenantRegions.actMysql') }}</span>
+                      </el-dropdown-item>
+                      <el-dropdown-item v-if="canRow(row, 'BASIC_READ')" command="network">
+                        <i class="i-mdi-lan rw-dd-ic" aria-hidden="true" />
+                        <span>{{ isEn ? 'Networking (VCN)' : '网络管理 (VCN)' }}</span>
+                      </el-dropdown-item>
+                      <el-dropdown-item
+                        v-if="canRow(row, 'BASIC_READ')"
+                        divided
+                        command="sync"
+                        :disabled="syncState === 'running'"
+                      >
+                        <i class="i-mdi-sync rw-dd-ic" aria-hidden="true" />
+                        <span>{{ isEn ? 'Sync Region Resources' : '同步当前区域资源' }}</span>
+                      </el-dropdown-item>
+                    </el-dropdown-menu>
+                  </template>
+                </el-dropdown>
               </div>
             </td>
           </tr>
 
           <tr v-if="!visibleRows.length">
-            <td colspan="5" class="rw-empty-cell">
+            <td colspan="6" class="rw-empty-cell">
               {{ loading ? t('tenantRegions.list.loading') : rows.length ? t('redwood.tenantRegions.emptyFiltered') : t('tenantRegions.list.empty') }}
             </td>
           </tr>
@@ -646,6 +788,122 @@ onBeforeUnmount(() => {
   background: var(--rw-pine-bg);
   color: var(--rw-pine);
   border: 1px solid var(--rw-pine-border);
+}
+.rw-ai-pill {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: var(--rw-surface-subtle);
+  color: var(--rw-text-2);
+  border: 1px solid var(--rw-border);
+}
+.rw-summary-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  padding: 9px 16px;
+  background: var(--rw-banner);
+  border-bottom: 1px solid var(--rw-divider);
+}
+.rw-summary-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.rw-summary-k {
+  font-size: 12px;
+  color: var(--rw-text-muted);
+}
+.rw-summary-v {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--rw-text);
+}
+.rw-summary-ok {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--rw-ok);
+  margin-left: 3px;
+}
+.rw-summary-div {
+  width: 1px;
+  height: 14px;
+  background: var(--rw-border);
+}
+.rw-metric-link {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--rw-pine);
+  cursor: pointer;
+}
+.rw-metric-link:hover {
+  text-decoration: underline;
+}
+.rw-metric-num {
+  font-size: 14px;
+  font-weight: 700;
+}
+.rw-metric-unit {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--rw-text-2);
+}
+.rw-run-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--rw-ok);
+  margin-right: 4px;
+  vertical-align: middle;
+}
+.rw-spec-primary {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--rw-text);
+}
+.rw-db-boot-cell,
+.rw-sync-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+.rw-inline-meta-btn {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--rw-pine);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.rw-inline-meta-btn:hover {
+  text-decoration: underline;
+}
+.rw-col-act {
+  text-align: right;
+  width: 1%;
+}
+.rw-row-acts {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.rw-more-btn {
+  gap: 3px;
+}
+.rw-dd-ic {
+  font-size: 15px;
+  margin-right: 6px;
+  color: var(--rw-text-muted);
 }
 .rw-subtext {
   font-size: 11.5px;

@@ -239,7 +239,7 @@ onBeforeUnmount(() => {
     <div v-else-if="mutation.outcome === 'success' && !contextLocked" class="memos-notice" role="status"><p>{{ successLabel }}</p><GhostBtn @click="notes.clearMutation">{{ t('memo.dismiss') }}</GhostBtn></div>
     <PageErrorNotice v-if="problem">{{ errorLabel(problem) }} {{ loaded ? t('memo.retained') : '' }}</PageErrorNotice>
     <PageErrorNotice v-if="mutation.outcome === 'failed'">{{ errorLabel(mutation.problem) }}</PageErrorNotice>
-    <div v-if="screen === 'list'" ref="scrollArea" class="memos-table-scroll" :aria-busy="loading">
+    <div v-if="screen === 'list'" ref="scrollArea" v-loading="loading" :element-loading-text="t('memo.loading')" class="memos-table-scroll" :aria-busy="loading">
       <MobileRecordList v-if="compact" drilldown list-id="memos" :record-keys="visibleRows.map(row => row.id)" :loading="loading">
         <MobileRecordCard v-for="row in visibleRows" :key="row.id" :record-key="row.id" :summary-title="row.title || t('memo.untitled')" :summary-meta="preview(row) || dateLabel(row.updateTime || row.createTime)">
           <template #identity><h2 class="mobile-record-title">{{ row.title || t('memo.untitled') }}</h2></template>

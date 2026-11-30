@@ -116,7 +116,7 @@ onBeforeRouteUpdate(() => !credentialsBusy.value)
     <PageErrorNotice v-if="readProblem"><span>{{ problemText(readProblem) }} {{ readProblem.detail }} <span v-if="loaded">{{ t('cloudflareDns.retained') }}</span></span></PageErrorNotice>
     <div v-if="requiresReview && !operation" class="cloudflare-notice is-warning" role="alert"><span>{{ t('cloudflareDns.writeUnknown') }} <span v-if="reviewZone">{{ t('cloudflareDns.reviewTarget', { name: reviewZone.name }) }}</span> {{ t('cloudflareDns.recheckHint') }}</span><GhostBtn :loading="loading" :disabled="contextLocked || !selectedZone" @click="refresh">{{ t('cloudflareDns.recheck') }}</GhostBtn><GhostBtn :disabled="!reviewReady || contextLocked" @click="acknowledgeReview">{{ t('cloudflareDns.reviewed') }}</GhostBtn></div>
 
-    <div class="cloudflare-body" :aria-busy="loading || zonesLoading">
+    <div v-loading="loading || zonesLoading" :element-loading-text="t('pageLoading.loading')" class="cloudflare-body" :aria-busy="loading || zonesLoading">
       <div class="cloudflare-table-wrap">
         <MobileRecordList v-if="compact" drilldown :list-id="`cloudflare-${zoneId}`" :record-keys="records.map(record => record.id)" :loading="loading">
           <MobileRecordCard v-for="record in records" :key="record.id" :record-key="record.id" :summary-title="text(record.name)" :summary-meta="`${text(record.type)} · ${text(record.content)}`" :summary-status="t(record.proxied === true ? 'cloudflareDns.proxied' : record.proxied === false ? 'cloudflareDns.dnsOnly' : 'cloudflareDns.unknown')" :summary-tone="record.proxied === true ? 'success' : 'neutral'">

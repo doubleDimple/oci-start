@@ -86,6 +86,7 @@ const currentPageTitle = computed(() => {
   if (currentPath.value === '/redwood/billing/invoices') return t('redwood.nav.tenantInvoices')
   if (currentPath.value === '/redwood/billing/credits') return t('redwood.nav.tenantCredits')
   if (currentPath.value === '/redwood/network') return t('redwood.nav.tenantNetwork')
+  if (currentPath.value === '/redwood/block-storage') return t('redwood.nav.blockStorage')
   if (currentPath.value === '/redwood/announcements') return t('redwood.nav.tenantAnnouncements')
   if (currentPath.value === '/oci/storage/page') return t('redwood.nav.storageBuckets')
   if (currentPath.value === '/email/management') return t('redwood.nav.emailService')
@@ -195,6 +196,7 @@ function handleSelectFleet() {
   ) {
     const nextQuery = { ...route.query }
     delete nextQuery.tenantId
+    delete nextQuery.page
     void router.push({ path: currentPath.value, query: nextQuery })
     return
   }
@@ -228,9 +230,11 @@ function handleSelectAccount(accountId: string, regionId: string | null) {
     return
   }
   if (TENANT_SCOPED_PATHS.has(currentPath.value)) {
+    const nextQuery = { ...route.query, tenantId: targetTenantId, cloudType: '1' }
+    delete nextQuery.page
     void router.push({
       path: currentPath.value,
-      query: { ...route.query, tenantId: targetTenantId, cloudType: '1' },
+      query: nextQuery,
     })
     return
   }
@@ -257,10 +261,16 @@ function handleSelectRegion(regionId: string | null) {
     return
   }
   if (TENANT_SCOPED_PATHS.has(currentPath.value)) {
+    const nextQuery = { ...route.query, tenantId: targetTenantId, cloudType: '1' }
+    delete nextQuery.page
     void router.push({
       path: currentPath.value,
-      query: { ...route.query, tenantId: targetTenantId, cloudType: '1' },
+      query: nextQuery,
     })
+    return
+  }
+  if (currentPath.value === '/tenants/list' || currentPath.value === '/boot/dashboard' || currentPath.value === '/resource/list') {
+    void router.push(tenantDetailLocation(targetTenantId, 'info'))
   }
 }
 

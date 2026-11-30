@@ -519,7 +519,7 @@ onBeforeUnmount(() => {
     </section>
 
     <!-- Main Workspace Card -->
-    <section class="rw-card">
+    <section class="rw-card" v-loading="activePager.loading" :element-loading-text="t('emailManagement.loading')">
       <div class="rw-card-head rw-tabs-head">
         <div class="rw-underline-tabs" role="tablist">
           <button type="button" role="tab" :class="{ active: section === 'records' }" :aria-selected="section === 'records'" @click="setSection('records')">

@@ -458,7 +458,7 @@ onBeforeUnmount(() => {
     <PageErrorNotice v-if="nqProblem"><span>{{ t('networkQuality.title') }} · {{ t(`networkQuality.errors.${nqProblem.key}`) }}</span><button type="button" :disabled="nqLoading || contextLocked" @click="refreshNq">{{ t('networkQuality.refresh') }}</button></PageErrorNotice>
 
     <!-- Main Table Body: Resource Inventory -->
-    <div class="vps-table-body" :aria-busy="loading">
+    <div v-loading="loading" :element-loading-text="t('pageLoading.loading')" class="vps-table-body" :aria-busy="loading">
       <MobileRecordList v-if="compactViewport" drilldown list-id="vps-instances" :record-keys="visibleRows.map(({ row }) => String(row.id))" :loading="loading" class="vps-mobile-list">
         <MobileRecordCard v-for="{ row, metrics, agentState, latency } in visibleRows" :key="row.id" :record-key="String(row.id)" :summary-title="row.displayName || t('vps.unnamed')" :summary-meta="`${region(row)} · ${provider(row.cloudType)}`" :summary-status="flagLabel(row.onLineEnable)" :summary-tone="row.onLineEnable === 1 ? 'success' : row.onLineEnable === 0 ? 'danger' : 'neutral'" class="vps-mobile-card">
           <template #identity>

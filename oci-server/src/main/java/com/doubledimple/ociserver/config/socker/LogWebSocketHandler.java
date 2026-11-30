@@ -1,6 +1,8 @@
 package com.doubledimple.ociserver.config.socker;
 
+import com.doubledimple.ociserver.config.socket.WebSocketSessionGuard;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.CloseStatus;
@@ -36,6 +38,9 @@ public class LogWebSocketHandler extends TextWebSocketHandler {
 
     private static final String LOG_FILE = System.getProperty("user.dir") + File.separator + LOG_RELATIVE_PATH;
 
+    @Autowired(required = false)
+    private WebSocketSessionGuard sessionGuard;
+
     private final Set<WebSocketSession> sessions = new CopyOnWriteArraySet<>();
     private final ExecutorService executorService = Executors.newSingleThreadExecutor();
     private volatile boolean running = true;
@@ -43,6 +48,9 @@ public class LogWebSocketHandler extends TextWebSocketHandler {
 
     @Override
     public void afterConnectionEstablished(WebSocketSession session) {
+        if (sessionGuard != null && !sessionGuard.registerAndVerify(session)) {
+            return;
+        }
         sessions.add(session);
         if (sessions.size() == 1) { // 第一个连接时启动日志监控
             startLogMonitor();
@@ -53,6 +61,9 @@ public class LogWebSocketHandler extends TextWebSocketHandler {
 
     @Override
     public void afterConnectionClosed(WebSocketSession session, CloseStatus status) {
+        if (sessionGuard != null) {
+            sessionGuard.unregister(session);
+        }
         sessions.remove(session);
         if (sessions.isEmpty()) { // 没有连接时停止监控
             running = false;
@@ -123,8 +134,14 @@ public class LogWebSocketHandler extends TextWebSocketHandler {
         TextMessage message = new TextMessage(logMessage);
         for (WebSocketSession session : sessions) {
             try {
+                if (sessionGuard != null && !sessionGuard.verifyActive(session)) {
+                    sessions.remove(session);
+                    continue;
+                }
                 if (session.isOpen()) {
-                    session.sendMessage(message);
+                    synchronized (session) {
+                        session.sendMessage(message);
+                    }
                 }
             } catch (IOException e) {
                 log.debug("广播日志消息失败: {}", e.getMessage());

@@ -446,7 +446,7 @@ onBeforeUnmount(() => {
       </div>
 
       <!-- 表格区域（对齐租户管理 table-stage 与 tenant-table 样式） -->
-      <div class="table-stage" :class="{ 'is-refreshing': loading && loaded }">
+      <div v-loading="loading" :element-loading-text="t('pageLoading.loading')" class="table-stage" :class="{ 'is-refreshing': loading && loaded }">
         <div v-if="loading && loaded" class="refresh-track" aria-hidden="true">
           <span />
         </div>

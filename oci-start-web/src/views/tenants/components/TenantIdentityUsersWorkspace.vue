@@ -15,7 +15,77 @@ import { useCompactViewport } from '@/composables/useCompactViewport'
 import '../tenants.scss'
 
 type Row = Record<string, any>
-type LoadKey = 'users' | 'groups' | 'notifications' | 'mfa' | 'policy' | 'apiKeys'
+type LoadKey = 'users' | 'groups' | 'notifications' | 'mfa' | 'policy' | 'apiKeys' | 'credentials' | 'iamPolicies'
+type CredDrawerTab = 'apiKeys' | 'secretKeys' | 'authTokens' | 'capabilities'
+
+interface OciCustomerSecretKeyItem {
+  id: string
+  displayName: string
+  lifecycleState: string
+  timeCreated?: string | number | null
+  timeExpires?: string | number | null
+}
+
+interface OciAuthTokenItem {
+  id: string
+  description: string
+  lifecycleState: string
+  timeCreated?: string | number | null
+  timeExpires?: string | number | null
+}
+
+interface OciUserCapabilities {
+  canUseConsolePassword: boolean | null
+  canUseApiKeys: boolean | null
+  canUseAuthTokens: boolean | null
+  canUseCustomerSecretKeys: boolean | null
+  canUseSmtpCredentials: boolean | null
+}
+
+interface OciUserCredentialsData {
+  tenantId: string
+  userId: string
+  userName?: string
+  currentPanelUser: boolean
+  canManage: boolean
+  region: string
+  homeRegion: string
+  objectStorageNamespace: string
+  s3Endpoint: string
+  maxSecretKeys: number
+  maxAuthTokens: number
+  secretKeys: OciCustomerSecretKeyItem[]
+  authTokens: OciAuthTokenItem[]
+  capabilities: OciUserCapabilities
+}
+
+interface OciPolicyStatementAudit {
+  statement: string
+  risk: 'HIGH' | 'MEDIUM' | 'LOW'
+}
+
+interface OciPolicyAuditItem {
+  id: string
+  name: string
+  description: string
+  compartmentId: string
+  compartmentName: string
+  lifecycleState: string
+  timeCreated?: string | number | null
+  risk: 'HIGH' | 'MEDIUM' | 'LOW'
+  highRiskCount: number
+  statementCount: number
+  statements: OciPolicyStatementAudit[]
+}
+
+interface OciPolicyAuditData {
+  tenantId: string
+  totalPolicies: number
+  totalStatements: number
+  highRiskCount: number
+  mediumRiskCount: number
+  policies: OciPolicyAuditItem[]
+}
 
 interface OciApiKeyItem {
   keyId?: string
@@ -35,6 +105,18 @@ interface OciUserApiKeyData {
   canDelete: boolean
   totalCount: number
   keys: OciApiKeyItem[]
+}
+
+interface CreatedOciApiKeyResult {
+  keyId?: string
+  fingerprint?: string
+  lifecycleState?: string
+  timeCreated?: string | number | null
+  generated: boolean
+  privateKeyPem?: string | null
+  publicKeyPem?: string | null
+  ociConfigSnippet?: string | null
+  suggestedFileName?: string | null
 }
 
 const props = withDefaults(defineProps<{
@@ -59,7 +141,8 @@ const canManageSecurity = computed(() => !!props.tenant && allowed('DOMAIN_SECUR
 const canManageDomainUsers = computed(() => !!props.tenant && allowed('DOMAIN_USER_MANAGE'))
 const tenantName = computed(() => props.tenant?.defName || props.tenant?.tenancyName || t('tenantIdentity.currentTenant'))
 
-const tab = ref<'users' | 'notifications' | 'mfa'>('users')
+const isEn = computed(() => locale.value.startsWith('en'))
+const tab = ref<'users' | 'policies' | 'notifications' | 'mfa'>('users')
 const editor = ref('')
 const keyword = ref('')
 const userDrawerVisible = computed(() => canReadUsers.value && editor.value === 'user')
@@ -81,6 +164,8 @@ const loading = reactive<Record<LoadKey, boolean>>({
   mfa: false,
   policy: false,
   apiKeys: false,
+  credentials: false,
+  iamPolicies: false,
 })
 const errors = reactive<Record<LoadKey, unknown>>({
   users: null,
@@ -89,6 +174,8 @@ const errors = reactive<Record<LoadKey, unknown>>({
   mfa: null,
   policy: null,
   apiKeys: null,
+  credentials: null,
+  iamPolicies: null,
 })
 
 const users = ref<Row[]>([])
@@ -130,12 +217,40 @@ const credentials = ref<Row | null>(null)
 const passwordResetNotice = ref('')
 const apiKeyUser = ref<Row | null>(null)
 const apiKeyData = ref<OciUserApiKeyData | null>(null)
+const apiKeyCreateOpen = ref(false)
+const apiKeyCreateMode = ref<'generate' | 'upload'>('generate')
+const apiKeyPublicPem = ref('')
+const createdApiKeyResult = ref<CreatedOciApiKeyResult | null>(null)
+const credDrawerTab = ref<CredDrawerTab>('apiKeys')
+const credData = ref<OciUserCredentialsData | null>(null)
+const secretKeyName = ref('')
+const createdSecretKey = ref<Row | null>(null)
+const authTokenDesc = ref('')
+const createdAuthToken = ref<Row | null>(null)
+const capForm = reactive({
+  canUseConsolePassword: true,
+  canUseApiKeys: true,
+  canUseAuthTokens: true,
+  canUseCustomerSecretKeys: true,
+  canUseSmtpCredentials: false,
+})
+const iamPolicyAudit = ref<OciPolicyAuditData | null>(null)
+const policyRiskFilter = ref<'ALL' | 'HIGH'>('ALL')
+const filteredAuditPolicies = computed(() => {
+  const list = iamPolicyAudit.value?.policies || []
+  if (policyRiskFilter.value === 'HIGH') {
+    return list.filter(item => item.risk === 'HIGH' || item.risk === 'MEDIUM')
+  }
+  return list
+})
 const expandedKeyIds = reactive<Record<string, boolean>>({})
 const apiKeyCopyState = reactive<Record<string, { status: '' | 'copied' | 'failed'; message: string }>>({})
 const apiKeyCopyTimers = new Map<string, ReturnType<typeof setTimeout>>()
 let lastCopyAnnouncement = ''
 
 const apiKeys = computed(() => apiKeyData.value?.keys || [])
+const canCreateApiKey = computed(() => Boolean(apiKeyData.value?.canDelete) && apiKeys.value.length < 3)
+const apiKeyLimitReached = computed(() => Boolean(apiKeyData.value?.canDelete) && apiKeys.value.length >= 3)
 const extraPanelKeyCount = computed(() => {
   if (!apiKeyData.value?.currentPanelUser) return 0
   return apiKeys.value.filter(item => !item.currentInUse && String(item.lifecycleState || '').toUpperCase() !== 'DELETED').length
@@ -393,6 +508,8 @@ function closeEditor() {
   notificationEmail.value = ''
   apiKeyUser.value = null
   apiKeyData.value = null
+  apiKeyCreateOpen.value = false
+  apiKeyPublicPem.value = ''
   errors.apiKeys = null
   clearApiKeyCopyStates()
 }
@@ -424,10 +541,245 @@ function openApiKeys(user: Row) {
   if (!canReadUsers.value || !user?.id) return
   apiKeyUser.value = user
   apiKeyData.value = null
+  credData.value = null
+  credDrawerTab.value = 'apiKeys'
+  apiKeyCreateOpen.value = false
+  apiKeyCreateMode.value = 'generate'
+  apiKeyPublicPem.value = ''
+  secretKeyName.value = ''
+  authTokenDesc.value = ''
   errors.apiKeys = null
+  errors.credentials = null
   clearApiKeyCopyStates()
   editor.value = 'apiKeys'
   void loadApiKeys()
+  void loadUserCredentials()
+}
+
+function loadUserCredentials() {
+  const user = apiKeyUser.value
+  if (!canReadUsers.value || !tenantId.value || !user?.id) return
+  return read(
+    'credentials',
+    async signal => {
+      const result = await tenantGet('/tenants/oracle-users/credentials', {
+        tenantId: tenantId.value,
+        userId: user.id,
+      }, { signal })
+      if (result?.success === false) {
+        throw new Error(result.message || t('tenantIdentity.messages.error'))
+      }
+      return (result?.data || null) as OciUserCredentialsData | null
+    },
+    data => {
+      credData.value = data
+      if (data?.capabilities) {
+        capForm.canUseConsolePassword = Boolean(data.capabilities.canUseConsolePassword)
+        capForm.canUseApiKeys = Boolean(data.capabilities.canUseApiKeys)
+        capForm.canUseAuthTokens = Boolean(data.capabilities.canUseAuthTokens)
+        capForm.canUseCustomerSecretKeys = Boolean(data.capabilities.canUseCustomerSecretKeys)
+        capForm.canUseSmtpCredentials = Boolean(data.capabilities.canUseSmtpCredentials)
+      }
+    },
+  )
+}
+
+async function submitCreateSecretKey() {
+  const user = apiKeyUser.value
+  if (!user?.id || !credData.value?.canManage || busy.value) return
+  await mutate(
+    async () => {
+      const result = await tenantPost('/tenants/oracle-users/secret-keys/create', {
+        tenantId: tenantId.value,
+        userId: user.id,
+        displayName: secretKeyName.value.trim() || undefined,
+      })
+      if (result?.success === false) {
+        throw new Error(result.message || t('tenantIdentity.messages.error'))
+      }
+      return result?.data || null
+    },
+    async data => {
+      secretKeyName.value = ''
+      createdSecretKey.value = data
+      await loadUserCredentials()
+    },
+    '',
+  )
+  if (createdSecretKey.value) {
+    ElMessage.success(isEn.value ? 'S3 Customer Secret Key created' : '已生成 S3 Customer Secret Key（请立即保存 Secret Key）')
+  }
+}
+
+async function handleDeleteSecretKey(item: OciCustomerSecretKeyItem) {
+  const user = apiKeyUser.value
+  if (!user?.id || !credData.value?.canManage) return
+  if (!await confirm(
+    isEn.value
+      ? `Delete S3 Customer Secret Key "${item.displayName || item.id}"? Applications using this AK/SK will lose access immediately.`
+      : `确认删除 S3 密钥「${item.displayName || item.id}」？使用该 AK/SK 的 Rclone / 对象存储客户端将立即失效。`,
+    isEn.value ? 'Delete S3 Secret Key' : '删除 S3 密钥',
+  )) return
+  await mutate(
+    async () => {
+      const result = await tenantPost('/tenants/oracle-users/secret-keys/delete', {
+        tenantId: tenantId.value,
+        userId: user.id,
+        keyId: item.id,
+      })
+      if (result?.success === false) throw new Error(result.message || t('tenantIdentity.messages.error'))
+      return result
+    },
+    async () => {
+      await loadUserCredentials()
+    },
+    'tenantIdentity.messages.saved',
+  )
+}
+
+async function submitCreateAuthToken() {
+  const user = apiKeyUser.value
+  if (!user?.id || !credData.value?.canManage || busy.value) return
+  await mutate(
+    async () => {
+      const result = await tenantPost('/tenants/oracle-users/auth-tokens/create', {
+        tenantId: tenantId.value,
+        userId: user.id,
+        description: authTokenDesc.value.trim() || undefined,
+      })
+      if (result?.success === false) throw new Error(result.message || t('tenantIdentity.messages.error'))
+      return result?.data || null
+    },
+    async data => {
+      authTokenDesc.value = ''
+      createdAuthToken.value = data
+      await loadUserCredentials()
+    },
+    '',
+  )
+  if (createdAuthToken.value) {
+    ElMessage.success(isEn.value ? 'Auth Token created' : '已生成 Auth Token（请立即保存令牌）')
+  }
+}
+
+async function handleDeleteAuthToken(item: OciAuthTokenItem) {
+  const user = apiKeyUser.value
+  if (!user?.id || !credData.value?.canManage) return
+  if (!await confirm(
+    isEn.value
+      ? `Revoke Auth Token "${item.description || item.id}"?`
+      : `确认吊销 Auth Token「${item.description || item.id}」？`,
+    isEn.value ? 'Revoke Auth Token' : '吊销 Auth Token',
+  )) return
+  await mutate(
+    async () => {
+      const result = await tenantPost('/tenants/oracle-users/auth-tokens/delete', {
+        tenantId: tenantId.value,
+        userId: user.id,
+        tokenId: item.id,
+      })
+      if (result?.success === false) throw new Error(result.message || t('tenantIdentity.messages.error'))
+      return result
+    },
+    async () => {
+      await loadUserCredentials()
+    },
+    'tenantIdentity.messages.saved',
+  )
+}
+
+async function submitCapabilities() {
+  const user = apiKeyUser.value
+  if (!user?.id || !credData.value?.canManage || busy.value) return
+  await mutate(
+    async () => {
+      const result = await tenantPost('/tenants/oracle-users/capabilities', {
+        tenantId: tenantId.value,
+        userId: user.id,
+        canUseConsolePassword: capForm.canUseConsolePassword,
+        canUseApiKeys: credData.value?.currentPanelUser ? true : capForm.canUseApiKeys,
+        canUseAuthTokens: capForm.canUseAuthTokens,
+        canUseCustomerSecretKeys: capForm.canUseCustomerSecretKeys,
+        canUseSmtpCredentials: capForm.canUseSmtpCredentials,
+      })
+      if (result?.success === false) throw new Error(result.message || t('tenantIdentity.messages.error'))
+      return result
+    },
+    async () => {
+      await loadUserCredentials()
+    },
+    'tenantIdentity.messages.saved',
+  )
+}
+
+function loadIamPolicies() {
+  if (!canReadUsers.value || !tenantId.value) return
+  return read(
+    'iamPolicies',
+    async signal => {
+      const result = await tenantGet('/tenants/oracle-policies', { tenantId: tenantId.value }, { signal })
+      if (result?.success === false) throw new Error(result.message || t('tenantIdentity.messages.error'))
+      return (result?.data || null) as OciPolicyAuditData | null
+    },
+    data => {
+      iamPolicyAudit.value = data
+    },
+  )
+}
+
+function toggleCreateApiKeyPanel() {
+  if (!canCreateApiKey.value) return
+  apiKeyCreateOpen.value = !apiKeyCreateOpen.value
+  if (apiKeyCreateOpen.value) {
+    apiKeyCreateMode.value = 'generate'
+    apiKeyPublicPem.value = ''
+  }
+}
+
+async function submitCreateApiKey() {
+  const user = apiKeyUser.value
+  if (!user?.id || !canCreateApiKey.value || busy.value) return
+  const isUpload = apiKeyCreateMode.value === 'upload'
+  const pem = apiKeyPublicPem.value.trim()
+  if (isUpload && (!pem.startsWith('-----BEGIN ') || !pem.includes('PUBLIC KEY-----'))) {
+    ElMessage.warning(t('tenantIdentity.validation.publicKeyPem'))
+    return
+  }
+  await mutate(
+    async () => {
+      const result = await tenantPost('/tenants/oracle-users/api-keys/create', {
+        tenantId: tenantId.value,
+        userId: user.id,
+        ...(isUpload ? { publicKeyPem: pem } : {}),
+      })
+      if (result?.success === false) {
+        throw new Error(result.message || t('tenantIdentity.messages.error'))
+      }
+      return (result?.data || null) as CreatedOciApiKeyResult | null
+    },
+    async data => {
+      apiKeyCreateOpen.value = false
+      apiKeyPublicPem.value = ''
+      createdApiKeyResult.value = data
+      await loadApiKeys()
+    },
+    'tenantIdentity.messages.apiKeyCreated',
+  )
+}
+
+function downloadCreatedPrivateKey() {
+  const result = createdApiKeyResult.value
+  if (!result?.privateKeyPem) return
+  const blob = new Blob([result.privateKeyPem], { type: 'application/x-pem-file;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = result.suggestedFileName || 'oci_api_key.pem'
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+  ElMessage.success(t('tenantIdentity.messages.privateKeyDownloaded'))
 }
 
 function loadApiKeys() {
@@ -666,6 +1018,7 @@ function copyCredentials() {
 
 function refreshCurrentTab() {
   if (tab.value === 'users') void loadUsers()
+  else if (tab.value === 'policies') void loadIamPolicies()
   else if (tab.value === 'notifications') void loadRecipients()
   else void loadMfa()
 }
@@ -706,6 +1059,15 @@ watch(() => tenantId.value, () => {
   notificationEmail.value = ''
   apiKeyUser.value = null
   apiKeyData.value = null
+  credData.value = null
+  credDrawerTab.value = 'apiKeys'
+  apiKeyCreateOpen.value = false
+  apiKeyPublicPem.value = ''
+  createdApiKeyResult.value = null
+  createdSecretKey.value = null
+  createdAuthToken.value = null
+  iamPolicyAudit.value = null
+  policyRiskFilter.value = 'ALL'
   clearApiKeyCopyStates()
   if (canReadUsers.value) void loadUsers()
 }, { immediate: true })
@@ -713,6 +1075,7 @@ watch(() => tenantId.value, () => {
 watch(tab, value => {
   editor.value = ''
   if (!canReadUsers.value) return
+  if (value === 'policies') void loadIamPolicies()
   if (value === 'notifications') void loadRecipients()
   if (value === 'mfa') void loadMfa()
 })
@@ -766,6 +1129,18 @@ defineExpose({
             >
               <i class="i-mdi-account-group-outline" aria-hidden="true" />
               <span>{{ t('tenantIdentity.tabs.users') }}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              class="identity-tab-btn"
+              :class="{ 'is-active': tab === 'policies' }"
+              :aria-selected="tab === 'policies'"
+              :disabled="busy"
+              @click="tab = 'policies'"
+            >
+              <i class="i-mdi-shield-search" aria-hidden="true" />
+              <span>{{ isEn ? 'IAM Policy Audit' : 'IAM 策略审计' }}</span>
             </button>
             <button
               v-if="canManageSecurity"
@@ -1122,6 +1497,92 @@ defineExpose({
             </div>
           </div>
 
+          <div v-else-if="tab === 'policies'" key="policies" class="identity-tab-pane">
+            <div
+              class="identity-policy-audit-stage"
+              v-loading="loading.iamPolicies"
+              :element-loading-text="isEn ? 'Loading IAM policies…' : '正在拉取租户 IAM 策略…'"
+            >
+              <div v-if="errors.iamPolicies" class="identity-notice-wrap-inline">
+                <PageErrorNotice>
+                  <p>{{ errorMessage(errors.iamPolicies) }}</p>
+                  <GhostBtn @click="loadIamPolicies">{{ t('tenant.common.retry') }}</GhostBtn>
+                </PageErrorNotice>
+              </div>
+              <template v-else-if="iamPolicyAudit">
+                <div class="policy-audit-head">
+                  <div class="policy-audit-metrics">
+                    <span class="policy-metric-chip">
+                      {{ isEn ? 'Policies' : '策略总数' }}: <strong>{{ iamPolicyAudit.totalPolicies }}</strong>
+                    </span>
+                    <span class="policy-metric-chip">
+                      {{ isEn ? 'Statements' : '语句总数' }}: <strong>{{ iamPolicyAudit.totalStatements }}</strong>
+                    </span>
+                    <span class="policy-metric-chip" :class="iamPolicyAudit.highRiskCount > 0 ? 'is-high' : 'is-safe'">
+                      {{ isEn ? 'High-Privilege' : '高危提权语句' }}: <strong>{{ iamPolicyAudit.highRiskCount }}</strong>
+                    </span>
+                    <span v-if="iamPolicyAudit.mediumRiskCount > 0" class="policy-metric-chip is-med">
+                      {{ isEn ? 'Tenancy-Wide' : '租户级管理语句' }}: <strong>{{ iamPolicyAudit.mediumRiskCount }}</strong>
+                    </span>
+                  </div>
+                  <div class="policy-risk-filters">
+                    <button
+                      type="button"
+                      class="policy-filter-btn"
+                      :class="{ 'is-active': policyRiskFilter === 'ALL' }"
+                      @click="policyRiskFilter = 'ALL'"
+                    >
+                      {{ isEn ? 'All Policies' : '全部策略' }}
+                    </button>
+                    <button
+                      type="button"
+                      class="policy-filter-btn"
+                      :class="{ 'is-active': policyRiskFilter === 'HIGH' }"
+                      @click="policyRiskFilter = 'HIGH'"
+                    >
+                      {{ isEn ? 'Privileged Only' : '仅看高/中危' }}
+                    </button>
+                  </div>
+                </div>
+
+                <div v-if="!filteredAuditPolicies.length" class="tenant-empty" role="status">
+                  <div class="empty-icon"><i class="i-mdi-shield-check-outline" aria-hidden="true" /></div>
+                  <h3>{{ isEn ? 'No matching IAM policies' : '暂无匹配的 IAM 策略记录' }}</h3>
+                </div>
+                <div v-else class="policy-audit-list">
+                  <article
+                    v-for="pol in filteredAuditPolicies"
+                    :key="pol.id"
+                    class="policy-audit-card"
+                    :class="`is-risk-${pol.risk.toLowerCase()}`"
+                  >
+                    <div class="policy-audit-card-head">
+                      <div class="policy-audit-title-row">
+                        <strong>{{ pol.name }}</strong>
+                        <span class="policy-risk-badge" :class="`is-${pol.risk.toLowerCase()}`">
+                          {{ pol.risk === 'HIGH' ? (isEn ? 'High Privilege' : '高危提权') : pol.risk === 'MEDIUM' ? (isEn ? 'Tenancy Manage' : '租户级管理') : (isEn ? 'Standard' : '常规') }}
+                        </span>
+                        <span class="policy-comp-tag">{{ pol.compartmentName }}</span>
+                      </div>
+                      <span class="secondary">{{ formatApiKeyTime(pol.timeCreated) }}</span>
+                    </div>
+                    <p v-if="pol.description" class="secondary policy-audit-desc">{{ pol.description }}</p>
+                    <ul class="policy-stmt-list">
+                      <li
+                        v-for="(stmt, sIdx) in pol.statements"
+                        :key="`${pol.id}-${sIdx}`"
+                        class="policy-stmt-item"
+                        :class="`is-${stmt.risk.toLowerCase()}`"
+                      >
+                        <code>{{ stmt.statement }}</code>
+                      </li>
+                    </ul>
+                  </article>
+                </div>
+              </template>
+            </div>
+          </div>
+
           <div v-else-if="canManageSecurity" key="mfa" class="identity-tab-pane">
             <div
               class="identity-mfa-stage"
@@ -1329,9 +1790,52 @@ defineExpose({
       </template>
       <div
         class="identity-drawer-body"
-        v-loading="loading.apiKeys"
+        v-loading="credDrawerTab === 'apiKeys' ? loading.apiKeys : loading.credentials"
         :element-loading-text="t('tenantIdentity.loading.apiKeys')"
       >
+        <div class="cred-drawer-tabs" role="tablist" :aria-label="isEn ? 'User credentials' : '用户凭据与能力'">
+          <button
+            type="button"
+            role="tab"
+            class="cred-tab-btn"
+            :aria-selected="credDrawerTab === 'apiKeys'"
+            @click="credDrawerTab = 'apiKeys'"
+          >
+            <span>API Keys</span>
+            <span class="cred-tab-cnt">{{ apiKeys.length }}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="cred-tab-btn"
+            :aria-selected="credDrawerTab === 'secretKeys'"
+            @click="credDrawerTab = 'secretKeys'"
+          >
+            <span>{{ isEn ? 'S3 Keys' : 'S3 密钥' }}</span>
+            <span class="cred-tab-cnt">{{ credData?.secretKeys.length ?? 0 }}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="cred-tab-btn"
+            :aria-selected="credDrawerTab === 'authTokens'"
+            @click="credDrawerTab = 'authTokens'"
+          >
+            <span>Auth Tokens</span>
+            <span class="cred-tab-cnt">{{ credData?.authTokens.length ?? 0 }}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="cred-tab-btn"
+            :aria-selected="credDrawerTab === 'capabilities'"
+            @click="credDrawerTab = 'capabilities'"
+          >
+            <span>{{ isEn ? 'Capabilities' : '能力开关' }}</span>
+          </button>
+        </div>
+
+        <template v-if="credDrawerTab === 'apiKeys'">
         <PageErrorNotice v-if="errors.apiKeys">
           <p>{{ errorMessage(errors.apiKeys) }}</p>
           <el-button text @click="loadApiKeys">{{ t('tenantIdentity.actions.reload') }}</el-button>
@@ -1354,6 +1858,53 @@ defineExpose({
           show-icon
           class="api-key-alert"
         />
+
+        <div v-if="!errors.apiKeys && apiKeyCreateOpen && canCreateApiKey" class="api-key-create-card">
+          <div class="api-key-mode-bar" role="radiogroup" :aria-label="t('tenantIdentity.labels.apiKeyCreateMode')">
+            <button
+              type="button"
+              role="radio"
+              class="api-key-mode-btn"
+              :class="{ 'is-active': apiKeyCreateMode === 'generate' }"
+              :aria-checked="apiKeyCreateMode === 'generate'"
+              :disabled="busy"
+              @click="apiKeyCreateMode = 'generate'"
+            >
+              {{ t('tenantIdentity.labels.apiKeyModeGenerate') }}
+            </button>
+            <button
+              type="button"
+              role="radio"
+              class="api-key-mode-btn"
+              :class="{ 'is-active': apiKeyCreateMode === 'upload' }"
+              :aria-checked="apiKeyCreateMode === 'upload'"
+              :disabled="busy"
+              @click="apiKeyCreateMode = 'upload'"
+            >
+              {{ t('tenantIdentity.labels.apiKeyModeUpload') }}
+            </button>
+          </div>
+          <p v-if="apiKeyCreateMode === 'generate'" class="api-key-create-hint">
+            {{ t('tenantIdentity.descriptions.apiKeyGenerateHint') }}
+          </p>
+          <el-input
+            v-else
+            v-model="apiKeyPublicPem"
+            type="textarea"
+            :rows="4"
+            class="api-key-pem-input"
+            :placeholder="t('tenantIdentity.placeholders.publicKeyPem')"
+            :disabled="busy"
+          />
+          <div class="api-key-create-actions">
+            <el-button size="small" :disabled="busy" @click="apiKeyCreateOpen = false">
+              {{ t('tenantIdentity.actions.cancel') }}
+            </el-button>
+            <el-button type="primary" size="small" :loading="busy" @click="submitCreateApiKey">
+              {{ t('tenantIdentity.actions.createApiKey') }}
+            </el-button>
+          </div>
+        </div>
 
         <div v-if="!errors.apiKeys && apiKeys.length" class="api-key-list">
           <article
@@ -1482,14 +2033,237 @@ defineExpose({
           <div class="empty-icon"><i class="i-mdi-key-off-outline" aria-hidden="true" /></div>
           <h3>{{ t('tenantIdentity.empty.apiKeys') }}</h3>
         </div>
+        </template>
+
+        <!-- TAB 2: S3 CUSTOMER SECRET KEYS (AK/SK) -->
+        <template v-else-if="credDrawerTab === 'secretKeys'">
+          <PageErrorNotice v-if="errors.credentials">
+            <p>{{ errorMessage(errors.credentials) }}</p>
+            <el-button text @click="loadUserCredentials">{{ t('tenantIdentity.actions.reload') }}</el-button>
+          </PageErrorNotice>
+          <template v-else>
+            <div v-if="credData?.s3Endpoint" class="cred-endpoint-box">
+              <span class="cred-endpoint-label">{{ isEn ? 'S3 Compatible Endpoint' : 'S3 兼容接入点 (Rclone / AList)' }}</span>
+              <div class="cred-endpoint-row">
+                <code>{{ credData.s3Endpoint }}</code>
+                <el-button size="small" @click="copy(credData.s3Endpoint)">{{ t('tenantIdentity.actions.copy') }}</el-button>
+              </div>
+            </div>
+
+            <div v-if="credData?.canManage" class="cred-inline-create">
+              <el-input
+                v-model="secretKeyName"
+                size="small"
+                :placeholder="isEn ? 'Key name (e.g. rclone-backup)' : '密钥名称（例如：rclone-backup）'"
+                :disabled="busy || (credData?.secretKeys.length ?? 0) >= 2"
+              />
+              <el-button
+                type="primary"
+                size="small"
+                :loading="busy"
+                :disabled="(credData?.secretKeys.length ?? 0) >= 2"
+                @click="submitCreateSecretKey"
+              >
+                {{ isEn ? 'Generate AK/SK' : '生成 S3 密钥' }}
+              </el-button>
+            </div>
+            <p v-if="(credData?.secretKeys.length ?? 0) >= 2" class="secondary cred-limit-note">
+              {{ isEn ? 'Limit reached (max 2 Customer Secret Keys per user).' : '已达到单用户上限（最多 2 个 S3 密钥），请先删除旧密钥。' }}
+            </p>
+
+            <div v-if="credData?.secretKeys.length" class="api-key-list">
+              <article v-for="sk in credData.secretKeys" :key="sk.id" class="api-key-card">
+                <div class="api-key-card-head">
+                  <div class="api-key-badges">
+                    <strong>{{ sk.displayName || '—' }}</strong>
+                    <span class="api-key-status-pill is-active">
+                      <span class="api-key-status-dot" aria-hidden="true" />
+                      {{ sk.lifecycleState }}
+                    </span>
+                  </div>
+                  <el-button
+                    v-if="credData.canManage"
+                    type="danger"
+                    plain
+                    size="small"
+                    :disabled="busy"
+                    @click="handleDeleteSecretKey(sk)"
+                  >
+                    {{ isEn ? 'Delete' : '删除' }}
+                  </el-button>
+                </div>
+                <div class="api-key-fp-row">
+                  <div class="api-key-fp-main">
+                    <span class="api-key-fp-tag">Access Key</span>
+                    <code class="api-key-code">{{ sk.id }}</code>
+                  </div>
+                  <el-button size="small" text @click="copy(sk.id)">{{ t('tenantIdentity.actions.copy') }}</el-button>
+                </div>
+                <div class="api-key-card-foot">
+                  <span class="api-key-time">
+                    <i class="i-mdi-clock-outline" aria-hidden="true" />
+                    {{ formatApiKeyTime(sk.timeCreated) }}
+                  </span>
+                </div>
+              </article>
+            </div>
+            <div v-else-if="!loading.credentials" class="tenant-empty api-key-empty" role="status">
+              <div class="empty-icon"><i class="i-mdi-bucket-outline" aria-hidden="true" /></div>
+              <h3>{{ isEn ? 'No S3 Customer Secret Keys' : '暂无 S3 兼容密钥 (AK/SK)' }}</h3>
+            </div>
+          </template>
+        </template>
+
+        <!-- TAB 3: AUTH TOKENS (OCIR / Git) -->
+        <template v-else-if="credDrawerTab === 'authTokens'">
+          <PageErrorNotice v-if="errors.credentials">
+            <p>{{ errorMessage(errors.credentials) }}</p>
+            <el-button text @click="loadUserCredentials">{{ t('tenantIdentity.actions.reload') }}</el-button>
+          </PageErrorNotice>
+          <template v-else>
+            <div v-if="credData?.canManage" class="cred-inline-create">
+              <el-input
+                v-model="authTokenDesc"
+                size="small"
+                :placeholder="isEn ? 'Description (e.g. docker-ocir)' : '令牌描述（例如：docker-ocir）'"
+                :disabled="busy || (credData?.authTokens.length ?? 0) >= 2"
+              />
+              <el-button
+                type="primary"
+                size="small"
+                :loading="busy"
+                :disabled="(credData?.authTokens.length ?? 0) >= 2"
+                @click="submitCreateAuthToken"
+              >
+                {{ isEn ? 'Generate Token' : '生成令牌' }}
+              </el-button>
+            </div>
+            <p v-if="(credData?.authTokens.length ?? 0) >= 2" class="secondary cred-limit-note">
+              {{ isEn ? 'Limit reached (max 2 Auth Tokens per user).' : '已达到单用户上限（最多 2 个 Auth Token），请先吊销旧令牌。' }}
+            </p>
+
+            <div v-if="credData?.authTokens.length" class="api-key-list">
+              <article v-for="tok in credData.authTokens" :key="tok.id" class="api-key-card">
+                <div class="api-key-card-head">
+                  <div class="api-key-badges">
+                    <strong>{{ tok.description || '—' }}</strong>
+                    <span class="api-key-status-pill is-active">
+                      <span class="api-key-status-dot" aria-hidden="true" />
+                      {{ tok.lifecycleState }}
+                    </span>
+                  </div>
+                  <el-button
+                    v-if="credData.canManage"
+                    type="danger"
+                    plain
+                    size="small"
+                    :disabled="busy"
+                    @click="handleDeleteAuthToken(tok)"
+                  >
+                    {{ isEn ? 'Revoke' : '吊销' }}
+                  </el-button>
+                </div>
+                <div class="api-key-card-foot">
+                  <span class="api-key-time">
+                    <i class="i-mdi-clock-outline" aria-hidden="true" />
+                    {{ formatApiKeyTime(tok.timeCreated) }}
+                  </span>
+                  <code class="cred-token-id">{{ tok.id }}</code>
+                </div>
+              </article>
+            </div>
+            <div v-else-if="!loading.credentials" class="tenant-empty api-key-empty" role="status">
+              <div class="empty-icon"><i class="i-mdi-shield-key-outline" aria-hidden="true" /></div>
+              <h3>{{ isEn ? 'No Auth Tokens' : '暂无 Auth Token 授权令牌' }}</h3>
+            </div>
+          </template>
+        </template>
+
+        <!-- TAB 4: USER CAPABILITIES -->
+        <template v-else>
+          <PageErrorNotice v-if="errors.credentials">
+            <p>{{ errorMessage(errors.credentials) }}</p>
+            <el-button text @click="loadUserCredentials">{{ t('tenantIdentity.actions.reload') }}</el-button>
+          </PageErrorNotice>
+          <div v-else class="drawer-section-card cred-caps-card">
+            <div class="setting-row">
+              <div class="setting-copy">
+                <strong>{{ isEn ? 'Console Password Login' : '控制台密码登录 (Console Password)' }}</strong>
+                <p class="secondary">{{ isEn ? 'Allow signing into the cloud web console with a password.' : '关闭后该用户无法使用账号密码登录云端网页控制台。' }}</p>
+              </div>
+              <el-switch v-model="capForm.canUseConsolePassword" :disabled="busy || !credData?.canManage" />
+            </div>
+            <div class="setting-row">
+              <div class="setting-copy">
+                <strong>{{ isEn ? 'API Signing Keys' : 'API 密钥调用 (API Keys)' }}</strong>
+                <p class="secondary">
+                  {{ credData?.currentPanelUser
+                    ? (isEn ? 'Locked ON for the active panel API user to prevent lockout.' : '当前面板正在使用该用户，已锁定开启以防面板失联。')
+                    : (isEn ? 'Allow API signing key authentication for SDK / CLI calls.' : '控制该用户是否允许通过 API Key 调用云端接口。') }}
+                </p>
+              </div>
+              <el-switch v-model="capForm.canUseApiKeys" :disabled="busy || !credData?.canManage || !!credData?.currentPanelUser" />
+            </div>
+            <div class="setting-row">
+              <div class="setting-copy">
+                <strong>{{ isEn ? 'Auth Tokens' : '授权令牌 (Auth Tokens)' }}</strong>
+                <p class="secondary">{{ isEn ? 'Used for Container Registry (OCIR) and third-party auth.' : '用于容器镜像仓库 (OCIR) 及部分第三方客户端登录认证。' }}</p>
+              </div>
+              <el-switch v-model="capForm.canUseAuthTokens" :disabled="busy || !credData?.canManage" />
+            </div>
+            <div class="setting-row">
+              <div class="setting-copy">
+                <strong>{{ isEn ? 'S3 Customer Secret Keys' : 'S3 兼容密钥 (Customer Secret Keys)' }}</strong>
+                <p class="secondary">{{ isEn ? 'Allow S3-compatible Object Storage AK/SK access.' : '允许生成与使用对象存储 S3 兼容 AK/SK 密钥。' }}</p>
+              </div>
+              <el-switch v-model="capForm.canUseCustomerSecretKeys" :disabled="busy || !credData?.canManage" />
+            </div>
+            <div class="setting-row">
+              <div class="setting-copy">
+                <strong>{{ isEn ? 'SMTP Credentials' : '邮件 SMTP 凭据 (SMTP Credentials)' }}</strong>
+                <p class="secondary">{{ isEn ? 'Allow generating SMTP credentials for Email Delivery.' : '允许用于邮件发送服务的 SMTP 发信认证。' }}</p>
+              </div>
+              <el-switch v-model="capForm.canUseSmtpCredentials" :disabled="busy || !credData?.canManage" />
+            </div>
+            <div v-if="credData?.canManage" class="cred-caps-actions">
+              <el-button type="primary" size="small" :loading="busy" @click="submitCapabilities">
+                {{ isEn ? 'Save Capabilities' : '保存能力配置' }}
+              </el-button>
+            </div>
+          </div>
+        </template>
       </div>
       <template #footer>
         <div class="identity-drawer-footer api-key-drawer-footer">
           <span class="secondary" aria-live="polite">
-            {{ t('tenantIdentity.counts.apiKeys', { count: apiKeys.length }) }}
+            <template v-if="credDrawerTab === 'apiKeys'">
+              {{ t('tenantIdentity.counts.apiKeys', { count: apiKeys.length }) }}
+              <template v-if="apiKeyLimitReached"> · {{ t('tenantIdentity.labels.apiKeyLimitReached') }}</template>
+            </template>
+            <template v-else-if="credDrawerTab === 'secretKeys'">
+              {{ isEn ? `${credData?.secretKeys.length ?? 0} / 2 S3 Keys` : `${credData?.secretKeys.length ?? 0} / 2 个 S3 密钥` }}
+            </template>
+            <template v-else-if="credDrawerTab === 'authTokens'">
+              {{ isEn ? `${credData?.authTokens.length ?? 0} / 2 Auth Tokens` : `${credData?.authTokens.length ?? 0} / 2 个 Auth Token` }}
+            </template>
+            <template v-else>
+              {{ isEn ? 'IAM User Capabilities' : 'IAM 用户能力权限开关' }}
+            </template>
           </span>
           <div class="api-key-footer-actions">
-            <el-button :disabled="busy || loading.apiKeys" @click="loadApiKeys">
+            <el-button
+              v-if="credDrawerTab === 'apiKeys' && apiKeyData?.canDelete"
+              type="primary"
+              plain
+              :disabled="busy || loading.apiKeys || !canCreateApiKey"
+              @click="toggleCreateApiKeyPanel"
+            >
+              {{ t('tenantIdentity.actions.createApiKey') }}
+            </el-button>
+            <el-button
+              :disabled="busy || loading.apiKeys || loading.credentials"
+              @click="credDrawerTab === 'apiKeys' ? loadApiKeys() : loadUserCredentials()"
+            >
               {{ t('tenantIdentity.actions.refresh') }}
             </el-button>
             <el-button type="primary" :disabled="busy" @click="handleDrawerClose('apiKeys')">
@@ -1499,6 +2273,156 @@ defineExpose({
         </div>
       </template>
     </el-drawer>
+
+    <!-- One-time S3 Customer Secret Key Result Dialog -->
+    <el-dialog
+      :model-value="!!createdSecretKey"
+      :title="isEn ? 'S3 Customer Secret Key Created' : 'S3 Customer Secret Key 已生成'"
+      width="min(560px, calc(100vw - 32px))"
+      class="tenant-identity-credentials"
+      align-center
+      append-to-body
+      :close-on-click-modal="false"
+      @close="createdSecretKey = null"
+    >
+      <div v-if="createdSecretKey" class="identity-content credential-panel">
+        <el-alert
+          :title="isEn ? 'Copy and store this Secret Key now — it will never be shown again.' : 'Secret Key 仅本次展示，服务端不落盘不记录，关闭后无法再次查看。'"
+          type="warning"
+          :closable="false"
+          show-icon
+        />
+        <el-form label-position="top">
+          <el-form-item label="Access Key ID">
+            <div class="copy-field">
+              <el-input :model-value="createdSecretKey.accessKeyId" readonly />
+              <el-button @click="copy(createdSecretKey.accessKeyId)">{{ t('tenantIdentity.actions.copy') }}</el-button>
+            </div>
+          </el-form-item>
+          <el-form-item label="Secret Key">
+            <div class="copy-field">
+              <el-input :model-value="createdSecretKey.secretKey" readonly />
+              <el-button type="primary" @click="copy(createdSecretKey.secretKey)">{{ t('tenantIdentity.actions.copy') }}</el-button>
+            </div>
+          </el-form-item>
+          <el-form-item v-if="createdSecretKey.s3Endpoint" label="S3 Endpoint">
+            <div class="copy-field">
+              <el-input :model-value="createdSecretKey.s3Endpoint" readonly />
+              <el-button @click="copy(createdSecretKey.s3Endpoint)">{{ t('tenantIdentity.actions.copy') }}</el-button>
+            </div>
+          </el-form-item>
+          <el-form-item v-if="createdSecretKey.rcloneConfigSnippet" :label="isEn ? 'Rclone Config Snippet' : 'Rclone 配置片段'">
+            <el-input :model-value="createdSecretKey.rcloneConfigSnippet" type="textarea" :rows="6" readonly class="api-key-pem-input" />
+          </el-form-item>
+        </el-form>
+        <div class="form-actions">
+          <el-button @click="createdSecretKey = null">{{ t('tenantIdentity.actions.savedClose') }}</el-button>
+          <el-button v-if="createdSecretKey.rcloneConfigSnippet" type="primary" @click="copy(createdSecretKey.rcloneConfigSnippet)">
+            {{ isEn ? 'Copy Rclone Config' : '复制 Rclone 配置' }}
+          </el-button>
+        </div>
+      </div>
+    </el-dialog>
+
+    <!-- One-time Auth Token Result Dialog -->
+    <el-dialog
+      :model-value="!!createdAuthToken"
+      :title="isEn ? 'Auth Token Created' : 'Auth Token 授权令牌已生成'"
+      width="min(540px, calc(100vw - 32px))"
+      class="tenant-identity-credentials"
+      align-center
+      append-to-body
+      :close-on-click-modal="false"
+      @close="createdAuthToken = null"
+    >
+      <div v-if="createdAuthToken" class="identity-content credential-panel">
+        <el-alert
+          :title="isEn ? 'Copy this Auth Token immediately — it will never be displayed again.' : 'Auth Token 仅本次明文显示，关闭弹窗后无法找回。'"
+          type="warning"
+          :closable="false"
+          show-icon
+        />
+        <el-form label-position="top">
+          <el-form-item label="Auth Token">
+            <div class="copy-field">
+              <el-input :model-value="createdAuthToken.token" readonly />
+              <el-button type="primary" @click="copy(createdAuthToken.token)">{{ t('tenantIdentity.actions.copy') }}</el-button>
+            </div>
+          </el-form-item>
+          <el-form-item v-if="createdAuthToken.ocirHost" :label="isEn ? 'Docker OCIR Login Hint' : 'Docker OCIR 登录参考命令'">
+            <div class="copy-field">
+              <el-input
+                :model-value="`docker login ${createdAuthToken.ocirHost} -u '${createdAuthToken.objectStorageNamespace || '<namespace>'}/${displayUsername(apiKeyUser?.username)}'`"
+                readonly
+              />
+              <el-button @click="copy(`docker login ${createdAuthToken.ocirHost} -u '${createdAuthToken.objectStorageNamespace || '<namespace>'}/${displayUsername(apiKeyUser?.username)}'`)">
+                {{ t('tenantIdentity.actions.copy') }}
+              </el-button>
+            </div>
+          </el-form-item>
+        </el-form>
+        <div class="form-actions">
+          <el-button type="primary" @click="createdAuthToken = null">{{ t('tenantIdentity.actions.savedClose') }}</el-button>
+        </div>
+      </div>
+    </el-dialog>
+
+    <el-dialog
+      :model-value="!!createdApiKeyResult"
+      :title="t('tenantIdentity.actions.createApiKey')"
+      width="min(560px, calc(100vw - 32px))"
+      class="tenant-identity-credentials"
+      align-center
+      append-to-body
+      :close-on-click-modal="false"
+      @close="createdApiKeyResult = null"
+    >
+      <div v-if="createdApiKeyResult" class="identity-content credential-panel">
+        <el-alert
+          :title="createdApiKeyResult.generated ? t('tenantIdentity.descriptions.apiKeyPrivateKeyOnce') : t('tenantIdentity.descriptions.apiKeyUploadDone')"
+          :type="createdApiKeyResult.generated ? 'warning' : 'success'"
+          :closable="false"
+          show-icon
+        />
+        <el-form label-position="top">
+          <el-form-item v-if="createdApiKeyResult.fingerprint" :label="t('tenantIdentity.labels.fingerprint')">
+            <div class="copy-field">
+              <el-input :model-value="createdApiKeyResult.fingerprint" readonly />
+              <el-button @click="copy(createdApiKeyResult.fingerprint)">{{ t('tenantIdentity.actions.copy') }}</el-button>
+            </div>
+          </el-form-item>
+          <el-form-item v-if="createdApiKeyResult.privateKeyPem" :label="t('tenantIdentity.labels.privateKeyPem')">
+            <div class="api-key-secret-actions">
+              <el-button type="primary" @click="downloadCreatedPrivateKey">
+                {{ t('tenantIdentity.actions.downloadPrivateKey') }}
+              </el-button>
+              <el-button @click="copy(createdApiKeyResult.privateKeyPem)">
+                {{ t('tenantIdentity.actions.copyPrivateKey') }}
+              </el-button>
+            </div>
+          </el-form-item>
+          <el-form-item v-if="createdApiKeyResult.ociConfigSnippet" :label="t('tenantIdentity.labels.ociConfigPreview')">
+            <el-input
+              :model-value="createdApiKeyResult.ociConfigSnippet"
+              type="textarea"
+              :rows="6"
+              readonly
+              class="api-key-pem-input"
+            />
+          </el-form-item>
+        </el-form>
+        <div class="form-actions">
+          <el-button @click="createdApiKeyResult = null">{{ t('tenantIdentity.actions.savedClose') }}</el-button>
+          <el-button
+            v-if="createdApiKeyResult.ociConfigSnippet"
+            type="primary"
+            @click="copy(createdApiKeyResult.ociConfigSnippet)"
+          >
+            {{ t('tenantIdentity.actions.copyOciConfig') }}
+          </el-button>
+        </div>
+      </div>
+    </el-dialog>
 
     <el-dialog
       :model-value="!!credentials"
@@ -1757,6 +2681,7 @@ defineExpose({
   padding: 20px;
   overflow-y: auto;
   flex: 1;
+  min-height: 280px;
 }
 
 .identity-stage-desc {
@@ -2233,6 +3158,69 @@ defineExpose({
   border-radius: var(--r-sm);
 }
 
+.api-key-create-card {
+  background: var(--bg-card-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--r-card);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.api-key-mode-bar {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.api-key-mode-btn {
+  min-block-size: 32px;
+  padding: 4px 10px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.api-key-mode-btn.is-active {
+  border-color: var(--brand);
+  color: var(--brand);
+  background: var(--brand-subtle);
+  font-weight: 600;
+}
+
+.api-key-create-hint {
+  margin: 0;
+  font-size: var(--font-size-caption);
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.api-key-pem-input :deep(textarea) {
+  font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.api-key-create-actions,
+.api-key-secret-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.api-key-secret-actions {
+  justify-content: flex-start;
+  width: 100%;
+}
+
 .api-key-list {
   display: flex;
   flex-direction: column;
@@ -2651,6 +3639,271 @@ defineExpose({
     min-block-size: var(--mobile-btn-footer-h, 36px);
     margin-left: 0;
   }
+}
+
+.identity-policy-audit-stage {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 280px;
+  gap: 14px;
+  padding: 16px 18px 20px;
+}
+
+.policy-audit-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.policy-audit-metrics,
+.policy-risk-filters {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.policy-metric-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 4px;
+  border: 1px solid var(--rw-border, var(--border-subtle, #e2e8f0));
+  background: var(--rw-banner, var(--bg-subtle, #f8fafc));
+  color: var(--text-secondary);
+  font-size: 12.5px;
+}
+
+.policy-metric-chip.is-high strong {
+  color: var(--rw-danger, #b3261e);
+}
+
+.policy-metric-chip.is-med strong {
+  color: var(--rw-warn, #9a5b00);
+}
+
+.policy-metric-chip.is-safe strong {
+  color: var(--rw-ok, #246b5a);
+}
+
+.policy-filter-btn {
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 4px;
+  border: 1px solid var(--rw-border, var(--border-subtle, #d1d5db));
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.policy-filter-btn.is-active {
+  border-color: var(--rw-pine-border, var(--accent, #00688c));
+  background: var(--rw-pine-bg, rgba(0, 104, 140, 0.08));
+  color: var(--rw-pine, var(--accent, #00688c));
+}
+
+.policy-audit-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.policy-audit-card {
+  border: 1px solid var(--rw-border, var(--border-subtle, #e2e8f0));
+  border-radius: 4px;
+  padding: 14px 16px;
+  background: var(--rw-surface, var(--bg-card, #fff));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.policy-audit-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.policy-audit-title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.policy-risk-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 3px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.policy-risk-badge.is-high {
+  background: var(--rw-danger-bg, rgba(179, 38, 30, 0.1));
+  color: var(--rw-danger, #b3261e);
+}
+
+.policy-risk-badge.is-medium {
+  background: var(--rw-warn-bg, rgba(154, 91, 0, 0.1));
+  color: var(--rw-warn, #9a5b00);
+}
+
+.policy-risk-badge.is-low {
+  background: var(--rw-surface-subtle, rgba(100, 116, 139, 0.1));
+  color: var(--rw-text-muted, #475569);
+}
+
+.policy-comp-tag {
+  padding: 1px 7px;
+  border-radius: 3px;
+  font-size: 11px;
+  background: var(--rw-surface-subtle, var(--bg-subtle, #f1f5f9));
+  color: var(--text-secondary);
+}
+
+.policy-audit-desc {
+  margin: 0;
+  font-size: 12.5px;
+}
+
+.policy-stmt-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.policy-stmt-item {
+  padding: 7px 11px;
+  border-radius: 4px;
+  background: var(--rw-banner, var(--bg-subtle, #f8fafc));
+  border: 1px solid var(--rw-divider, var(--border-subtle, #e2e8f0));
+  font-size: 12px;
+  word-break: break-word;
+}
+
+.policy-stmt-item.is-high {
+  background: var(--rw-danger-bg, rgba(179, 38, 30, 0.05));
+  color: var(--rw-danger, #991b1b);
+}
+
+.policy-stmt-item.is-medium {
+  background: var(--rw-warn-bg, rgba(154, 91, 0, 0.05));
+  color: var(--rw-warn, #9a5b00);
+}
+
+.cred-drawer-tabs {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--border-subtle, #e2e8f0);
+  margin-bottom: 4px;
+}
+
+.cred-tab-btn {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.cred-tab-btn[aria-selected='true'] {
+  color: var(--accent, #0f766e);
+}
+
+.cred-tab-btn[aria-selected='true']::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0 0;
+  border-block-end: 2.5px solid var(--accent, #0f766e);
+}
+
+.cred-tab-cnt {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--bg-subtle, #f1f5f9);
+  font-size: 11px;
+}
+
+.cred-endpoint-box {
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle, #e2e8f0);
+  background: var(--bg-subtle, #f8fafc);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cred-endpoint-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.cred-endpoint-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cred-endpoint-row code {
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.cred-inline-create {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cred-limit-note {
+  margin: 0;
+  font-size: 12px;
+}
+
+.cred-token-id {
+  font-size: 11px;
+  color: var(--text-secondary);
+  word-break: break-all;
+}
+
+.cred-caps-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.cred-caps-actions {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 4px;
 }
 
 @media (prefers-reduced-motion: reduce) {

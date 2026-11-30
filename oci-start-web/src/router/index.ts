@@ -20,6 +20,7 @@ const children: RouteRecordRaw[] = [
   { path: 'redwood/billing/invoices', meta: { title: '付款与发票', id: 'api-management' }, component: () => import('@/skins/oci-redwood/views/RedwoodBillingInvoicesView.vue') },
   { path: 'redwood/billing/credits', meta: { title: '我的赠金', id: 'api-management' }, component: () => import('@/skins/oci-redwood/views/RedwoodBillingCreditsView.vue') },
   { path: 'redwood/network', meta: { title: '网络管理', id: 'api-management' }, component: () => import('@/skins/oci-redwood/views/RedwoodNetworkView.vue') },
+  { path: 'redwood/block-storage', meta: { title: '块存储与快照', id: 'api-management' }, component: () => import('@/skins/oci-redwood/views/RedwoodBlockStorageView.vue') },
   { path: 'redwood/announcements', meta: { title: '公告管理', id: 'api-management' }, component: () => import('@/skins/oci-redwood/views/RedwoodAnnouncementsView.vue') },
   { path: 'tenants/regionList', meta: { title: '区域列表', id: 'api-management' }, component: () => import('@/views/tenants/TenantRegionsView.vue') },
   { path: 'tenants/auditPage', meta: { title: '审计日志', id: 'api-management' }, component: () => import('@/views/tenants/TenantAuditView.vue') },
@@ -163,6 +164,7 @@ const tenantRoutePermissions: Record<string, TenantPermission> = {
   '/redwood/billing/invoices': 'COST_READ',
   '/redwood/billing/credits': 'COST_READ',
   '/redwood/network': 'BASIC_READ',
+  '/redwood/block-storage': 'BASIC_READ',
   '/redwood/announcements': 'BASIC_READ',
   '/monitor/homePage': 'TRAFFIC_READ',
 }

@@ -5,12 +5,14 @@ import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import PrimaryBtn from '@/components/PrimaryBtn.vue'
 import GhostBtn from '@/components/GhostBtn.vue'
+import { useCompactViewport } from '@/composables/useCompactViewport'
 import { tenantCsrfToken, type TenantRow } from '@/api/tenant'
 import { checkSession } from '@/utils/session'
 
 const props = defineProps<{ tenant: TenantRow }>()
 const emit = defineEmits<{ close: []; changed: [] }>()
 const { t } = useI18n()
+const compact = useCompactViewport()
 const state = ref<'idle' | 'running' | 'success' | 'error'>('idle')
 const logs = ref<string[]>([])
 const errorKey = ref('')
@@ -18,6 +20,9 @@ const errorText = ref('')
 const message = computed(() => state.value === 'error'
   ? errorText.value || t(`tenant.update.${errorKey.value}`)
   : t(`tenant.update.${state.value}`))
+const tenantDisplayName = computed(() =>
+  props.tenant.defName || props.tenant.tenancyName || t('tenant.update.currentTenant'),
+)
 const logArea = ref<HTMLElement | null>(null)
 let source: EventSource | undefined
 let flushTimer: ReturnType<typeof setTimeout> | undefined
@@ -119,130 +124,248 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <el-dialog
+  <el-drawer
     :model-value="true"
     :title="t('tenant.actions.update')"
-    width="620px"
-    align-center
-    class="tenant-update-dialog"
+    direction="rtl"
+    :size="compact ? 'min(94vw, 480px)' : '560px'"
+    append-to-body
+    class="tenant-update-drawer"
     @close="close"
   >
-    <div class="update-account">
-      <span class="update-icon"><i class="i-mdi-sync" /></span>
-      <div>
-        <strong>{{ tenant.defName || t('tenant.update.currentTenant') }}</strong>
-        <p v-if="state !== 'error'">{{ message }}</p>
+    <template #header>
+      <div class="update-drawer-header">
+        <span class="update-icon" :class="{ 'is-running': state === 'running', 'is-success': state === 'success' }">
+          <i class="i-mdi-sync" aria-hidden="true" />
+        </span>
+        <div class="update-drawer-heading">
+          <h3 class="update-drawer-title">{{ t('tenant.actions.update') }}</h3>
+          <p class="update-drawer-subtitle">{{ tenantDisplayName }}</p>
+        </div>
       </div>
-      <i
-        v-if="state === 'success'"
-        class="i-mdi-check-circle-outline update-success"
-      />
+    </template>
+
+    <div class="update-drawer-body">
+      <div class="update-status-card" :class="`is-${state}`">
+        <div class="update-status-copy">
+          <strong>{{ tenantDisplayName }}</strong>
+          <p v-if="state !== 'error'">{{ message }}</p>
+        </div>
+        <i
+          v-if="state === 'success'"
+          class="i-mdi-check-circle-outline update-success"
+          aria-hidden="true"
+        />
+      </div>
+
+      <div
+        v-if="state !== 'idle'"
+        ref="logArea"
+        class="update-log"
+        tabindex="0"
+        :aria-label="t('tenant.update.logs')"
+      >
+        <p v-if="!logs.length" class="update-waiting">{{ t('tenant.update.connecting') }}</p>
+        <p v-for="(line, index) in logs" :key="index">{{ line }}</p>
+      </div>
+
+      <PageErrorNotice v-if="state === 'error'">
+        {{ message }}
+      </PageErrorNotice>
+
+      <p v-if="state === 'running'" class="update-note">
+        {{ t('tenant.update.closeHint') }}
+      </p>
     </div>
-    <div
-      v-if="state !== 'idle'"
-      ref="logArea"
-      class="update-log"
-      tabindex="0"
-      :aria-label="t('tenant.update.logs')"
-    >
-      <p v-if="!logs.length" class="update-waiting">{{ t('tenant.update.connecting') }}</p>
-      <p v-for="(line, index) in logs" :key="index">{{ line }}</p>
-    </div>
-    <PageErrorNotice v-if="state === 'error'">
-      {{ message }}
-    </PageErrorNotice>
-    <p v-if="state === 'running'" class="update-note">
-      {{ t('tenant.update.closeHint') }}
-    </p>
-    <template #footer
-      ><GhostBtn v-if="logs.length" @click="copyLogs">{{ t('tenant.update.copy') }}</GhostBtn
-      ><GhostBtn @click="close">{{
-        state === 'idle' ? t('tenant.common.cancel') : t('tenant.common.close')
-      }}</GhostBtn
-      ><PrimaryBtn v-if="state === 'idle'" @click="start">{{ t('tenant.update.start') }}</PrimaryBtn
-      ><PrimaryBtn v-else-if="state === 'running'" loading
-        >{{ t('tenant.update.busy') }}</PrimaryBtn
-      ></template
-    >
-  </el-dialog>
+
+    <template #footer>
+      <div class="update-drawer-footer">
+        <GhostBtn v-if="logs.length" @click="copyLogs">{{ t('tenant.update.copy') }}</GhostBtn>
+        <GhostBtn @click="close">
+          {{ state === 'idle' ? t('tenant.common.cancel') : t('tenant.common.close') }}
+        </GhostBtn>
+        <PrimaryBtn v-if="state === 'idle'" @click="start">{{ t('tenant.update.start') }}</PrimaryBtn>
+        <PrimaryBtn v-else-if="state === 'running'" loading>{{ t('tenant.update.busy') }}</PrimaryBtn>
+      </div>
+    </template>
+  </el-drawer>
 </template>
 
 <style>
-.tenant-update-dialog {
+.tenant-update-drawer {
+  --el-drawer-bg-color: var(--bg-card);
+  background: var(--bg-card);
   font-family: var(--sans);
   font-size: var(--font-size-body);
   color: var(--text-primary);
-  max-width: calc(100vw - 32px);
-  padding: 26px;
 }
-.tenant-update-dialog .el-dialog__title { font-family: var(--sans); font-size: var(--font-size-dialog-title); font-weight: 600; color: var(--text-primary); }
-.tenant-update-dialog .el-button { font-size: var(--font-size-body); }
-.tenant-update-dialog .el-alert__title { font-size: var(--font-size-body); }
-.tenant-update-dialog .el-alert__description { font-size: var(--font-size-secondary); }
-.tenant-update-dialog .update-account {
+.tenant-update-drawer .el-drawer__header {
+  margin: 0;
+  padding: 18px 20px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-primary);
+  align-items: flex-start;
+  gap: 12px;
+}
+.tenant-update-drawer .el-drawer__close-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--r-pill);
+  color: var(--text-secondary);
+  flex-shrink: 0;
+  transition: background-color 180ms ease, color 180ms ease;
+}
+.tenant-update-drawer .el-drawer__close-btn:is(:hover, :focus-visible) {
+  color: var(--brand);
+  background: var(--bg-hover);
+}
+.tenant-update-drawer .el-drawer__body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 20px;
+  overflow: hidden;
+  background: var(--bg-card);
+}
+.tenant-update-drawer .el-drawer__footer {
+  padding: 14px 20px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-card);
+}
+.tenant-update-drawer .update-drawer-header {
   display: flex;
   align-items: center;
-  gap: 14px;
-  margin: 8px 0 24px;
+  gap: 12px;
+  min-width: 0;
 }
-.tenant-update-dialog .update-icon {
+.tenant-update-drawer .update-icon {
   display: grid;
   place-items: center;
   flex: none;
-  width: 44px;
-  height: 44px;
-  border-radius: 14px;
-  background: var(--status-ok-bg);
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: var(--status-ok-bg, var(--brand-subtle));
   color: var(--brand);
-  font-size: 23px;
+  font-size: 20px;
 }
-.tenant-update-dialog strong {
+.tenant-update-drawer .update-icon.is-running i {
+  animation: tenant-update-spin 1.1s linear infinite;
+}
+.tenant-update-drawer .update-drawer-heading {
+  min-width: 0;
+}
+.tenant-update-drawer .update-drawer-title {
+  margin: 0;
+  font-size: var(--font-size-dialog-title);
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--text-primary);
+}
+.tenant-update-drawer .update-drawer-subtitle {
+  margin: 2px 0 0;
+  font-size: var(--font-size-secondary);
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tenant-update-drawer .update-drawer-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  gap: 14px;
+}
+.tenant-update-drawer .update-status-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: var(--r-card, 12px);
+  border: 1px solid var(--border);
+  background: var(--bg-card-subtle);
+}
+.tenant-update-drawer .update-status-copy {
+  min-width: 0;
+}
+.tenant-update-drawer .update-status-copy strong {
+  display: block;
   font-size: var(--font-size-body);
   font-weight: 600;
   color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.tenant-update-dialog .update-account p {
+.tenant-update-drawer .update-status-copy p {
+  margin: 4px 0 0;
   color: var(--text-secondary);
   font-size: var(--font-size-secondary);
-  margin: 5px 0 0;
 }
-.tenant-update-dialog .update-success {
+.tenant-update-drawer .update-success {
   color: var(--brand);
-  margin-left: auto;
-  font-size: 24px;
+  flex-shrink: 0;
+  font-size: 22px;
 }
-.tenant-update-dialog .update-log {
-  max-height: 300px;
-  min-height: 160px;
+.tenant-update-drawer .update-log {
+  flex: 1;
+  min-height: 220px;
   overflow: auto;
-  padding: 16px;
+  padding: 14px 16px;
   background: var(--bg-search);
+  border: 1px solid var(--border);
   border-radius: 12px;
-  font: var(--font-size-body)/1.7 var(--mono);
+  font: 12.5px/1.65 var(--mono);
   color: var(--text-primary);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.tenant-update-dialog .update-log p {
-  margin: 0 0 5px;
+.tenant-update-drawer .update-log p {
+  margin: 0 0 6px;
 }
-.tenant-update-dialog .update-log .update-waiting {
+.tenant-update-drawer .update-log p:last-child {
+  margin-bottom: 0;
+}
+.tenant-update-drawer .update-log .update-waiting {
   color: var(--text-secondary);
   font-family: var(--sans);
   font-size: var(--font-size-secondary);
 }
-.tenant-update-dialog .update-error {
-  color: var(--status-danger);
-  font-size: var(--font-size-secondary);
-}
-.tenant-update-dialog .update-note {
+.tenant-update-drawer .update-note {
+  margin: 0;
   color: var(--text-secondary);
   font-size: var(--font-size-secondary);
 }
-.tenant-update-dialog .el-dialog__footer {
+.tenant-update-drawer .update-drawer-footer {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
   justify-content: flex-end;
+}
+@keyframes tenant-update-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (max-width: 760px) {
+  .tenant-update-drawer .el-drawer__header {
+    padding: 16px 16px 14px;
+  }
+  .tenant-update-drawer .el-drawer__body {
+    padding: 16px;
+  }
+  .tenant-update-drawer .el-drawer__footer {
+    padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tenant-update-drawer .update-icon.is-running i {
+    animation: none;
+  }
+  .tenant-update-drawer .el-drawer__close-btn {
+    transition: none;
+  }
 }
 </style>

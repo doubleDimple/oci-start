@@ -106,7 +106,7 @@ onBeforeUnmount(() => { disposed = true; ++sequence; controller?.abort(); window
     <p v-if="needsRefresh" class="ip-bans-notice is-warning" role="status">{{ t('ipBans.review') }}</p>
     <p v-else-if="receipt" class="ip-bans-notice" role="status">{{ t(receipt.changed ? 'ipBans.unbanned' : 'ipBans.alreadyReleased', { ip: receipt.ip }) }} <span v-if="problem">{{ t('ipBans.readbackFailed') }}</span><span v-else-if="!loading">{{ t('ipBans.refreshed') }}</span></p>
 
-    <div class="ip-bans-content" :aria-busy="loading">
+    <div v-loading="loading" :element-loading-text="t('ipBans.loading')" class="ip-bans-content" :aria-busy="loading">
       <p v-if="!loaded && loading" class="ip-bans-empty" role="status">{{ t('ipBans.loading') }}</p>
       <p v-else-if="loaded && rows.length === 0" class="ip-bans-empty" role="status">{{ t('ipBans.empty') }}</p>
       <div v-else-if="compact" class="ip-bans-mobile-list">

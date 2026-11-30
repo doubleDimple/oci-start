@@ -107,7 +107,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
     </div>
     <PageErrorNotice v-if="problem">{{ errorLabel(problem) }} {{ loaded ? t('vpnProxy.retained') : '' }}</PageErrorNotice>
     <p v-if="!operation && mutation.outcome === 'success' && mutation.result && ['create', 'edit', 'delete', 'force'].includes(mutation.result.kind)" class="vpn-page-receipt" role="status">{{ successLabel }}</p>
-    <div class="vpn-table-scroll" :aria-busy="loading">
+    <div v-loading="loading" :element-loading-text="t('vpnProxy.loading')" class="vpn-table-scroll" :aria-busy="loading">
       <MobileRecordList v-if="compact" drilldown :list-id="'vpn-table'" :record-keys="rows.map(row => row.id)" :loading="loading">
           <MobileRecordCard v-for="row in rows" :key="row.id" :record-key="row.id" :summary-title="nameOf(row)" :summary-meta="endpoint(row)" :summary-status="t(`vpnProxy.${row.availableStatus === 1 ? 'available' : row.availableStatus === 0 ? 'unavailable' : 'unknown'}`)" :summary-tone="row.availableStatus === 1 ? 'success' : row.availableStatus === 0 ? 'danger' : 'neutral'">
             <template #identity><h3 class="mobile-record-title">{{ nameOf(row) }}</h3></template>

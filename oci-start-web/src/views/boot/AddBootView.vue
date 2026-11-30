@@ -672,7 +672,7 @@ onBeforeUnmount(() => {
         <div v-if="requestMayHaveRun" class="boot-notice is-error" role="alert"><div>{{ t('ociBoot.saveUnknown') }}</div><button v-if="submittedRegionId" type="button" class="text-button" @click="viewTasks">{{ t('ociBoot.viewTasks') }}</button></div>
       </template>
 
-      <div class="boot-scroll">
+      <div v-loading="regionsLoading || imagesLoading" :element-loading-text="t('pageLoading.loading')" class="boot-scroll">
         <div v-if="!parentId" class="boot-empty" role="status"><i class="i-mdi-account-alert-outline" aria-hidden="true" /><strong>{{ t('ociBoot.invalidTenant') }}</strong><p>{{ t('ociBoot.invalidTenantHint') }}</p></div>
         <div v-else-if="regionsLoading" class="boot-empty" role="status"><i class="i-mdi-loading boot-spin" aria-hidden="true" /><p>{{ t('ociBoot.regionsLoading') }}</p></div>
         <PageErrorNotice v-else-if="regionsError" class="boot-load-notice" :title="t('ociBoot.regionsFailed')"><span>{{ bootError(regionsError) }}</span><GhostBtn @click="loadRegions">{{ t('ociBoot.retry') }}</GhostBtn></PageErrorNotice>

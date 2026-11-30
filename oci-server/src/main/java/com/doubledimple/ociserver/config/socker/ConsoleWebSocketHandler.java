@@ -5,15 +5,18 @@ import com.doubledimple.dao.entity.InstanceDetails;
 import com.doubledimple.dao.entity.Tenant;
 import com.doubledimple.dao.repository.ConsoleConnectionRepository;
 import com.doubledimple.dao.repository.TenantRepository;
+import com.doubledimple.ociserver.config.socket.WebSocketSessionGuard;
 import com.doubledimple.ociserver.config.socket.WebsockifyConfig;
 import com.doubledimple.ociserver.config.TenantProxyBinder;
 import com.doubledimple.ociserver.service.oracle.OciNetBootService;
 import com.doubledimple.ociserver.service.oracle.OracleInstanceService;
+import com.doubledimple.ociserver.service.permissions.OciPermissions;
 import com.doubledimple.ociserver.utils.oracle.OciConsoleUtils;
 import com.doubledimple.ociserver.utils.oracle.VncConnectionPlan;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jcraft.jsch.Session;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -87,6 +90,9 @@ public class ConsoleWebSocketHandler extends TextWebSocketHandler {
 
     @Resource
     private OciNetBootService ociNetBootService;
+
+    @Autowired(required = false)
+    private WebSocketSessionGuard sessionGuard;
 
     private final Map<String, Session> sshSessions = new ConcurrentHashMap<>();
     private final Map<String, OutputStream> outputStreams = new ConcurrentHashMap<>();
@@ -228,6 +234,9 @@ public class ConsoleWebSocketHandler extends TextWebSocketHandler {
 
     @Override
     public void afterConnectionEstablished(WebSocketSession session) {
+        if (sessionGuard != null && !sessionGuard.registerAndVerify(session)) {
+            return;
+        }
         log.info("New Console WebSocket connection established: {}", session.getId());
         sessionLocks.put(session.getId(), new Object());
         consolePreparations.put(session.getId(), new ConsolePreparation());
@@ -235,6 +244,9 @@ public class ConsoleWebSocketHandler extends TextWebSocketHandler {
 
     @Override
     protected void handleTextMessage(WebSocketSession session, TextMessage message) throws Exception {
+        if (sessionGuard != null && !sessionGuard.verifyActive(session)) {
+            return;
+        }
         Map<String, Object> request = objectMapper.readValue(message.getPayload(), Map.class);
         String type = (String) request.get("type");
 
@@ -340,6 +352,7 @@ public class ConsoleWebSocketHandler extends TextWebSocketHandler {
                 sendError(webSocketSession, "当前租户不是 OCI 账号");
                 return;
             }
+            OciPermissions.require(tenant, "INSTANCE_REINSTALL");
             requireConsoleActive(webSocketSession);
 
             // 2. 获取或创建控制台连接
@@ -1376,6 +1389,9 @@ public class ConsoleWebSocketHandler extends TextWebSocketHandler {
      */
     @Override
     public void afterConnectionClosed(WebSocketSession session, CloseStatus status) {
+        if (sessionGuard != null) {
+            sessionGuard.unregister(session);
+        }
         String sessionId = session.getId();
         cancelConsolePreparation(sessionId);
 
@@ -1467,8 +1483,15 @@ public class ConsoleWebSocketHandler extends TextWebSocketHandler {
                 sendMessage(webSocketSession, "📡 未指定 TFTP，将使用公网 HTTP 下载 netboot.xyz\r\n");
             }
 
-            // 2. 获取实例和租户信息
+            // 2. 获取实例和租户信息（强校验归属关系与租户权限）
             InstanceDetails instanceDetails = oracleInstanceService.getInstanceById(Long.valueOf(instanceDetailsId));
+            if (instanceDetails == null || instanceDetails.getCloudType() != 1
+                    || instanceDetails.getTenantId() != tenantId.longValue()
+                    || instanceDetails.getInstanceId() == null
+                    || !instanceDetails.getInstanceId().startsWith("ocid1.instance.")) {
+                sendError(webSocketSession, "实例与 OCI 租户信息不匹配");
+                return;
+            }
             String instanceId = instanceDetails.getInstanceId();
             Optional<Tenant> tenantOpt = tenantRepository.findById(tenantId);
 
@@ -1477,6 +1500,11 @@ public class ConsoleWebSocketHandler extends TextWebSocketHandler {
                 return;
             }
             Tenant tenant = tenantOpt.get();
+            if (tenant.getCloudType() != 1) {
+                sendError(webSocketSession, "当前租户不是 OCI 账号");
+                return;
+            }
+            OciPermissions.require(tenant, "INSTANCE_REINSTALL");
 
             sendMessage(webSocketSession, "🔍 正在准备底层串口控制台通道...\r\n");
 
