@@ -21,10 +21,13 @@ import com.doubledimple.ociserver.service.login.LoginUserService;
 import com.doubledimple.ociserver.service.oracle.impl.OciNetBootServiceImpl;
 import com.doubledimple.ociserver.utils.oracle.OciCliUtils;
 import org.junit.jupiter.api.Test;
+import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.cors.CorsConfiguration;
+import org.springframework.web.filter.CorsFilter;
 
 import java.lang.reflect.Method;
 import java.util.Arrays;
@@ -56,6 +59,72 @@ class SecurityHardeningRegressionTest {
         assertNotNull(wildcardAttempt.getAllowedOrigins());
         assertEquals(1, wildcardAttempt.getAllowedOrigins().size());
         assertEquals("https://panel.example.com", wildcardAttempt.getAllowedOrigins().get(0));
+    }
+
+    @Test
+    void corsFilterAllowsSameOriginRequestsBehindHttpsReverseProxyAndBlocksCrossOrigin() throws Exception {
+        MetricsConfig metricsConfig = new MetricsConfig();
+        ReflectionTestUtils.setField(metricsConfig, "allowedOriginsProperty", "");
+        CorsFilter corsFilter = metricsConfig.corsFilter();
+
+        // 1. HTTPS Nginx reverse proxy serving ES module script (<script type="module" crossorigin>)
+        //    with server.forward-headers-strategy=none (Tomcat sees http:80 while browser sends Origin: https://...)
+        MockHttpServletRequest assetReq = new MockHttpServletRequest("GET", "/assets/index-D8Tr9H6y.js");
+        assetReq.setScheme("http");
+        assetReq.setServerName("panel.example.com");
+        assetReq.setServerPort(80);
+        assetReq.addHeader("Host", "panel.example.com");
+        assetReq.addHeader("Origin", "https://panel.example.com");
+        assetReq.addHeader("X-Forwarded-Proto", "https");
+        MockHttpServletResponse assetResp = new MockHttpServletResponse();
+        MockFilterChain assetChain = new MockFilterChain();
+        corsFilter.doFilter(assetReq, assetResp, assetChain);
+        assertEquals(200, assetResp.getStatus(), "Same-origin HTTPS proxied JS bundle must not be rejected with 403");
+        assertNotNull(assetChain.getRequest(), "Filter chain must continue for same-origin proxied assets");
+        assertNull(assetResp.getHeader("Access-Control-Allow-Origin"),
+                "Same-origin bypass must not emit Access-Control-Allow-Origin");
+
+        // 2. HTTPS Nginx reverse proxy on custom port with Host: $host (port stripped) or Host: $http_host
+        MockHttpServletRequest loginReq = new MockHttpServletRequest("POST", "/perform_login");
+        loginReq.setScheme("http");
+        loginReq.setServerName("panel.example.com");
+        loginReq.setServerPort(9856);
+        loginReq.addHeader("Host", "panel.example.com");
+        loginReq.addHeader("Origin", "https://panel.example.com:8443");
+        MockHttpServletResponse loginResp = new MockHttpServletResponse();
+        MockFilterChain loginChain = new MockFilterChain();
+        corsFilter.doFilter(loginReq, loginResp, loginChain);
+        assertEquals(200, loginResp.getStatus());
+        assertNotNull(loginChain.getRequest());
+        assertNull(loginResp.getHeader("Access-Control-Allow-Origin"));
+
+        // 3. Cross-origin attacker must still be rejected with 403 Invalid CORS request
+        MockHttpServletRequest evilReq = new MockHttpServletRequest("GET", "/assets/index-D8Tr9H6y.js");
+        evilReq.setScheme("http");
+        evilReq.setServerName("panel.example.com");
+        evilReq.setServerPort(80);
+        evilReq.addHeader("Host", "panel.example.com");
+        evilReq.addHeader("Origin", "https://evil.example.net");
+        MockHttpServletResponse evilResp = new MockHttpServletResponse();
+        MockFilterChain evilChain = new MockFilterChain();
+        corsFilter.doFilter(evilReq, evilResp, evilChain);
+        assertEquals(403, evilResp.getStatus());
+        assertNull(evilChain.getRequest());
+
+        // 4. Local Vite dev server cross-port CORS still gets explicit ACAO + credentials headers
+        MockHttpServletRequest devReq = new MockHttpServletRequest("GET", "/api/auth/bootstrap");
+        devReq.setScheme("http");
+        devReq.setServerName("localhost");
+        devReq.setServerPort(9856);
+        devReq.addHeader("Host", "localhost:9856");
+        devReq.addHeader("Origin", "http://localhost:5173");
+        MockHttpServletResponse devResp = new MockHttpServletResponse();
+        MockFilterChain devChain = new MockFilterChain();
+        corsFilter.doFilter(devReq, devResp, devChain);
+        assertEquals(200, devResp.getStatus());
+        assertNotNull(devChain.getRequest());
+        assertEquals("http://localhost:5173", devResp.getHeader("Access-Control-Allow-Origin"));
+        assertEquals("true", devResp.getHeader("Access-Control-Allow-Credentials"));
     }
 
     @Test
