@@ -560,13 +560,14 @@ onBeforeUnmount(() => {
               <span v-if="row.vpusPerGB != null" class="rw-subtext">{{ row.vpusPerGB }} VPU</span>
             </td>
 
-            <td>
-              <RedwoodCopyValue v-if="row.publicIps" :value="row.publicIps" hover-only />
+            <td class="rw-nowrap">
+              <RedwoodCopyValue v-if="row.publicIps" :value="row.publicIps" compact :head-chars="20" :tail-chars="8" />
               <span v-else class="rw-muted">—</span>
             </td>
 
-            <td v-if="showIpv6Col" class="rw-mono rw-muted">
-              {{ row.ipv6Addresses || '—' }}
+            <td v-if="showIpv6Col" class="rw-nowrap">
+              <RedwoodCopyValue v-if="row.ipv6Addresses" :value="row.ipv6Addresses" compact :head-chars="10" :tail-chars="8" />
+              <span v-else class="rw-muted">—</span>
             </td>
 
             <td v-if="showCreatedCol" class="rw-mono rw-muted">
@@ -962,6 +963,7 @@ onBeforeUnmount(() => {
 .rw-btn-danger { color: var(--rw-danger); }
 .rw-btn-danger:hover:not(:disabled) { background: var(--rw-danger-bg); border-color: var(--rw-danger); }
 .rw-row-actions { display: inline-flex; align-items: center; gap: 6px; }
+.rw-nowrap { white-space: nowrap; }
 .rw-empty-cell { text-align: center; padding: 36px 16px !important; color: var(--rw-text-muted); }
 
 .rw-table-footer {

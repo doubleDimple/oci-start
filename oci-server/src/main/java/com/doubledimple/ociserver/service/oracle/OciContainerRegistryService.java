@@ -2,6 +2,7 @@ package com.doubledimple.ociserver.service.oracle;
 
 import com.doubledimple.dao.entity.Tenant;
 import com.doubledimple.dao.repository.TenantRepository;
+import com.doubledimple.ocicommon.enums.RegionEnum;
 import com.doubledimple.ociserver.config.ProxyContext;
 import com.doubledimple.ociserver.config.TenantProxyBinder;
 import com.doubledimple.ociserver.service.permissions.OciPermissions;
@@ -512,15 +513,17 @@ public class OciContainerRegistryService {
         if (trimmed == null) {
             return "";
         }
+        String normalizedCode = RegionEnum.getRegionCode(trimmed);
+        String candidate = StringUtils.defaultIfBlank(normalizedCode, trimmed);
         try {
-            Region region = Region.fromRegionCodeOrId(trimmed);
+            Region region = Region.fromRegionCodeOrId(candidate);
             if (region != null && StringUtils.isNotBlank(region.getRegionCode())) {
                 return region.getRegionCode().toLowerCase(Locale.ROOT);
             }
         } catch (Exception ignored) {
-            // Fall back to regionId (OCIR supports both <region-key>.ocir.io and <region-id>.ocir.io)
+            // Fall back to normalized regionId (OCIR supports both <region-key>.ocir.io and <region-id>.ocir.io)
         }
-        return trimmed.toLowerCase(Locale.ROOT);
+        return candidate.toLowerCase(Locale.ROOT);
     }
 
     private static String buildRepoUri(String endpoint, String namespace, String repoName) {
@@ -564,7 +567,7 @@ public class OciContainerRegistryService {
     }
 
     private static String requireCompartmentId(Tenant tenant) {
-        String id = StringUtils.trimToNull(tenant.getTenantId());
+        String id = StringUtils.trimToNull(tenant.getTenancy());
         if (id == null) {
             throw new IllegalArgumentException("租户缺少 Tenancy OCID，无法访问容器镜像仓库");
         }

@@ -95,8 +95,10 @@ class OciContainerRegistryServiceTest {
                 repo, t -> mock(SimpleAuthenticationDetailsProvider.class), p -> client);
 
         Map<String, Object> overview = service.getOverview(10L);
+        assertEquals("ocid1.tenancy.oc1..example", overview.get("tenancyId"));
         assertEquals("sjc", overview.get("regionKey"));
         assertEquals("sjc.ocir.io", overview.get("registryEndpoint"));
+        assertEquals("sjc", OciContainerRegistryService.resolveRegionKey("圣何塞"));
         assertEquals("axdemo123", overview.get("namespace"));
         assertEquals(Boolean.TRUE, overview.get("isRepositoryCreatedOnFirstPush"));
 
@@ -192,7 +194,8 @@ class OciContainerRegistryServiceTest {
     private static Tenant sampleTenant(Long id, String region, String mode, String permissionsJson) {
         Tenant tenant = new Tenant();
         tenant.setId(id);
-        tenant.setTenantId("ocid1.tenancy.oc1..example");
+        tenant.setTenancy("ocid1.tenancy.oc1..example");
+        tenant.setTenantId("ocid1.user.oc1..example");
         tenant.setRegion(region);
         tenant.setPermissionMode(mode);
         tenant.setPermissionsJson(permissionsJson);

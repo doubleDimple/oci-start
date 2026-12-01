@@ -148,10 +148,12 @@ test('redwood skin SCSS is strictly scoped under html[data-ui-skin] and contains
     '../src/skins/oci-redwood/nav/redwoodNav.ts',
     '../src/skins/oci-redwood/stores/useRedwoodScope.ts',
     '../src/skins/oci-redwood/components/RedwoodTopbar.vue',
+    '../src/skins/oci-redwood/components/RedwoodGlobalSearch.vue',
     '../src/skins/oci-redwood/components/RedwoodSidebar.vue',
     '../src/skins/oci-redwood/components/RedwoodTenantTabsBar.vue',
     '../src/skins/oci-redwood/components/RedwoodMegaMenu.vue',
     '../src/skins/oci-redwood/components/RedwoodCopyValue.vue',
+    '../src/skins/oci-redwood/components/RedwoodLimitsIncreaseDrawer.vue',
     '../src/skins/oci-redwood/components/RedwoodBillingInvoicesCharts.vue',
     '../src/skins/oci-redwood/components/RedwoodBillingCreditsCharts.vue',
     '../src/skins/oci-redwood/views/RedwoodTenantsView.vue',
@@ -165,6 +167,9 @@ test('redwood skin SCSS is strictly scoped under html[data-ui-skin] and contains
     '../src/skins/oci-redwood/views/RedwoodNetworkView.vue',
     '../src/skins/oci-redwood/views/RedwoodBlockStorageView.vue',
     '../src/skins/oci-redwood/views/RedwoodContainerRegistryView.vue',
+    '../src/skins/oci-redwood/views/RedwoodNlbView.vue',
+    '../src/skins/oci-redwood/views/RedwoodMonitoringView.vue',
+    '../src/skins/oci-redwood/views/RedwoodTrafficView.vue',
     '../src/skins/oci-redwood/components/RedwoodRunCommandPanel.vue',
     '../src/skins/oci-redwood/views/RedwoodAnnouncementsView.vue',
     '../src/skins/oci-redwood/views/RedwoodStorageView.vue',
@@ -221,11 +226,18 @@ test('redwood navigation routes tenancy workspace tabs and instance detail paths
 
   assert.equal(mod.isTenantTabPath('/redwood/tenant/:id'), true)
   assert.equal(mod.isTenantTabPath('/tenants/regionList'), true)
+  assert.equal(mod.isTenantTabPath('/tenants/regionSubList'), true)
+  assert.equal(mod.isTenantTabPath('/tenants/users'), true)
   assert.equal(mod.isTenantTabPath('/redwood/billing/invoices'), true)
   assert.equal(mod.isTenantTabPath('/redwood/billing/credits'), true)
-  assert.equal(mod.isTenantTabPath('/redwood/network'), true)
-  assert.equal(mod.isTenantTabPath('/redwood/block-storage'), true)
-  assert.equal(mod.isTenantTabPath('/redwood/container-registry'), true)
+  assert.equal(mod.isTenantTabPath('/tenants/auditPage'), true)
+  // Regional cloud services live in the left sidebar rather than cluttering the account-level tab bar
+  assert.equal(mod.isTenantTabPath('/redwood/network'), false)
+  assert.equal(mod.isTenantTabPath('/redwood/block-storage'), false)
+  assert.equal(mod.isTenantTabPath('/redwood/container-registry'), false)
+  assert.equal(mod.isTenantTabPath('/redwood/nlb'), false)
+  assert.equal(mod.isTenantTabPath('/redwood/monitoring'), false)
+  assert.equal(mod.isTenantTabPath('/monitor/homePage'), false)
   assert.equal(mod.isTenantTabPath('/redwood/announcements'), false)
   assert.equal(mod.isTenantTabPath('/oci/list'), false)
 

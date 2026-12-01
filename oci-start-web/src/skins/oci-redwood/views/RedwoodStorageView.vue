@@ -1128,7 +1128,7 @@ onBeforeUnmount(() => {
                   <td>
                     <div class="rw-par-name-cell">
                       <span class="rw-par-name">{{ par.name || '—' }}</span>
-                      <RedwoodCopyValue :value="par.id" compact :head="10" :tail="6" />
+                      <RedwoodCopyValue :value="par.id" compact :head-chars="10" :tail-chars="6" />
                     </div>
                   </td>
                   <td>

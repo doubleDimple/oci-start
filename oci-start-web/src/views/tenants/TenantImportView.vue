@@ -295,6 +295,11 @@ function changeProvider(next: ImportProvider) {
   void router.replace({ path: '/tenants/addSpeed', query: { cloudType: String(next) } })
 }
 function goBack() {
+  const previous = typeof window !== 'undefined' ? window.history.state?.back : undefined
+  if (typeof previous === 'string' && previous.startsWith('/') && !previous.startsWith('//') && previous !== route.fullPath) {
+    router.back()
+    return
+  }
   void router.push({ path: '/tenants/list', query: { cloudType: String(provider.value || 1) } })
 }
 async function sendBackupCode() {
@@ -643,13 +648,22 @@ onBeforeUnmount(() => {
 
 <template>
   <div ref="root" class="tenant-import-page">
-    <form class="import-card" novalidate data-motion-enter @submit.prevent="submit">
+    <form class="import-card" :class="{ 'is-downgrade': downgradingTenant, 'is-managed-update': updatingManagedTenant, 'is-restricted': restrictedMode }" novalidate data-motion-enter @submit.prevent="submit">
       <div class="import-toolbar">
         <PageBackButton :disabled="saving" :title="t('tenantImport.back')" @click="goBack" />
         <div class="provider-switch" role="group" :aria-label="t('tenantImport.providerLabel')">
           <button v-for="cloud in providerOptions" :key="cloud" type="button" :aria-pressed="provider === cloud" :disabled="saving || downgradingTenant" @click="changeProvider(cloud)">
             <img :src="cloud === 1 ? '/images/oracle.png' : '/images/google.png'" alt="" />{{ t(`tenantImport.${cloud === 1 ? 'ociProvider' : 'gcpProvider'}`) }}
           </button>
+        </div>
+        <div v-if="downgradingTenant" class="import-toolbar-context">
+          <i class="i-mdi-shield-lock-outline" aria-hidden="true" />
+          <span class="context-title">{{ t('tenantImport.downgradeTitle') }}</span>
+          <template v-if="downgradeSource">
+            <span class="context-sep" aria-hidden="true">·</span>
+            <span class="context-account">{{ downgradeSource.name }}</span>
+            <span v-if="downgradeSource.region" class="context-region">{{ downgradeSource.region }}</span>
+          </template>
         </div>
         <div class="import-toolbar-actions" data-page-error-anchor>
           <GhostBtn :disabled="saving || saved || catalogLoading || !provider" @click="clearForm">{{ t('tenantImport.clear') }}</GhostBtn>

@@ -154,6 +154,10 @@ public class OciContainerRegistryController extends BaseController {
         if (e == null || e.getMessage() == null || e.getMessage().trim().isEmpty()) {
             return fallback;
         }
-        return e.getMessage();
+        String msg = e.getMessage();
+        if (msg.contains("FREE_TIER_NOT_SUPPORTED") || msg.contains("Free tier account is not supported")) {
+            return "当前账号为免费账号 (Free Tier)，云端容器镜像仓库 (OCIR) 仅对升级按量付费 (PAYG) 的账号开放";
+        }
+        return msg;
     }
 }

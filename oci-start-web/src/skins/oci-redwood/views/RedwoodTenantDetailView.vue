@@ -18,6 +18,7 @@ import {
   resolveTenantLoginEmail,
 } from '@/utils/cloudConsoleLinks'
 import RedwoodCopyValue from '../components/RedwoodCopyValue.vue'
+import RedwoodLimitsIncreaseDrawer from '../components/RedwoodLimitsIncreaseDrawer.vue'
 import { REDWOOD_PAGE_SIZE, paginateFive, splitAccountRegions, useRedwoodScopeStore } from '../stores/useRedwoodScope'
 
 const TenantIdentityDialogs = defineAsyncComponent(
@@ -61,6 +62,14 @@ const editError = ref('')
 const saving = ref(false)
 const deleteOpen = ref(false)
 const deleting = ref(false)
+const limitsIncreaseOpen = ref(false)
+const limitsIncreaseInitialTab = ref<'create' | 'history'>('create')
+const isEn = computed(() => locale.value === 'en')
+
+function openLimitsIncrease(tab: 'create' | 'history' = 'create') {
+  limitsIncreaseInitialTab.value = tab
+  limitsIncreaseOpen.value = true
+}
 
 let controller: AbortController | undefined
 let overviewController: AbortController | undefined
@@ -537,6 +546,17 @@ onBeforeUnmount(() => {
               <i class="i-mdi-chevron-right rw-action-arrow" aria-hidden="true" />
             </button>
 
+            <button v-if="canPermission('REGION_SUBSCRIBE')" type="button" class="rw-action-row" @click="openLimitsIncrease('create')">
+              <span class="rw-action-tile" aria-hidden="true">
+                <i class="i-mdi-trending-up" />
+              </span>
+              <span class="rw-action-copy">
+                <strong>{{ isEn ? 'Region & Limit Increase' : '申请扩区与服务提额' }}</strong>
+                <small>{{ isEn ? 'Submit official region count or quota increase requests' : '直连云端 Limits Increase API 提交扩区与配额提额并追踪进度' }}</small>
+              </span>
+              <i class="i-mdi-chevron-right rw-action-arrow" aria-hidden="true" />
+            </button>
+
             <button v-if="canPermission('TRAFFIC_READ')" type="button" class="rw-action-row" @click="openAction('traffic')">
               <span class="rw-action-tile" aria-hidden="true">
                 <i class="i-mdi-bell-outline" />
@@ -733,6 +753,15 @@ onBeforeUnmount(() => {
           <button type="button" class="rw-btn rw-btn-sm rw-btn-primary" @click="openAction('quota')">{{ t('redwood.tenantDetail.quotaAction') }}</button>
         </section>
 
+        <section v-if="canPermission('REGION_SUBSCRIBE')" class="rw-card rw-card-body rw-manage-card">
+          <h3><i class="i-mdi-trending-up" aria-hidden="true" /> {{ isEn ? 'Region & Service Limit Increase' : '申请扩区与配额提额' }}</h3>
+          <p>{{ isEn ? 'Request higher subscribed region counts, compute cores, block storage, or reserved IPs directly via cloud API.' : '通过云端 Limits Increase API 直接申请提升订阅区域上限、算力核心或块存储配额，并实时追踪审批进度。' }}</p>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button type="button" class="rw-btn rw-btn-sm rw-btn-primary" @click="openLimitsIncrease('create')">{{ isEn ? 'Request Increase' : '申请扩区 / 提额' }}</button>
+            <button type="button" class="rw-btn rw-btn-sm" @click="openLimitsIncrease('history')">{{ isEn ? 'View History' : '审批进度' }}</button>
+          </div>
+        </section>
+
         <section v-if="canPermission('TRAFFIC_READ')" class="rw-card rw-card-body rw-manage-card">
           <h3><i class="i-mdi-bell-outline" aria-hidden="true" /> {{ t('redwood.tenantDetail.trafficCardTitle') }}</h3>
           <p>{{ t('redwood.tenantDetail.trafficCardDesc') }}</p>
@@ -771,27 +800,45 @@ onBeforeUnmount(() => {
     <TenantOperationDialogs v-if="operationOpen" :tenant="tenant" :action="action" :cloud-type="1" @close="closeAction" @changed="loadTenant" />
     <TenantUpdateDialog v-if="action === 'update' && tenant" :tenant="tenant" @close="closeAction" @changed="loadTenant" />
 
-    <el-dialog
+    <el-drawer
       :model-value="editOpen"
-      :title="action === 'name' ? t('tenant.edit.nameTitle') : t('tenant.edit.costTitle')"
-      width="420px"
-      align-center
+      direction="rtl"
+      size="min(460px, 94vw)"
       append-to-body
+      destroy-on-close
       :close-on-click-modal="!saving"
+      :close-on-press-escape="!saving"
+      :show-close="!saving"
       @close="closeAction"
     >
+      <template #header>
+        <div class="rw-drawer-head">
+          <div class="rw-drawer-icon" aria-hidden="true">
+            <i :class="action === 'name' ? 'i-mdi-pencil-outline' : 'i-mdi-currency-usd'" />
+          </div>
+          <div>
+            <h3 class="rw-drawer-title">{{ action === 'name' ? t('tenant.edit.nameTitle') : t('tenant.edit.costTitle') }}</h3>
+            <p class="rw-drawer-sub">{{ tenant?.defName || tenant?.tenancyName || tenant?.userName || '' }}</p>
+          </div>
+        </div>
+      </template>
       <form class="rw-edit-form" @submit.prevent="saveInlineEdit">
         <label class="rw-field-label" for="rw-td-edit-input">
           {{ action === 'name' ? t('tenant.edit.name') : t('tenant.edit.cost') }}
         </label>
         <el-input id="rw-td-edit-input" v-model="editingValue" :disabled="saving" />
+        <p class="rw-field-hint">
+          {{ action === 'name' ? t('tenant.edit.nameHint') : t('tenant.edit.costHint') }}
+        </p>
         <PageErrorNotice v-if="editError">{{ editError }}</PageErrorNotice>
       </form>
       <template #footer>
-        <GhostBtn :disabled="saving" @click="closeAction">{{ t('tenant.common.cancel') }}</GhostBtn>
-        <PrimaryBtn :loading="saving" @click="saveInlineEdit">{{ saving ? t('tenant.common.saving') : t('tenant.common.save') }}</PrimaryBtn>
+        <div class="rw-drawer-footer">
+          <GhostBtn :disabled="saving" @click="closeAction">{{ t('tenant.common.cancel') }}</GhostBtn>
+          <PrimaryBtn :loading="saving" @click="saveInlineEdit">{{ saving ? t('tenant.common.saving') : t('tenant.common.save') }}</PrimaryBtn>
+        </div>
       </template>
-    </el-dialog>
+    </el-drawer>
 
     <el-dialog v-model="deleteOpen" :title="t('tenant.actions.delete')" width="440px" align-center append-to-body destroy-on-close>
       <p style="margin:0;color:var(--rw-text-2);">{{ t('tenant.delete.description') }}</p>
@@ -802,6 +849,13 @@ onBeforeUnmount(() => {
         </button>
       </template>
     </el-dialog>
+    <RedwoodLimitsIncreaseDrawer
+      v-model="limitsIncreaseOpen"
+      :tenant-id="tenantId"
+      :tenant-name="tenant?.defName || tenant?.tenancyName || tenant?.userName || ''"
+      :initial-tab="limitsIncreaseInitialTab"
+      initial-preset="regions"
+    />
   </div>
 </template>
 
@@ -1364,14 +1418,57 @@ a.rw-btn {
   border-color: color-mix(in srgb, var(--rw-danger) 86%, #000000);
   color: #ffffff;
 }
+.rw-drawer-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.rw-drawer-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 6px;
+  background: var(--rw-pine-bg);
+  border: 1px solid var(--rw-pine-border);
+  color: var(--rw-pine);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  flex-shrink: 0;
+}
+.rw-drawer-title {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 700;
+  color: var(--rw-text);
+  line-height: 1.3;
+}
+.rw-drawer-sub {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  color: var(--rw-text-2);
+}
 .rw-edit-form {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 .rw-field-label {
   font-size: 13px;
   font-weight: 600;
+  color: var(--rw-text);
+}
+.rw-field-hint {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--rw-text-2);
+  line-height: 1.55;
+}
+.rw-drawer-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 @media (max-width: 960px) {

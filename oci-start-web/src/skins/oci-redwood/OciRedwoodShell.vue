@@ -28,7 +28,7 @@ import RedwoodTopbar from './components/RedwoodTopbar.vue'
 import RedwoodSidebar from './components/RedwoodSidebar.vue'
 import RedwoodTenantTabsBar from './components/RedwoodTenantTabsBar.vue'
 import RedwoodMegaMenu from './components/RedwoodMegaMenu.vue'
-import { accountDisplayName, useRedwoodScopeStore } from './stores/useRedwoodScope'
+import { useRedwoodScopeStore } from './stores/useRedwoodScope'
 import {
   TENANT_SCOPED_PATHS,
   buildScopedLocation,
@@ -46,6 +46,7 @@ const RedwoodTenantRegionsView = defineAsyncComponent(() => import('./views/Redw
 const RedwoodStorageView = defineAsyncComponent(() => import('./views/RedwoodStorageView.vue'))
 const RedwoodEmailView = defineAsyncComponent(() => import('./views/RedwoodEmailView.vue'))
 const RedwoodAiModelsView = defineAsyncComponent(() => import('./views/RedwoodAiModelsView.vue'))
+const RedwoodTrafficView = defineAsyncComponent(() => import('./views/RedwoodTrafficView.vue'))
 
 const { t } = useI18n()
 const route = useRoute()
@@ -76,6 +77,12 @@ const currentPath = computed(() =>
 const showTenantTabs = computed(() => Boolean(scope.activeAccountId) && isTenantTabPath(currentPath.value))
 const wrapWorkspace = computed(() => !!route.meta.mobileTenantTool || !pagesWithOwnLayout.has(currentPath.value))
 const currentPageTitle = computed(() => {
+  if (currentPath.value === '/tenants/addSpeed') {
+    if (route.query.downgradeTenantId !== undefined) return t('tenantImport.downgradeTitle')
+    if (typeof route.query.managedTenantId === 'string' && route.query.managedTenantId) {
+      return t('tenantImport.permissionsTitle')
+    }
+  }
   const titleKey = typeof route.meta.titleKey === 'string' ? route.meta.titleKey : ''
   if (titleKey) return t(titleKey)
   if (currentPath.value === '/boot/dashboard') return t('redwood.nav.fleetMonitor')
@@ -86,8 +93,10 @@ const currentPageTitle = computed(() => {
   if (currentPath.value === '/redwood/billing/invoices') return t('redwood.nav.tenantInvoices')
   if (currentPath.value === '/redwood/billing/credits') return t('redwood.nav.tenantCredits')
   if (currentPath.value === '/redwood/network') return t('redwood.nav.tenantNetwork')
+  if (currentPath.value === '/redwood/nlb') return t('redwood.nav.networkLoadBalancer')
   if (currentPath.value === '/redwood/block-storage') return t('redwood.nav.blockStorage')
   if (currentPath.value === '/redwood/container-registry') return t('redwood.nav.containerRegistry')
+  if (currentPath.value === '/redwood/monitoring') return t('redwood.nav.cloudMonitoring')
   if (currentPath.value === '/redwood/announcements') return t('redwood.nav.tenantAnnouncements')
   if (currentPath.value === '/oci/storage/page') return t('redwood.nav.storageBuckets')
   if (currentPath.value === '/email/management') return t('redwood.nav.emailService')
@@ -111,6 +120,14 @@ function handleUnifiedBack() {
   if (isRedwoodInstancePath(currentPath.value)) {
     const tid = typeof route.query.tenantId === 'string' ? route.query.tenantId : scope.effectiveTenantId
     void router.push(tid ? { path: '/oci/list', query: { tenantId: tid, cloudType: '1' } } : { path: '/oci/list' })
+    return
+  }
+  if (isRedwoodTenantPath(currentPath.value)) {
+    void router.push('/tenants/list')
+    return
+  }
+  if (scope.activeAccountId && scope.effectiveTenantId) {
+    void router.push(tenantDetailLocation(scope.effectiveTenantId, 'info'))
     return
   }
   if (isTenantTabPath(currentPath.value)) {
@@ -185,7 +202,6 @@ function handleBackToConsole() {
 function handleSelectFleet() {
   mobileNavOpen.value = false
   scope.selectFleet()
-  ElMessage.success(t('redwood.scopeToastFleet'))
 
   if (
     currentPath.value === '/oci/list' ||
@@ -213,9 +229,6 @@ function handleSelectFleet() {
 function handleSelectAccount(accountId: string, regionId: string | null) {
   mobileNavOpen.value = false
   scope.selectAccount(accountId, regionId)
-  const acc = scope.accounts.find(item => item.id === accountId)
-  const regLabel = acc?.region || `#${accountId}`
-  ElMessage.success(t('redwood.scopeToastAccount', { name: accountDisplayName(acc), region: regLabel }))
 
   const targetTenantId = scope.effectiveTenantId
   if (isRedwoodTenantPath(currentPath.value)) {
@@ -335,7 +348,7 @@ function closeMobileNav() {
 }
 
 watch(
-  () => route.query.tenantId,
+  () => route.query.tenantId || route.query.downgradeTenantId || route.query.managedTenantId,
   tenantId => {
     if (typeof tenantId === 'string' && tenantId) {
       void scope.syncFromRouteTenantId(tenantId)
@@ -447,6 +460,7 @@ onBeforeUnmount(() => {
             <RedwoodStorageView v-else-if="currentPath === '/oci/storage/page'" />
             <RedwoodEmailView v-else-if="currentPath === '/email/management'" />
             <RedwoodAiModelsView v-else-if="currentPath === '/system/ai/models'" />
+            <RedwoodTrafficView v-else-if="currentPath === '/monitor/homePage'" />
             <RouterView v-else v-slot="{ Component, route: currentRoute }">
               <div v-if="wrapWorkspace" :key="currentRoute.fullPath" class="route-workspace">
                 <component :is="Component" />
@@ -586,10 +600,8 @@ onBeforeUnmount(() => {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.rw-stage-subbar.has-tabs :deep(.rw-tenant-tabs) {
+.rw-stage-subbar.has-tabs :deep(.rw-tenant-tabs-bar) {
   border-bottom: 0;
-  padding-left: 4px;
-  padding-right: 4px;
   flex: 1;
   min-width: 0;
 }

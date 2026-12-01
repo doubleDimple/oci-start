@@ -437,22 +437,38 @@ onBeforeUnmount(cleanup)
     </template>
   </el-drawer>
 
-  <el-dialog v-else-if="visible" :model-value="true" :title="label" width="620px" class="tenant-operation-dialog" align-center append-to-body destroy-on-close :close-on-click-modal="false" :close-on-press-escape="!saving && !sendingCode" :show-close="!saving && !sendingCode" @close="close">
+  <el-drawer
+    v-else-if="visible && action === 'proxy'"
+    :model-value="true"
+    direction="rtl"
+    size="min(560px, 94vw)"
+    class="tenant-traffic-drawer"
+    append-to-body
+    destroy-on-close
+    :close-on-click-modal="!saving"
+    :close-on-press-escape="!saving"
+    :show-close="!saving"
+    :before-close="guardClose"
+    @close="close"
+  >
     <template #header>
-      <div class="operation-heading">
-        <span class="operation-eyebrow">{{ label }}</span>
-        <h2>{{ title }}</h2>
-        <p v-if="tenantName">{{ tenantName }}</p>
+      <div class="traffic-drawer-header">
+        <span class="traffic-drawer-icon" aria-hidden="true"><i class="i-mdi-shield-outline" /></span>
+        <div class="traffic-drawer-heading">
+          <span class="operation-eyebrow">{{ label }}</span>
+          <h2 class="traffic-drawer-title">{{ title }}</h2>
+          <p v-if="tenantName" class="traffic-drawer-subtitle">{{ tenantName }}</p>
+        </div>
       </div>
     </template>
 
-    <div class="operation-body" :aria-busy="loading || saving">
-      <el-alert v-if="['tenantOperations.errors.proxyHost', 'tenantOperations.errors.proxyPort', 'tenantOperations.errors.threshold', 'tenantOperations.errors.invalidJson', 'tenantOperations.errors.missingTenant'].includes(error)" :title="errorText" type="error" :closable="false" show-icon class="operation-error" role="alert" />
+    <div class="operation-body traffic-drawer-body" :aria-busy="loading || saving">
+      <el-alert v-if="['tenantOperations.errors.proxyHost', 'tenantOperations.errors.proxyPort', 'tenantOperations.errors.missingTenant'].includes(error)" :title="errorText" type="error" :closable="false" show-icon class="operation-error" role="alert" />
       <PageErrorNotice v-else-if="error"><p>{{ errorText }}</p><el-button v-if="loadFailed" @click="loadConfiguration">{{ t('tenantOperations.actions.reload') }}</el-button></PageErrorNotice>
       <div v-if="loadFailed && !error" class="retry-row"><el-button @click="loadConfiguration">{{ t('tenantOperations.actions.reload') }}</el-button></div>
       <el-skeleton v-if="loading" :rows="4" animated />
 
-      <template v-else-if="action === 'proxy'">
+      <template v-else>
         <div class="mode-switch" :aria-label="t('tenantOperations.proxy.mode')">
           <button type="button" :class="{ active: proxyMode === 'bind' }" :aria-pressed="proxyMode === 'bind'" :disabled="saving" @click="proxyMode = 'bind'">{{ t('tenantOperations.proxy.selectExisting') }}</button>
           <button type="button" :class="{ active: proxyMode === 'create' }" :aria-pressed="proxyMode === 'create'" :disabled="saving" @click="proxyMode = 'create'">{{ t('tenantOperations.actions.createAndBind') }}</button>
@@ -473,6 +489,7 @@ onBeforeUnmount(cleanup)
             <p v-if="!proxyList.length && !loadFailed" class="quiet-note">{{ t('tenantOperations.proxy.empty') }}</p>
           </div>
           <el-form v-else key="create" label-position="top" :disabled="saving || loadFailed" class="operation-form" @submit.prevent="submit">
+            <button type="submit" class="drawer-hidden-submit" tabindex="-1" aria-hidden="true" />
             <el-form-item :label="t('tenantOperations.proxy.customName')"><el-input v-model="proxy.customName" maxlength="128" :placeholder="t('tenantOperations.proxy.namePlaceholder')" /></el-form-item>
             <div class="form-grid">
               <el-form-item :label="t('tenantOperations.proxy.type')"><el-select v-model="proxy.proxyType" popper-class="tenant-operation-select"><el-option :label="t('tenantOperations.proxy.http')" value="HTTP" /><el-option :label="t('tenantOperations.proxy.https')" value="HTTPS" /></el-select></el-form-item>
@@ -486,8 +503,32 @@ onBeforeUnmount(cleanup)
           </el-form>
         </Transition>
       </template>
+    </div>
 
-      <div v-if="action === 'import'">
+    <template #footer>
+      <div class="operation-footer traffic-drawer-footer">
+        <el-button :disabled="saving" @click="close">{{ t('tenantOperations.actions.cancel') }}</el-button>
+        <el-button type="primary" :loading="saving" :disabled="submitDisabled" @click="submit">{{ submitLabel }}</el-button>
+      </div>
+    </template>
+  </el-drawer>
+
+  <el-dialog v-else-if="visible" :model-value="true" :title="label" width="620px" class="tenant-operation-dialog" align-center append-to-body destroy-on-close :close-on-click-modal="false" :close-on-press-escape="!saving && !sendingCode" :show-close="!saving && !sendingCode" @close="close">
+    <template #header>
+      <div class="operation-heading">
+        <span class="operation-eyebrow">{{ label }}</span>
+        <h2>{{ title }}</h2>
+        <p v-if="tenantName">{{ tenantName }}</p>
+      </div>
+    </template>
+
+    <div class="operation-body" :aria-busy="loading || saving">
+      <el-alert v-if="['tenantOperations.errors.proxyHost', 'tenantOperations.errors.proxyPort', 'tenantOperations.errors.threshold', 'tenantOperations.errors.invalidJson', 'tenantOperations.errors.missingTenant'].includes(error)" :title="errorText" type="error" :closable="false" show-icon class="operation-error" role="alert" />
+      <PageErrorNotice v-else-if="error"><p>{{ errorText }}</p><el-button v-if="loadFailed" @click="loadConfiguration">{{ t('tenantOperations.actions.reload') }}</el-button></PageErrorNotice>
+      <div v-if="loadFailed && !error" class="retry-row"><el-button @click="loadConfiguration">{{ t('tenantOperations.actions.reload') }}</el-button></div>
+      <el-skeleton v-if="loading" :rows="4" animated />
+
+      <div v-else-if="action === 'import'">
         <input ref="fileInput" class="file-input" type="file" accept="application/json,.json" :aria-label="t('tenantOperations.import.fileLabel')" @change="onFileChange" />
         <button type="button" class="file-drop" :class="{ dragging, ready: importRecords }" :disabled="saving || readingFile" @click="fileInput?.click()" @dragover.prevent="dragging = true" @dragleave.prevent="dragging = false" @drop.prevent="onDrop">
           <span class="file-symbol" :class="importRecords ? 'i-mdi-file-check-outline' : 'i-mdi-file-upload-outline'" aria-hidden="true" />

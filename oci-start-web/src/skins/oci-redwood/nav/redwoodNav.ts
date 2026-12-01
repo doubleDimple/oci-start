@@ -67,19 +67,15 @@ export function isRedwoodInstancePath(path: string): boolean {
   return path === '/redwood/instance' || path.startsWith('/redwood/instance/')
 }
 
-/** Tenant governance routes that share the official OCI Redwood horizontal underline tab bar */
+/** Tenant governance routes that share the official OCI Redwood horizontal underline tab bar (account-level only) */
 export const TENANT_TAB_ITEMS: RedwoodNavItem[] = [
   { id: 'tab-info', href: '/redwood/tenant', tabParam: 'info', labelKey: 'redwood.tenantDetail.tabInfo', icon: 'i-mdi-domain', scopedTenantQuery: true, requiresTenant: true },
   { id: 'tab-regions', href: '/tenants/regionList', labelKey: 'redwood.nav.tenantWorkspace', icon: 'i-mdi-map-marker-radius-outline', scopedTenantQuery: true, requiresTenant: true },
+  { id: 'tab-subs', href: '/tenants/regionSubList', labelKey: 'redwood.nav.tenantSubs', icon: 'i-mdi-earth', scopedTenantQuery: true, requiresTenant: true },
+  { id: 'tab-iam', href: '/tenants/users', labelKey: 'redwood.nav.tenantIam', icon: 'i-mdi-account-key-outline', scopedTenantQuery: true, requiresTenant: true },
   { id: 'tab-billing', href: '/cost/costPage', labelKey: 'redwood.nav.tenantBilling', icon: 'i-mdi-wallet-outline', scopedTenantQuery: true, requiresTenant: true },
   { id: 'tab-invoices', href: '/redwood/billing/invoices', labelKey: 'redwood.nav.tenantInvoices', icon: 'i-mdi-receipt-text-outline', scopedTenantQuery: true, requiresTenant: true },
   { id: 'tab-credits', href: '/redwood/billing/credits', labelKey: 'redwood.nav.tenantCredits', icon: 'i-mdi-gift-outline', scopedTenantQuery: true, requiresTenant: true },
-  { id: 'tab-network', href: '/redwood/network', labelKey: 'redwood.nav.tenantNetwork', icon: 'i-mdi-lan', scopedTenantQuery: true, requiresTenant: true },
-  { id: 'tab-block-storage', href: '/redwood/block-storage', labelKey: 'redwood.nav.blockStorage', icon: 'i-mdi-harddisk', scopedTenantQuery: true, requiresTenant: true },
-  { id: 'tab-container-registry', href: '/redwood/container-registry', labelKey: 'redwood.nav.containerRegistry', icon: 'i-mdi-docker', scopedTenantQuery: true, requiresTenant: true },
-  { id: 'tab-iam', href: '/tenants/users', labelKey: 'redwood.nav.tenantIam', icon: 'i-mdi-account-key-outline', scopedTenantQuery: true, requiresTenant: true },
-  { id: 'tab-subs', href: '/tenants/regionSubList', labelKey: 'redwood.nav.tenantSubs', icon: 'i-mdi-earth', scopedTenantQuery: true, requiresTenant: true },
-  { id: 'tab-traffic', href: '/monitor/homePage', labelKey: 'redwood.nav.tenantTraffic', icon: 'i-mdi-chart-bar', scopedTenantQuery: true, requiresTenant: true },
   { id: 'tab-audit', href: '/tenants/auditPage', labelKey: 'redwood.nav.tenantAudit', icon: 'i-mdi-text-box-search-outline', scopedTenantQuery: true, requiresTenant: true },
   { id: 'tab-manage', href: '/redwood/tenant', tabParam: 'manage', labelKey: 'redwood.tenantDetail.tabManage', icon: 'i-mdi-tune-vertical', scopedTenantQuery: true, requiresTenant: true },
 ]
@@ -100,8 +96,10 @@ export const TENANT_SCOPED_PATHS = new Set<string>([
   '/redwood/billing/invoices',
   '/redwood/billing/credits',
   '/redwood/network',
+  '/redwood/nlb',
   '/redwood/block-storage',
   '/redwood/container-registry',
+  '/redwood/monitoring',
   '/redwood/announcements',
   '/tenants/users',
   '/tenants/regionSubList',
@@ -161,6 +159,8 @@ export const SINGLE_ACCOUNT_GROUPS: RedwoodNavGroup[] = [
     labelKey: 'redwood.singleGroups.network',
     items: [
       { id: 'sa-network', href: '/redwood/network', labelKey: 'redwood.nav.tenantNetwork', icon: 'i-mdi-lan', scopedTenantQuery: true, requiresTenant: true },
+      { id: 'sa-nlb', href: '/redwood/nlb', labelKey: 'redwood.nav.networkLoadBalancer', icon: 'i-mdi-scale-balance', scopedTenantQuery: true, requiresTenant: true },
+      { id: 'sa-monitoring', href: '/redwood/monitoring', labelKey: 'redwood.nav.cloudMonitoring', icon: 'i-mdi-bell-ring-outline', scopedTenantQuery: true, requiresTenant: true },
       { id: 'sa-traffic', href: '/monitor/homePage', labelKey: 'redwood.nav.tenantTraffic', icon: 'i-mdi-chart-bar', scopedTenantQuery: true, requiresTenant: true },
       { id: 'sa-metrics', href: '/oci/metricsPage', labelKey: 'redwood.nav.metricsMonitor', icon: 'i-mdi-chart-line' },
     ],

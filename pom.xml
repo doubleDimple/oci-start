@@ -200,6 +200,12 @@
 
             <dependency>
                 <groupId>com.oracle.oci.sdk</groupId>
+                <artifactId>oci-java-sdk-limitsincrease</artifactId>
+                <version>${oci-java-sdk.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>com.oracle.oci.sdk</groupId>
                 <artifactId>oci-java-sdk-networkloadbalancer</artifactId>
                 <version>${oci-java-sdk.version}</version>
             </dependency>

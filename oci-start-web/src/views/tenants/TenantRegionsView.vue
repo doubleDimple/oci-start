@@ -114,8 +114,8 @@ function createdAt(row: TenantRow) {
   })
 }
 function goBack() {
-  const previous = window.history.state?.back
-  if (typeof previous === 'string' && /^\/(?:tenants\/list|m\/tenants)(?:\?|$)/.test(previous)) router.back()
+  const previous = typeof window !== 'undefined' ? window.history.state?.back : undefined
+  if (typeof previous === 'string' && previous.startsWith('/') && !previous.startsWith('//') && previous !== route.fullPath) router.back()
   else void router.push({ path: '/tenants/list', query: { cloudType: String(route.query.cloudType || shell.cloudType) } })
 }
 function navigate(path: string, row?: TenantRow) {

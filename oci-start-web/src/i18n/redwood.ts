@@ -79,6 +79,8 @@ export const redwoodMessages = {
       tenantInvoices: '付款与发票',
       tenantCredits: '我的赠金',
       tenantNetwork: '网络管理',
+      networkLoadBalancer: '负载均衡 (NLB)',
+      cloudMonitoring: '云监控与告警',
       tenantAnnouncements: '公告管理',
       tenantIam: 'IAM 用户与安全',
       tenantSubs: '区域订阅管理',
@@ -113,6 +115,7 @@ export const redwoodMessages = {
     hide: '隐藏',
     tenants: {
       searchPlaceholder: '搜索租户别名、Tenancy 或主区域…',
+      addApi: '添加 API',
       batchTools: '批量工具',
       batchImport: '批量导入配置文件',
       batchExport: '导出全部租户（二验）',
@@ -600,6 +603,8 @@ export const redwoodMessages = {
       tenantInvoices: 'Payments & Invoices',
       tenantCredits: 'My Credits',
       tenantNetwork: 'Networking',
+      networkLoadBalancer: 'Load Balancer (NLB)',
+      cloudMonitoring: 'Monitoring & Alarms',
       tenantAnnouncements: 'Announcements',
       tenantIam: 'IAM & Security',
       tenantSubs: 'Region Subscriptions',
@@ -634,6 +639,7 @@ export const redwoodMessages = {
     hide: 'Hide',
     tenants: {
       searchPlaceholder: 'Search alias, tenancy, or home region…',
+      addApi: 'Add API',
       batchTools: 'Batch tools',
       batchImport: 'Batch import configs',
       batchExport: 'Export all tenants (2FA)',

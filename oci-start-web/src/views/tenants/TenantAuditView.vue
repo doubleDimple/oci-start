@@ -216,8 +216,8 @@ async function readContext() {
   } catch { if (!disposed && !current.signal.aborted && sequence === contextSequence && key === contextKey.value) metadataFailed.value = true }
 }
 function goBack() {
-  const back = window.history.state?.back
-  if (typeof back === 'string' && /^\/tenants\/(list|regionList)(?:\?|$)/.test(back)) router.back()
+  const back = typeof window !== 'undefined' ? window.history.state?.back : undefined
+  if (typeof back === 'string' && back.startsWith('/') && !back.startsWith('//') && back !== route.fullPath) router.back()
   else void router.push({ path: '/tenants/list', query: { cloudType: '1' } })
 }
 function unusualResponse(row: TenantAuditRow): boolean { return !!row.responseStatus && row.responseStatus !== '-' && row.responseStatus !== '200' }

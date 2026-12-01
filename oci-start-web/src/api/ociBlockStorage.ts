@@ -114,15 +114,34 @@ export interface OciBlockStorageOverview {
   summary: OciBlockStorageSummary
 }
 
+interface ApiEnvelope<T> {
+  success?: boolean
+  data?: T
+  message?: string
+  msg?: string
+}
+
+function unwrap<T>(res: ApiEnvelope<T> | T, fallback: string): T {
+  if (res && typeof res === 'object' && 'success' in res) {
+    const env = res as ApiEnvelope<T>
+    if (env.success === false) {
+      throw new Error(env.message || env.msg || fallback)
+    }
+    return env.data as T
+  }
+  return res as T
+}
+
 export async function getOciBlockStorageOverview(
   tenantId: string | number,
   signal?: AbortSignal,
 ): Promise<OciBlockStorageOverview> {
-  return tenantGet<OciBlockStorageOverview>('/api/oci/block-storage/overview', {
-    params: { tenantId },
-    signal,
-    timeout: 60000,
-  })
+  const res = await tenantGet<ApiEnvelope<OciBlockStorageOverview> | OciBlockStorageOverview>(
+    '/api/oci/block-storage/overview',
+    { tenantId },
+    { signal, timeout: 60000 },
+  )
+  return unwrap(res, '加载块存储与快照总览失败')
 }
 
 export async function createOciBlockVolume(payload: {
@@ -134,7 +153,11 @@ export async function createOciBlockVolume(payload: {
   vpusPerGB: number
   volumeBackupId?: string
 }): Promise<OciBlockVolumeItem> {
-  return tenantPost<OciBlockVolumeItem>('/api/oci/block-storage/volume/create', payload)
+  const res = await tenantPost<ApiEnvelope<OciBlockVolumeItem> | OciBlockVolumeItem>(
+    '/api/oci/block-storage/volume/create',
+    payload,
+  )
+  return unwrap(res, '创建数据盘失败')
 }
 
 export async function updateOciBlockVolume(payload: {
@@ -144,14 +167,22 @@ export async function updateOciBlockVolume(payload: {
   sizeInGBs?: number
   vpusPerGB?: number
 }): Promise<OciBlockVolumeItem> {
-  return tenantPost<OciBlockVolumeItem>('/api/oci/block-storage/volume/update', payload)
+  const res = await tenantPost<ApiEnvelope<OciBlockVolumeItem> | OciBlockVolumeItem>(
+    '/api/oci/block-storage/volume/update',
+    payload,
+  )
+  return unwrap(res, '更新数据盘失败')
 }
 
 export async function deleteOciBlockVolume(payload: {
   tenantId: string | number
   volumeId: string
 }): Promise<string> {
-  return tenantPost<string>('/api/oci/block-storage/volume/delete', payload)
+  const res = await tenantPost<ApiEnvelope<string> | string>(
+    '/api/oci/block-storage/volume/delete',
+    payload,
+  )
+  return unwrap(res, '删除数据盘失败')
 }
 
 export async function attachOciBlockVolume(payload: {
@@ -162,14 +193,22 @@ export async function attachOciBlockVolume(payload: {
   isReadOnly?: boolean
   isShareable?: boolean
 }): Promise<Record<string, unknown>> {
-  return tenantPost<Record<string, unknown>>('/api/oci/block-storage/volume/attach', payload)
+  const res = await tenantPost<ApiEnvelope<Record<string, unknown>> | Record<string, unknown>>(
+    '/api/oci/block-storage/volume/attach',
+    payload,
+  )
+  return unwrap(res, '挂载数据盘失败')
 }
 
 export async function detachOciBlockVolume(payload: {
   tenantId: string | number
   attachmentId: string
 }): Promise<string> {
-  return tenantPost<string>('/api/oci/block-storage/volume/detach', payload)
+  const res = await tenantPost<ApiEnvelope<string> | string>(
+    '/api/oci/block-storage/volume/detach',
+    payload,
+  )
+  return unwrap(res, '卸载数据盘失败')
 }
 
 export async function createOciVolumeBackup(payload: {
@@ -178,14 +217,22 @@ export async function createOciVolumeBackup(payload: {
   displayName: string
   type: 'FULL' | 'INCREMENTAL'
 }): Promise<OciVolumeBackupItem> {
-  return tenantPost<OciVolumeBackupItem>('/api/oci/block-storage/volume-backup/create', payload)
+  const res = await tenantPost<ApiEnvelope<OciVolumeBackupItem> | OciVolumeBackupItem>(
+    '/api/oci/block-storage/volume-backup/create',
+    payload,
+  )
+  return unwrap(res, '创建数据盘快照失败')
 }
 
 export async function deleteOciVolumeBackup(payload: {
   tenantId: string | number
   backupId: string
 }): Promise<string> {
-  return tenantPost<string>('/api/oci/block-storage/volume-backup/delete', payload)
+  const res = await tenantPost<ApiEnvelope<string> | string>(
+    '/api/oci/block-storage/volume-backup/delete',
+    payload,
+  )
+  return unwrap(res, '删除数据盘快照失败')
 }
 
 export async function copyOciVolumeBackup(payload: {
@@ -194,7 +241,11 @@ export async function copyOciVolumeBackup(payload: {
   destinationRegion: string
   displayName?: string
 }): Promise<OciVolumeBackupItem> {
-  return tenantPost<OciVolumeBackupItem>('/api/oci/block-storage/volume-backup/copy', payload)
+  const res = await tenantPost<ApiEnvelope<OciVolumeBackupItem> | OciVolumeBackupItem>(
+    '/api/oci/block-storage/volume-backup/copy',
+    payload,
+  )
+  return unwrap(res, '跨区域复制快照失败')
 }
 
 export async function updateOciBootVolume(payload: {
@@ -204,14 +255,22 @@ export async function updateOciBootVolume(payload: {
   sizeInGBs?: number
   vpusPerGB?: number
 }): Promise<OciBootVolumeItem> {
-  return tenantPost<OciBootVolumeItem>('/api/oci/block-storage/boot-volume/update', payload)
+  const res = await tenantPost<ApiEnvelope<OciBootVolumeItem> | OciBootVolumeItem>(
+    '/api/oci/block-storage/boot-volume/update',
+    payload,
+  )
+  return unwrap(res, '更新引导卷失败')
 }
 
 export async function deleteOciBootVolume(payload: {
   tenantId: string | number
   bootVolumeId: string
 }): Promise<string> {
-  return tenantPost<string>('/api/oci/block-storage/boot-volume/delete', payload)
+  const res = await tenantPost<ApiEnvelope<string> | string>(
+    '/api/oci/block-storage/boot-volume/delete',
+    payload,
+  )
+  return unwrap(res, '删除引导卷失败')
 }
 
 export async function createOciBootVolumeBackup(payload: {
@@ -220,14 +279,22 @@ export async function createOciBootVolumeBackup(payload: {
   displayName: string
   type: 'FULL' | 'INCREMENTAL'
 }): Promise<OciBootVolumeBackupItem> {
-  return tenantPost<OciBootVolumeBackupItem>('/api/oci/block-storage/boot-backup/create', payload)
+  const res = await tenantPost<ApiEnvelope<OciBootVolumeBackupItem> | OciBootVolumeBackupItem>(
+    '/api/oci/block-storage/boot-backup/create',
+    payload,
+  )
+  return unwrap(res, '创建引导卷快照失败')
 }
 
 export async function deleteOciBootVolumeBackup(payload: {
   tenantId: string | number
   backupId: string
 }): Promise<string> {
-  return tenantPost<string>('/api/oci/block-storage/boot-backup/delete', payload)
+  const res = await tenantPost<ApiEnvelope<string> | string>(
+    '/api/oci/block-storage/boot-backup/delete',
+    payload,
+  )
+  return unwrap(res, '删除引导卷快照失败')
 }
 
 export async function copyOciBootVolumeBackup(payload: {
@@ -236,5 +303,9 @@ export async function copyOciBootVolumeBackup(payload: {
   destinationRegion: string
   displayName?: string
 }): Promise<OciBootVolumeBackupItem> {
-  return tenantPost<OciBootVolumeBackupItem>('/api/oci/block-storage/boot-backup/copy', payload)
+  const res = await tenantPost<ApiEnvelope<OciBootVolumeBackupItem> | OciBootVolumeBackupItem>(
+    '/api/oci/block-storage/boot-backup/copy',
+    payload,
+  )
+  return unwrap(res, '跨区域复制引导卷快照失败')
 }

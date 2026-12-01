@@ -8,7 +8,7 @@ import { useLocale } from '@/composables/useLocale'
 import { siteLogoName } from '@/composables/useSiteBrand'
 import { useUserStore } from '@/stores/user'
 import { headerVersionSnapshot } from '@/api/headerVersion'
-import HeaderSearch from '@/components/header/HeaderSearch.vue'
+import RedwoodGlobalSearch from './RedwoodGlobalSearch.vue'
 import HeaderMessages from '@/components/header/HeaderMessages.vue'
 import HeaderVersion from '@/components/header/HeaderVersion.vue'
 import UserAvatar from '@/components/UserAvatar.vue'
@@ -356,7 +356,10 @@ onBeforeUnmount(() => {
       </div>
 
       <div v-if="!props.compactViewport" class="rw-topbar-search">
-        <HeaderSearch />
+        <RedwoodGlobalSearch
+          @navigate-item="item => emit('navigate-item', item)"
+          @select-account="(accId, regId) => emit('select-account', accId, regId)"
+        />
       </div>
 
       <div class="rw-topbar-right">

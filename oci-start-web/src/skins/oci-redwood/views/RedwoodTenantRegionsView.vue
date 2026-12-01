@@ -225,12 +225,27 @@ function openContainerRegistry(row: TenantRow) {
   void router.push({ path: '/redwood/container-registry', query: { tenantId: row.id, cloudType: '1' } })
 }
 
+function openScopedPath(row: TenantRow, path: string) {
+  const validParent =
+    scope.activeAccountId && scope.accounts.some(item => item.id === scope.activeAccountId)
+      ? scope.activeAccountId
+      : ''
+  if (validParent) {
+    scope.selectAccount(validParent, row.id)
+  } else {
+    void scope.syncFromRouteTenantId(row.id)
+  }
+  void router.push({ path, query: { tenantId: row.id, cloudType: '1' } })
+}
+
 function handleRowCommand(row: TenantRow, cmd: string) {
   if (cmd === 'instances') openInstances(row)
   else if (cmd === 'boot') openBoot(row)
   else if (cmd === 'volumes') openDialog('volumes', row)
   else if (cmd === 'blockStorage') openBlockStorage(row)
   else if (cmd === 'containerRegistry') openContainerRegistry(row)
+  else if (cmd === 'nlb') openScopedPath(row, '/redwood/nlb')
+  else if (cmd === 'monitoring') openScopedPath(row, '/redwood/monitoring')
   else if (cmd === 'security') openDialog('security', row)
   else if (cmd === 'mysql') openDialog('mysql', row)
   else if (cmd === 'network') openNetwork(row)
@@ -384,7 +399,8 @@ onBeforeUnmount(() => {
             <th scope="col">{{ t('redwood.tenantRegions.colRegion') }}</th>
             <th scope="col">{{ isEn ? 'Instances' : '计算实例' }}</th>
             <th scope="col">{{ isEn ? 'Compute & Storage' : '算力与引导卷' }}</th>
-            <th scope="col">{{ isEn ? 'Database & Boot Tasks' : '数据库 / 开机任务' }}</th>
+            <th scope="col">{{ isEn ? 'Database' : '数据库' }}</th>
+            <th scope="col">{{ isEn ? 'Boot Tasks' : '开机任务' }}</th>
             <th scope="col">{{ isEn ? 'Sync & Added' : '同步状态' }}</th>
             <th scope="col" class="rw-col-act">{{ isEn ? 'Actions' : '操作' }}</th>
           </tr>
@@ -432,27 +448,28 @@ onBeforeUnmount(() => {
             </td>
 
             <td>
-              <div class="rw-db-boot-cell">
-                <button
-                  v-if="canRow(row, 'MYSQL_READ')"
-                  type="button"
-                  class="rw-inline-meta-btn rw-mono"
-                  @click="openDialog('mysql', row)"
-                >
-                  MySQL {{ Number(row.mysqlCount || 0) }}
-                </button>
-                <span v-else class="rw-subtext rw-mono">MySQL {{ Number(row.mysqlCount || 0) }}</span>
-                <span class="rw-status" :class="row.openBootFlag || Number(row.runningBootTaskCount || 0) > 0 ? 'ok' : 'neutral'">
-                  <span class="rw-dot" aria-hidden="true" />
-                  <span>
-                    {{
-                      Number(row.runningBootTaskCount || 0) > 0
-                        ? (isEn ? `${row.runningBootTaskCount} booting` : `开机中 (${row.runningBootTaskCount})`)
-                        : t(row.openBootFlag ? 'tenantRegions.list.booting' : 'tenantRegions.list.noTasks')
-                    }}
-                  </span>
+              <button
+                v-if="canRow(row, 'MYSQL_READ')"
+                type="button"
+                class="rw-inline-meta-btn rw-mono"
+                @click="openDialog('mysql', row)"
+              >
+                MySQL {{ Number(row.mysqlCount || 0) }}
+              </button>
+              <span v-else class="rw-subtext rw-mono">MySQL {{ Number(row.mysqlCount || 0) }}</span>
+            </td>
+
+            <td>
+              <span class="rw-status" :class="row.openBootFlag || Number(row.runningBootTaskCount || 0) > 0 ? 'ok' : 'neutral'">
+                <span class="rw-dot" aria-hidden="true" />
+                <span>
+                  {{
+                    Number(row.runningBootTaskCount || 0) > 0
+                      ? (isEn ? `${row.runningBootTaskCount} booting` : `开机中 (${row.runningBootTaskCount})`)
+                      : t(row.openBootFlag ? 'tenantRegions.list.booting' : 'tenantRegions.list.noTasks')
+                  }}
                 </span>
-              </div>
+              </span>
             </td>
 
             <td>
@@ -514,6 +531,14 @@ onBeforeUnmount(() => {
                         <i class="i-mdi-docker rw-dd-ic" aria-hidden="true" />
                         <span>{{ isEn ? 'Container Registry (OCIR)' : '容器镜像仓库 (OCIR)' }}</span>
                       </el-dropdown-item>
+                      <el-dropdown-item v-if="canRow(row, 'BASIC_READ')" command="nlb">
+                        <i class="i-mdi-scale-balance rw-dd-ic" aria-hidden="true" />
+                        <span>{{ isEn ? 'Network Load Balancer (NLB)' : '负载均衡 (NLB)' }}</span>
+                      </el-dropdown-item>
+                      <el-dropdown-item v-if="canRow(row, 'TRAFFIC_READ')" command="monitoring">
+                        <i class="i-mdi-bell-ring-outline rw-dd-ic" aria-hidden="true" />
+                        <span>{{ isEn ? 'Cloud Monitoring & Alarms' : '云监控与告警' }}</span>
+                      </el-dropdown-item>
                       <el-dropdown-item
                         v-if="canRow(row, 'BASIC_READ')"
                         divided
@@ -531,7 +556,7 @@ onBeforeUnmount(() => {
           </tr>
 
           <tr v-if="!visibleRows.length">
-            <td colspan="6" class="rw-empty-cell">
+            <td colspan="7" class="rw-empty-cell">
               {{ loading ? t('tenantRegions.list.loading') : rows.length ? t('redwood.tenantRegions.emptyFiltered') : t('tenantRegions.list.empty') }}
             </td>
           </tr>

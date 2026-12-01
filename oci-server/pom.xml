@@ -527,6 +527,11 @@
             <artifactId>oci-java-sdk-limits</artifactId>
         </dependency>
 
+        <dependency>
+            <groupId>com.oracle.oci.sdk</groupId>
+            <artifactId>oci-java-sdk-limitsincrease</artifactId>
+        </dependency>
+
         <!-- JWT依赖 -->
         <dependency>
             <groupId>io.jsonwebtoken</groupId>

@@ -82,6 +82,13 @@ public class OciPermissionAspect {
         rule("OciObjectStorageParService", "updateBucket,createPreauthenticatedRequest,deletePreauthenticatedRequest", "tenant", 0, "", "VOLUME_MANAGE");
         rule("OciContainerRegistryService", "getOverview,listImages,getImageDetail", "tenant", 0, "", "BASIC_READ");
         rule("OciContainerRegistryService", "createRepository,updateRepository,deleteRepository,deleteImage,updateConfiguration", "tenant", 0, "", "VOLUME_MANAGE");
+        rule("OciNetworkLoadBalancerService", "getOverview,getDetail", "tenant", 0, "", "BASIC_READ");
+        rule("OciNetworkLoadBalancerService",
+                "createNlb,deleteNlb,createBackendSet,deleteBackendSet,createListener,deleteListener,createBackend,deleteBackend",
+                "tenant", 0, "", "NETWORK_MANAGE");
+        rule("OciMonitoringService", "getOverview,queryMetrics,getAlarmHistory,createAlarm,toggleAlarm,suppressAlarm,removeSuppression,deleteAlarm", "tenant", 0, "", "TRAFFIC_READ");
+        rule("OciLimitsIncreaseService", "getOverview,listQuestions,getRequestDetail", "tenant", 0, "", "BASIC_READ");
+        rule("OciLimitsIncreaseService", "createRequest,cancelRequest", "tenant", 0, "", "REGION_SUBSCRIBE");
         rule("OciRunCommandService", "listExecutions,getExecution", "instance", 0, "", "BASIC_READ");
         rule("OciRunCommandService", "createCommand,cancelCommand", "instance", 0, "", "INSTANCE_REINSTALL");
         rule("CloudBusinessServiceImpl", "queryDailyCost", "tenant", 0, "tenantId", "COST_READ");

@@ -555,7 +555,7 @@ onBeforeUnmount(() => {
 
       <button type="button" class="rw-btn rw-btn-primary" @click="openImportPage">
         <i class="i-mdi-plus" aria-hidden="true" />
-        <span>{{ t('tenant.list.import') }}</span>
+        <span>{{ t('redwood.tenants.addApi') }}</span>
       </button>
     </div>
 

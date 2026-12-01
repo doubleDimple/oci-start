@@ -660,11 +660,11 @@ onBeforeUnmount(() => {
                   <td>
                     <div class="rw-img-tag-cell">
                       <span class="rw-tag-pill rw-mono">{{ img.version || 'untagged' }}</span>
-                      <RedwoodCopyValue :value="img.id" compact :head="14" :tail="8" />
+                      <RedwoodCopyValue :value="img.id" compact :head-chars="14" :tail-chars="8" />
                     </div>
                   </td>
                   <td>
-                    <RedwoodCopyValue :value="img.digest" compact :head="15" :tail="10" />
+                    <RedwoodCopyValue :value="img.digest" compact :head-chars="15" :tail-chars="10" />
                   </td>
                   <td>
                     <span class="rw-pill ok">{{ img.lifecycleState || 'AVAILABLE' }}</span>
@@ -851,7 +851,7 @@ onBeforeUnmount(() => {
             </div>
             <div>
               <dt>Digest</dt>
-              <dd><RedwoodCopyValue :value="imageDetail.digest" compact :head="16" :tail="10" /></dd>
+              <dd><RedwoodCopyValue :value="imageDetail.digest" compact :head-chars="16" :tail-chars="10" /></dd>
             </div>
             <div>
               <dt>{{ isEn ? 'Total Layer Size' : '镜像层总大小' }}</dt>
@@ -882,7 +882,7 @@ onBeforeUnmount(() => {
               </thead>
               <tbody>
                 <tr v-for="(layer, idx) in imageDetail.layers" :key="`${layer.digest}-${idx}`">
-                  <td><RedwoodCopyValue :value="layer.digest" compact :head="16" :tail="10" /></td>
+                  <td><RedwoodCopyValue :value="layer.digest" compact :head-chars="16" :tail-chars="10" /></td>
                   <td class="rw-mono num">{{ formatBytes(layer.sizeInBytes) }}</td>
                 </tr>
               </tbody>

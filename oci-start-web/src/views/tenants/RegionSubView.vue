@@ -10,6 +10,7 @@ import PrimaryBtn from '@/components/PrimaryBtn.vue'
 import GhostBtn from '@/components/GhostBtn.vue'
 import MobileRecordList from '@/components/MobileRecordList.vue'
 import MobileRecordCard from '@/components/MobileRecordCard.vue'
+import RedwoodLimitsIncreaseDrawer from '@/skins/oci-redwood/components/RedwoodLimitsIncreaseDrawer.vue'
 import { useCompactViewport } from '@/composables/useCompactViewport'
 import { usePageMotion } from '@/composables/usePageMotion'
 import { regionCityName } from '@/views/regions/regionCoords'
@@ -38,6 +39,8 @@ const tenantId = computed(() => {
     && (id.length < 19 || (id.length === 19 && id <= '9223372036854775807')) ? id : ''
 })
 const numberFormat = computed(() => new Intl.NumberFormat(locale.value === 'en' ? 'en-US' : 'zh-CN'))
+const limitsIncreaseOpen = ref(false)
+const isEn = computed(() => locale.value === 'en')
 const count = (value: number) => numberFormat.value.format(value)
 const subscribedRows = shallowRef<SubscribedRegion[]>([])
 const availableRows = shallowRef<AvailableRegion[]>([])
@@ -171,6 +174,11 @@ async function refreshAll(includeAvailable = false) {
   return outcomes.every(Boolean)
 }
 function goBack() {
+  const previous = typeof window !== 'undefined' ? window.history.state?.back : undefined
+  if (typeof previous === 'string' && previous.startsWith('/') && !previous.startsWith('//') && previous !== route.fullPath) {
+    router.back()
+    return
+  }
   void router.push({ path: '/tenants/list', query: { cloudType: String(route.query.cloudType || '1') } })
 }
 function selectTab(tab: Tab) {
@@ -353,6 +361,7 @@ onBeforeUnmount(cancelRequests)
         </el-select>
         <div class="toolbar-actions" data-page-error-anchor>
           <button class="toolbar-button" type="button" :disabled="isRefreshing || !tenantId" :aria-label="t('tenantSubscription.refresh')" :title="t('tenantSubscription.refresh')" @click="refreshAll()"><i class="i-mdi-refresh" :class="{ 'subscription-spin': isRefreshing }" aria-hidden="true" /></button>
+          <GhostBtn :disabled="!tenantId" @click="limitsIncreaseOpen = true"><i class="i-mdi-trending-up" aria-hidden="true" />{{ isEn ? 'Request Region Increase' : '申请扩区' }}</GhostBtn>
           <PrimaryBtn v-if="activeTab === 'subscribed'" class="tenant-import" :disabled="!tenantId || submitting" @click="selectTab('available')"><i class="i-mdi-plus" aria-hidden="true" />{{ t('tenantSubscription.subscribeNew') }}</PrimaryBtn>
           <PrimaryBtn v-else class="tenant-import" :disabled="!selectedCount || loading.available || !tenantId || submitting" @click="openSubscribe([...selected])">{{ t('tenantSubscription.subscribeSelected', { count: count(selectedCount) }) }}</PrimaryBtn>
         </div>
@@ -493,6 +502,13 @@ onBeforeUnmount(cancelRequests)
         <template v-else><GhostBtn @click="dialogOpen = false">{{ t('tenantSubscription.returnToList') }}</GhostBtn><PrimaryBtn v-if="dialogStage === 'result'" @click="viewSubscribed">{{ t('tenantSubscription.viewSubscribed') }}</PrimaryBtn></template>
       </div></template>
     </el-dialog>
+
+    <RedwoodLimitsIncreaseDrawer
+      v-model="limitsIncreaseOpen"
+      :tenant-id="tenantId"
+      initial-tab="create"
+      initial-preset="regions"
+    />
   </div>
 </template>
 

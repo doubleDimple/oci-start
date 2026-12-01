@@ -1126,10 +1126,12 @@ onBeforeUnmount(() => {
               <thead>
                 <tr>
                   <th>{{ isEn ? 'Public IP Address' : '公网 IP 地址' }}</th>
+                  <th>{{ isEn ? 'Lifetime' : '类型' }}</th>
                   <th>{{ isEn ? 'Name' : '名称' }}</th>
                   <th>{{ isEn ? 'Public IP ID' : 'IP OCID' }}</th>
                   <th>{{ isEn ? 'State' : '状态' }}</th>
-                  <th>{{ isEn ? 'Assigned Target' : '绑定目标' }}</th>
+                  <th>{{ isEn ? 'Target Type' : '绑定类型' }}</th>
+                  <th>{{ isEn ? 'Target OCID' : '绑定目标 ID' }}</th>
                   <th>{{ isEn ? 'Created' : '创建时间' }}</th>
                   <th v-if="canManage" class="rw-col-act">{{ isEn ? 'Actions' : '操作' }}</th>
                 </tr>
@@ -1137,15 +1139,17 @@ onBeforeUnmount(() => {
               <tbody>
                 <tr v-for="ip in filteredPublicIps" :key="ip.id">
                   <td class="rw-nowrap">
-                    <div class="rw-ip-primary"><RedwoodCopyValue :value="ip.ipAddress" /></div>
-                    <div class="rw-cell-sub rw-mono">{{ ip.scope || 'REGION' }} · {{ ip.lifetime || 'RESERVED' }}</div>
+                    <div class="rw-ip-primary"><RedwoodCopyValue :value="ip.ipAddress" compact :head-chars="20" :tail-chars="6" /></div>
+                  </td>
+                  <td class="rw-mono rw-muted rw-nowrap">
+                    {{ ip.lifetime || 'RESERVED' }}
                   </td>
                   <td class="rw-nowrap">
-                    <RedwoodCopyValue v-if="ip.displayName" :value="ip.displayName" compact plain :head-chars="16" :tail-chars="8" />
+                    <RedwoodCopyValue v-if="ip.displayName" :value="ip.displayName" compact plain :head-chars="14" :tail-chars="8" />
                     <span v-else>—</span>
                   </td>
                   <td class="rw-nowrap">
-                    <RedwoodCopyValue :value="ip.id" compact />
+                    <RedwoodCopyValue :value="ip.id" compact :head-chars="10" :tail-chars="6" />
                   </td>
                   <td class="rw-nowrap">
                     <span class="rw-status-tag" :class="stateTone(ip.lifecycleState)">
@@ -1153,12 +1157,13 @@ onBeforeUnmount(() => {
                       {{ ip.lifecycleState }}
                     </span>
                   </td>
-                  <td class="rw-mono rw-nowrap">
-                    <template v-if="ip.assignedEntityId">
-                      <span class="rw-pill is-public">{{ ip.assignedEntityType || 'PRIVATE_IP' }}</span>
-                      <div class="rw-cell-sub"><RedwoodCopyValue :value="ip.assignedEntityId" compact /></div>
-                    </template>
-                    <span v-else class="rw-muted">{{ isEn ? 'Unassigned (Available)' : '未绑定（空闲可用）' }}</span>
+                  <td class="rw-nowrap">
+                    <span v-if="ip.assignedEntityId" class="rw-pill is-public">{{ ip.assignedEntityType || 'PRIVATE_IP' }}</span>
+                    <span v-else class="rw-muted">{{ isEn ? 'Unassigned' : '未绑定' }}</span>
+                  </td>
+                  <td class="rw-nowrap">
+                    <RedwoodCopyValue v-if="ip.assignedEntityId" :value="ip.assignedEntityId" compact :head-chars="10" :tail-chars="6" />
+                    <span v-else class="rw-muted">—</span>
                   </td>
                   <td class="rw-mono rw-muted rw-nowrap">{{ ip.timeCreated || '—' }}</td>
                   <td v-if="canManage" class="rw-col-act">
@@ -1167,24 +1172,26 @@ onBeforeUnmount(() => {
                         <i class="i-mdi-pencil-outline" aria-hidden="true" />
                         <span>{{ isEn ? 'Edit / Bind' : '编辑/绑定' }}</span>
                       </button>
-                      <button
-                        v-if="ip.assignedEntityId"
-                        type="button"
-                        class="rw-btn rw-btn-xs"
-                        :disabled="submitting"
-                        @click="handleUnassignPublicIp(ip)"
+                      <el-dropdown
+                        trigger="click"
+                        placement="bottom-end"
+                        @command="cmd => cmd === 'unassign' ? handleUnassignPublicIp(ip) : handleDeletePublicIp(ip)"
                       >
-                        <span>{{ isEn ? 'Unassign' : '解绑' }}</span>
-                      </button>
-                      <button
-                        type="button"
-                        class="rw-btn rw-btn-xs rw-btn-danger-outline"
-                        :disabled="submitting"
-                        :title="isEn ? 'Release IP' : '释放保留 IP'"
-                        @click="handleDeletePublicIp(ip)"
-                      >
-                        <i class="i-mdi-trash-can-outline" aria-hidden="true" />
-                      </button>
+                        <button type="button" class="rw-btn rw-btn-xs" :disabled="submitting">
+                          <span>{{ isEn ? 'More' : '更多' }}</span>
+                          <i class="i-mdi-chevron-down" aria-hidden="true" />
+                        </button>
+                        <template #dropdown>
+                          <el-dropdown-menu>
+                            <el-dropdown-item v-if="ip.assignedEntityId" command="unassign">
+                              {{ isEn ? 'Unassign' : '解绑' }}
+                            </el-dropdown-item>
+                            <el-dropdown-item command="delete" :divided="Boolean(ip.assignedEntityId)">
+                              <span style="color: #c43625;">{{ isEn ? 'Release IP' : '释放保留 IP' }}</span>
+                            </el-dropdown-item>
+                          </el-dropdown-menu>
+                        </template>
+                      </el-dropdown>
                     </div>
                   </td>
                 </tr>
