@@ -14,11 +14,14 @@ import com.doubledimple.ociserver.pojo.request.VerificationRequest;
 import com.doubledimple.ocicommon.param.ApiResponse;
 import com.doubledimple.ociserver.service.MetricsService;
 import com.doubledimple.ociserver.service.VerifyService;
+import com.doubledimple.ociserver.service.impl.VerifyServiceImpl;
 import com.doubledimple.ociserver.service.impl.system.SystemConfigService;
 import com.doubledimple.ociserver.service.mfa.OTPService;
 import com.doubledimple.ociserver.service.login.GlobalLoginGuard;
 import com.doubledimple.ociserver.service.login.LoginFailureGuard;
 import com.doubledimple.ociserver.service.login.LoginTenancyGateService;
+import com.google.common.cache.Cache;
+import com.google.common.cache.CacheBuilder;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.http.HttpStatus;
@@ -68,6 +71,11 @@ public class ApiController  extends BaseController{
     @Resource
     private LoginFailureGuard loginFailureGuard;
 
+    private final Cache<String, Long> loginCodeCooldownCache = CacheBuilder.newBuilder()
+            .expireAfterWrite(55, java.util.concurrent.TimeUnit.SECONDS)
+            .maximumSize(4096)
+            .build();
+
     /**
      * 获取最新监控数据的API接口
      */
@@ -99,22 +107,33 @@ public class ApiController  extends BaseController{
     }
 
     @GetMapping("/config/message-enabled")
-    public boolean isMessageEnabled() {
+    public boolean isMessageEnabled(HttpServletRequest request) {
+        if (loginTenancyGateService != null && !loginTenancyGateService.isSessionVerified(request)) {
+            return false;
+        }
         return verifyService.isMessageEnabled();
     }
 
     @GetMapping("/config/mfa-enabled")
     @ResponseBody
-    public boolean getMfaEnabled() {
+    public boolean getMfaEnabled(HttpServletRequest request) {
+        if (loginTenancyGateService != null && !loginTenancyGateService.isSessionVerified(request)) {
+            return false;
+        }
         MfaConfig mfaConfig = verifyService.getMfaConfig();
-        return mfaConfig.isEnabled();
+        return mfaConfig != null && mfaConfig.isEnabled();
     }
 
     @GetMapping("/config/turnstile")
     @ResponseBody
-    public Map<String, Object> getTurnstileConfig() {
-        TurnstileConfig config = systemConfigService.getTurnstileConfig();
+    public Map<String, Object> getTurnstileConfig(HttpServletRequest request) {
         Map<String, Object> result = new HashMap<>();
+        if (loginTenancyGateService != null && !loginTenancyGateService.isSessionVerified(request)) {
+            result.put("enabled", false);
+            result.put("siteKey", "");
+            return result;
+        }
+        TurnstileConfig config = systemConfigService.getTurnstileConfig();
         result.put("enabled", config.isEnabled());
         // 只返回 siteKey（公开的），不返回 secretKey
         result.put("siteKey", config.isEnabled() ? config.getSiteKey() : "");
@@ -153,13 +172,34 @@ public class ApiController  extends BaseController{
     @PostMapping("/send-verification-code")
     public ResponseEntity<String> sendVerificationCode(@RequestBody @Valid UsernameRequest request, HttpServletRequest  httpServletRequest) {
         try {
-            if (!loginTenancyGateService.isSessionVerified(httpServletRequest)) {
-                String clientIp = loginFailureGuard.assertAllowed(httpServletRequest);
-                loginFailureGuard.failed(clientIp, "tenancy-gate", true);
+            if (loginTenancyGateService != null && !loginTenancyGateService.isSessionVerified(httpServletRequest)) {
+                if (loginFailureGuard != null) {
+                    String clientIp = loginFailureGuard.assertAllowed(httpServletRequest);
+                    loginFailureGuard.failed(clientIp, "tenancy-gate", true);
+                }
                 return ResponseEntity.status(HttpStatus.FORBIDDEN)
                         .header("Cache-Control", "no-store").body("请先完成云账户（租户）名称校验");
             }
-            verifyService.sendVerificationCodeForLogin(request.getUsername(),httpServletRequest);
+            String clientIp = IpUtils.getClientIpAddress(httpServletRequest);
+            if (clientIp != null && loginCodeCooldownCache.getIfPresent(clientIp) != null) {
+                return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                        .header("Cache-Control", "no-store").body("验证码发送过于频繁，请稍后再试");
+            }
+            verifyService.sendVerificationCodeForLogin(request.getUsername(), httpServletRequest);
+            if (clientIp != null) {
+                loginCodeCooldownCache.put(clientIp, System.currentTimeMillis());
+            }
+            return ResponseEntity.ok().header("Cache-Control", "no-store").build();
+        } catch (VerifyServiceImpl.MessageLoginDisabledException e) {
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                    .header("Cache-Control", "no-store").body(e.getMessage());
+        } catch (VerifyServiceImpl.UnknownLoginUserException e) {
+            // Return identical 200 OK to prevent unauthenticated username enumeration;
+            // IP ban & GlobalLoginGuard counters were already incremented inside VerifyServiceImpl.
+            String clientIp = IpUtils.getClientIpAddress(httpServletRequest);
+            if (clientIp != null) {
+                loginCodeCooldownCache.put(clientIp, System.currentTimeMillis());
+            }
             return ResponseEntity.ok().header("Cache-Control", "no-store").build();
         } catch (GlobalLoginGuard.LoginGuardException e) {
             return ResponseEntity.status(e.isBlocked() ? HttpStatus.FORBIDDEN : HttpStatus.SERVICE_UNAVAILABLE)
@@ -168,12 +208,11 @@ public class ApiController  extends BaseController{
             throw e;
         } catch (RateLimitException e) {
             return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
-                    .body(e.getMessage());
+                    .header("Cache-Control", "no-store").body(e.getMessage());
         } catch (Exception e) {
-            Map<String, String> error = new HashMap<>();
-            error.put("message", e.getMessage());
+            log.warn("发送登录验证码异常，异常类型: {}", e.getClass().getSimpleName());
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                    .body(JSONUtil.toJsonStr(error));
+                    .header("Cache-Control", "no-store").body("{\"message\":\"验证码发送失败，请稍后重试\"}");
         }
     }
 

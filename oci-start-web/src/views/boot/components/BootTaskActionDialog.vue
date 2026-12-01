@@ -15,6 +15,10 @@ const eligible = ref<string | null>(null)
 const problem = ref<BootTaskError | null>(null)
 const validation = ref(false)
 const source = props.target && 'rootPassword' in props.target ? props.target : undefined
+const taskType = computed(() => props.target?.taskType || 'CREATE')
+const isResize = computed(() => taskType.value === 'RESIZE')
+const isStart = computed(() => taskType.value === 'START')
+const isCreate = computed(() => taskType.value === 'CREATE')
 const form = reactive({ ocpu: source?.ocpu, memory: source?.memory, disk: source?.disk, loopTime: source?.loopTime, rootPassword: source?.rootPassword || '', dayGap: source?.dayGap || '' })
 const controller = new AbortController()
 let disposed = false
@@ -23,8 +27,26 @@ const counting = computed(() => props.action === 'batchStart' || props.action ==
 const busy = computed(() => state.value === 'submitting' || preflight.value)
 const finished = computed(() => ['success', 'failed', 'uncertain'].includes(state.value))
 const danger = computed(() => ['stop', 'delete', 'batchStop', 'resetFailures', 'detailStop', 'detailDelete'].includes(props.action))
-const error = computed(() => validation.value ? t('bootTasks.edit.validation') : problem.value ? problem.value.detail || t(`bootTasks.errors.${problem.value.key}`) : '')
-const unchanged = computed(() => source && form.ocpu === source.ocpu && form.memory === source.memory && form.disk === source.disk && form.loopTime === source.loopTime && form.rootPassword === source.rootPassword && form.dayGap.trim() === source.dayGap)
+const error = computed(() => validation.value
+  ? (isCreate.value ? t('bootTasks.edit.validation') : '请检查输入参数（轮询间隔最低 15 秒，执行时段如 0-23）')
+  : problem.value ? problem.value.detail || t(`bootTasks.errors.${problem.value.key}`) : '')
+const unchanged = computed(() => {
+  if (!source) return false
+  if (isStart.value) return form.loopTime === source.loopTime && form.dayGap.trim() === source.dayGap
+  if (isResize.value) return form.ocpu === source.ocpu && form.memory === source.memory && form.loopTime === source.loopTime && form.dayGap.trim() === source.dayGap
+  return form.ocpu === source.ocpu && form.memory === source.memory && form.disk === source.disk && form.loopTime === source.loopTime && form.rootPassword === source.rootPassword && form.dayGap.trim() === source.dayGap
+})
+const editFields = computed(() => {
+  if (isStart.value) return ['loopTime'] as const
+  if (isResize.value) return ['ocpu', 'memory', 'loopTime'] as const
+  return ['ocpu', 'memory', 'disk', 'loopTime'] as const
+})
+const targetLabel = computed(() => {
+  if (!props.target) return ''
+  if (isResize.value) return `实例扩容轮询 · ${props.target.targetInstanceName || props.target.targetInstanceId || props.target.id}`
+  if (isStart.value) return `停机启动轮询 · ${props.target.targetInstanceName || props.target.targetInstanceId || props.target.id}`
+  return t('bootTasks.target', { id: props.target.id, architecture: props.target.architecture })
+})
 const canSubmit = computed(() => !busy.value && !finished.value && (!counting.value || (eligible.value !== null && eligible.value !== '0')) && (!editing.value || !unchanged.value))
 const formattedCount = computed(() => eligible.value === null ? '—' : new Intl.NumberFormat(locale.value === 'zh' ? 'zh-CN' : 'en-US').format(BigInt(eligible.value)))
 
@@ -41,7 +63,14 @@ async function submit() {
   if (!canSubmit.value) return
   validation.value = false
   const input: BootTaskEdit | undefined = editing.value ? {
-    id: props.target?.id || '', ocpu: form.ocpu!, memory: form.memory!, disk: form.disk!, loopTime: form.loopTime!, rootPassword: form.rootPassword, dayGap: form.dayGap.trim(),
+    id: props.target?.id || '',
+    taskType: taskType.value,
+    ocpu: form.ocpu ?? 1,
+    memory: form.memory ?? 1,
+    disk: form.disk ?? 50,
+    loopTime: form.loopTime!,
+    rootPassword: form.rootPassword,
+    dayGap: form.dayGap.trim(),
   } : undefined
   if (input && !validBootTaskEdit(input)) { validation.value = true; return }
   problem.value = null
@@ -72,7 +101,7 @@ onBeforeUnmount(() => { disposed = true; controller.abort(); form.rootPassword =
 <template>
   <el-dialog :model-value="true" :title="t(`bootTasks.actions.${action}`)" class="boot-task-action" width="min(620px, calc(100vw - 28px))" append-to-body :close-on-click-modal="false" :close-on-press-escape="!busy" :show-close="!busy" @close="close">
     <div class="action-content">
-      <p v-if="target" class="target">{{ t('bootTasks.target', { id: target.id, architecture: target.architecture }) }}</p>
+      <p v-if="target" class="target">{{ targetLabel }}</p>
       <p class="explanation">{{ t(`bootTasks.confirmText.${action}`) }}</p>
       <div v-if="counting" class="count" aria-live="polite">
         <p>{{ preflight ? t('bootTasks.loading') : t('bootTasks.globalCount', { count: formattedCount }) }}</p>
@@ -80,11 +109,19 @@ onBeforeUnmount(() => { disposed = true; controller.abort(); form.rootPassword =
       </div>
       <el-form v-if="editing && !finished" label-position="top" :disabled="busy" @submit.prevent="submit">
         <div class="fields">
-          <el-form-item v-for="field in (['ocpu', 'memory', 'disk', 'loopTime'] as const)" :key="field" :label="t(`bootTasks.edit.${field}`)" :for="`boot-edit-${field}`">
-            <el-input-number :id="`boot-edit-${field}`" v-model="form[field]" :min="field === 'disk' ? 47 : 1" :max="field === 'disk' ? 32768 : 2147483647" :precision="0" :step="1" controls-position="right" />
+          <el-form-item v-for="field in editFields" :key="field" :label="t(`bootTasks.edit.${field}`)" :for="`boot-edit-${field}`">
+            <el-input-number
+              :id="`boot-edit-${field}`"
+              v-model="form[field]"
+              :min="field === 'disk' ? 47 : field === 'loopTime' && !isCreate ? 15 : 1"
+              :max="field === 'disk' ? 32768 : field === 'ocpu' && isResize ? 64 : field === 'memory' && isResize ? 512 : 2147483647"
+              :precision="0"
+              :step="1"
+              controls-position="right"
+            />
           </el-form-item>
         </div>
-        <el-form-item :label="t('bootTasks.edit.rootPassword')" for="boot-edit-password"><el-input id="boot-edit-password" v-model="form.rootPassword" type="password" show-password autocomplete="new-password" /></el-form-item>
+        <el-form-item v-if="isCreate" :label="t('bootTasks.edit.rootPassword')" for="boot-edit-password"><el-input id="boot-edit-password" v-model="form.rootPassword" type="password" show-password autocomplete="new-password" /></el-form-item>
         <el-form-item :label="t('bootTasks.edit.dayGap')" for="boot-edit-window"><el-input id="boot-edit-window" v-model="form.dayGap" :placeholder="t('bootTasks.edit.dayGapPlaceholder')" maxlength="5" /></el-form-item>
         <p class="note">{{ t('bootTasks.edit.dayGapHint') }}</p>
         <p v-if="unchanged" class="note">{{ t('bootTasks.edit.unchanged') }}</p>

@@ -32,6 +32,10 @@ public class LoginUser {
     @Column(unique = true, nullable = false)
     private String username;
 
+    /** 用户展示昵称：用于系统日志、审计记录与界面展示，避免暴露登录用户名 */
+    @Column(name = "nickname", length = 64)
+    private String nickname;
+
     @Column(nullable = false)
     private String password;
 

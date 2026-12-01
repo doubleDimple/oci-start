@@ -4,6 +4,7 @@ import com.doubledimple.dao.entity.BootInstance;
 import com.doubledimple.dao.entity.Tenant;
 import com.doubledimple.dao.repository.BootInstanceRepository;
 import com.doubledimple.dao.repository.TenantRepository;
+import com.doubledimple.ocicommon.enums.BootTaskTypeEnum;
 import com.doubledimple.ocicommon.enums.RegionEnum;
 import com.doubledimple.ociserver.config.event.InstanceBackUpEvent;
 import com.doubledimple.ociserver.config.OciLogBuilder;
@@ -11,6 +12,7 @@ import com.doubledimple.ociserver.pojo.domain.dto.OracleInstanceDetail;
 import com.doubledimple.ociserver.pojo.domain.dto.User;
 import com.doubledimple.ociserver.pojo.enums.MessageEnum;
 import com.doubledimple.ociserver.service.message.factory.MessageFactory;
+import com.doubledimple.ociserver.service.oracle.OciInstancePollingExecutor;
 import com.doubledimple.ociserver.service.oracle.OracleCloudService;
 import com.doubledimple.ociserver.service.permissions.OciPermissionDeniedException;
 import com.doubledimple.ociserver.service.permissions.OciPermissions;
@@ -72,6 +74,9 @@ public class CreateInstanceTaskV2 {
     @Resource
     @Lazy
     private OracleCloudService oracleCloudService;
+
+    @Resource
+    private OciInstancePollingExecutor ociInstancePollingExecutor;
 
     @Resource
     private ApplicationEventPublisher eventPublisher;
@@ -203,18 +208,17 @@ public class CreateInstanceTaskV2 {
 
         for (BootInstance task : tasks) {
             Tenant tenant = tenantMap.get(task.getTenantId());
-            if (!OciPermissions.allows(tenant, "INSTANCE_CREATE")) {
+            BootTaskTypeEnum taskType = BootTaskTypeEnum.from(task.getTaskType());
+            if (!OciPermissions.allows(tenant, taskType.getRequiredPermission())) {
                 pauseUnauthorizedTask(task);
                 continue;
             }
 
-            String key = tenant.getTenancy() + "_" +
-                    tenant.getRegion() + "_" +
-                    task.getArchitecture();
+            String key = buildActiveTaskKey(tenant, task, taskType);
 
             if (activeTaskKeyMap.containsKey(key)) {
-                // key 被占用 = 该(账号+区域+架构)已有一个抢机在飞，本轮一律跳过。
-                // 包括 holder 自己也要跳过：否则会对同一任务并发发起抢机，并在其中一个完成时
+                // key 被占用 = 该(账号+区域+任务维度)已有一个任务在飞，本轮一律跳过。
+                // 包括 holder 自己也要跳过：否则会对同一任务并发发起请求，并在其中一个完成时
                 // 提前释放 key，破坏单飞。等在飞任务结束释放 key 后，下一轮再重新调度。
                 log.debug("Key {} 已被任务 {} 占用，本轮跳过任务 {}",
                         key, activeTaskKeyMap.get(key), task.getBootId());
@@ -226,6 +230,14 @@ public class CreateInstanceTaskV2 {
             log.debug("占用 Key {} 为任务 {}", key, task.getBootId());
         }
         return dedupedTasks;
+    }
+
+    private String buildActiveTaskKey(Tenant tenant, BootInstance task, BootTaskTypeEnum taskType) {
+        if (taskType.isCreate()) {
+            return tenant.getTenancy() + "_" + tenant.getRegion() + "_" + task.getArchitecture();
+        }
+        String target = StringUtils.defaultIfBlank(task.getTargetInstanceId(), task.getBootId());
+        return tenant.getTenancy() + "_" + tenant.getRegion() + "_" + taskType.getCode() + "_" + target;
     }
 
     // ==================== 单任务处理（异步化） ====================
@@ -251,7 +263,8 @@ public class CreateInstanceTaskV2 {
                 return;
             }
             Tenant latestTenant = tenantRepository.findById(latestTask.getTenantId()).orElse(null);
-            if (!OciPermissions.allows(latestTenant, "INSTANCE_CREATE")) {
+            BootTaskTypeEnum taskType = BootTaskTypeEnum.from(latestTask.getTaskType());
+            if (!OciPermissions.allows(latestTenant, taskType.getRequiredPermission())) {
                 pauseUnauthorizedTask(latestTask);
                 return;
             }
@@ -271,6 +284,11 @@ public class CreateInstanceTaskV2 {
             if (!isCurrentHourInRange(latestTask.getDayGap())) {
                 log.debug("任务 {} 时间段外，跳过", latestTask.getBootId());
                 removeTaskKey(latestTask);
+                return;
+            }
+
+            if (!taskType.isCreate()) {
+                executePollingTaskAsync(latestTask, latestTenant, taskType);
                 return;
             }
 
@@ -361,6 +379,115 @@ public class CreateInstanceTaskV2 {
     }
 
     /**
+     * 异步执行已有实例轮询任务（RESIZE 扩容 / START 停机启动），复用 ociApiExecutor 与非阻塞超时模型。
+     */
+    private void executePollingTaskAsync(BootInstance task, Tenant tenant, BootTaskTypeEnum taskType) {
+        String taskId = task.getBootId();
+        String instanceLabel = StringUtils.defaultIfBlank(task.getTargetInstanceName(), task.getTargetInstanceId());
+
+        CompletableFuture<OciInstancePollingExecutor.PollingAttemptResult> future = CompletableFuture.supplyAsync(
+                () -> ociInstancePollingExecutor.executeAttempt(task, tenant),
+                ociApiExecutor);
+
+        ScheduledFuture<?> timeoutFuture = delayedTaskExecutor.schedule(() -> {
+            if (!future.isDone()) {
+                future.completeExceptionally(
+                        new TimeoutException(taskType.getLabel() + "API超时(" + API_TIMEOUT_SECONDS + "秒) - TaskId: " + taskId));
+            }
+        }, API_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+
+        future.whenComplete((result, throwable) -> {
+            timeoutFuture.cancel(false);
+            try {
+                if (throwable != null) {
+                    handleGrabFailure(task, throwable);
+                    return;
+                }
+                if (result == null) {
+                    removeTaskKey(task);
+                    return;
+                }
+
+                instanceRepository.incrementAttemptCounters(task.getId());
+
+                if (result.getStatus() == OciInstancePollingExecutor.AttemptStatus.SUCCEEDED) {
+                    ociLogBuilder.buildOpenBootSuccess(
+                            "[{}] 执行成功 - TaskId: {}, 实例: {}, 说明: {}",
+                            taskType.getLabel(), taskId, instanceLabel, result.getMessage());
+                    updatePollingTaskCompleted(task);
+                    sendPollingSuccessNotification(tenant, task, taskType, result);
+                } else if (result.getStatus() == OciInstancePollingExecutor.AttemptStatus.RETRY_LATER) {
+                    ociLogBuilder.buildOpenNoThrow(
+                            "[{}] 暂未就绪，将在 {}s 后重试 - TaskId: {}, 实例: {}, 原因: {}",
+                            taskType.getLabel(), task.getLoopTime(), taskId, instanceLabel, result.getMessage());
+                    removeTaskKey(task);
+                } else {
+                    pauseFatalPollingTask(task, taskType, instanceLabel, result.getMessage());
+                }
+            } catch (Exception e) {
+                log.error("处理{}轮询结果异常 - TaskId: {}", taskType.getLabel(), taskId, e);
+                removeTaskKey(task);
+            }
+        });
+    }
+
+    private void updatePollingTaskCompleted(BootInstance task) {
+        try {
+            instanceRepository.markPollingTaskSuccess(task.getId());
+        } catch (Exception e) {
+            log.error("更新轮询任务完成状态失败: {}", task.getBootId(), e);
+        } finally {
+            removeTaskKey(task);
+        }
+    }
+
+    private void pauseFatalPollingTask(BootInstance task, BootTaskTypeEnum taskType, String instanceLabel, String reason) {
+        try {
+            BootInstance latest = instanceRepository.findById(task.getId()).orElse(null);
+            if (latest != null && latest.getStatus() == 1) {
+                latest.setStatus(0);
+                instanceRepository.save(latest);
+            }
+            ociLogBuilder.buildOpenNoThrow(
+                    "[{}] 遇到不可恢复错误已自动暂停 - TaskId: {}, 实例: {}, 原因: {}",
+                    taskType.getLabel(), task.getBootId(), instanceLabel, reason);
+            updateTaskFailCount(task, "[" + taskType.getLabel() + "] " + instanceLabel + ": " + reason);
+        } catch (Exception e) {
+            log.error("暂停失败轮询任务异常 - TaskId: {}", task.getBootId(), e);
+        } finally {
+            removeTaskKey(task);
+        }
+    }
+
+    private void sendPollingSuccessNotification(
+            Tenant tenant,
+            BootInstance task,
+            BootTaskTypeEnum taskType,
+            OciInstancePollingExecutor.PollingAttemptResult result) {
+        if (tenant == null) {
+            return;
+        }
+        try {
+            String regionName = RegionEnum.getCodeByName(tenant.getRegion());
+            String instanceLabel = StringUtils.defaultIfBlank(task.getTargetInstanceName(), task.getTargetInstanceId());
+            String specDetail = taskType.isResize()
+                    ? String.format("目标规格: %dC / %dG", task.getOcpu(), task.getMemory())
+                    : "目标动作: 启动已停机实例";
+            String msg = String.format(
+                    "✅ [%s成功]\n账号: %s\n区域: %s\n实例: %s\n%s\n说明: %s",
+                    taskType.getLabel(),
+                    StringUtils.defaultIfBlank(tenant.getUserName(), tenant.getTenancyName()),
+                    regionName,
+                    instanceLabel,
+                    specDetail,
+                    result.getMessage());
+            messageFactory.getType(MessageEnum.TELEGRAM).sendMessageTemplate(msg);
+        } catch (Exception e) {
+            log.warn("发送{}成功通知失败: {}", taskType.getLabel(), e.getMessage());
+        }
+    }
+
+    /**
      * 抢机失败统一处理（包含超时、网络异常、其他异常）。
      */
     private void handleGrabFailure(BootInstance task, Throwable throwable) {
@@ -419,13 +546,15 @@ public class CreateInstanceTaskV2 {
         try {
             BootInstance latest = instanceRepository.findById(task.getId()).orElse(null);
             if (latest != null && latest.getStatus() == 1) {
+                BootTaskTypeEnum taskType = BootTaskTypeEnum.from(latest.getTaskType());
                 latest.setStatus(0);
                 instanceRepository.save(latest);
                 ociLogBuilder.buildOpenNoThrow(
-                        "抢机任务已暂停，租户未授权创建实例 - TaskId: {}", latest.getBootId());
+                        "[{}] 任务已暂停，租户未授权所需权限({}) - TaskId: {}",
+                        taskType.getLabel(), taskType.getRequiredPermission(), latest.getBootId());
             }
         } catch (Exception e) {
-            log.warn("暂停未授权抢机任务失败 - TaskId: {}", task.getBootId(), e);
+            log.warn("暂停未授权任务失败 - TaskId: {}", task.getBootId(), e);
         } finally {
             removeTaskKey(task);
         }
@@ -483,14 +612,15 @@ public class CreateInstanceTaskV2 {
 
     public void addTask(BootInstance bootInstance) {
         Tenant tenant = tenantRepository.findById(bootInstance.getTenantId()).orElse(null);
-        OciPermissions.require(tenant, "INSTANCE_CREATE");
+        BootTaskTypeEnum taskType = BootTaskTypeEnum.from(bootInstance.getTaskType());
+        OciPermissions.require(tenant, taskType.getRequiredPermission());
         try {
             long nextTime = System.currentTimeMillis() + bootInstance.getLoopTime() * 1000L;
             bootInstance.setNextExecutionTime(new Timestamp(nextTime));
             bootInstance.setStatus(1);
             instanceRepository.save(bootInstance);
-            log.info("添加新任务 - ID: {}, 下次执行: {}",
-                    bootInstance.getBootId(), new Timestamp(nextTime));
+            log.info("添加新任务[{}] - ID: {}, 下次执行: {}",
+                    taskType.getLabel(), bootInstance.getBootId(), new Timestamp(nextTime));
         } catch (Exception e) {
             log.error("添加任务失败: {}", bootInstance.getBootId(), e);
         }
@@ -509,7 +639,8 @@ public class CreateInstanceTaskV2 {
                 return false;
             }
             Tenant tenant = tenantRepository.findById(task.getTenantId()).orElse(null);
-            OciPermissions.require(tenant, "INSTANCE_CREATE");
+            BootTaskTypeEnum taskType = BootTaskTypeEnum.from(task.getTaskType());
+            OciPermissions.require(tenant, taskType.getRequiredPermission());
             task.setLoopTime(newInterval);
             long newExecuteAt = System.currentTimeMillis() + newInterval * 1000L;
             task.setNextExecutionTime(new Timestamp(newExecuteAt));

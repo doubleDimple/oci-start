@@ -8,14 +8,71 @@
     <title>OCI-START</title>
     <style>
       body { margin: 0; }
-      .startup-loading { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; background: #f5f5f7; color: #000; font: 14px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif; opacity: 0; animation: startup-reveal 0s 160ms forwards; }
-      html[data-theme="dark"] .startup-loading { background: #000; color: #f5f5f7; }
-      .startup-spinner { width: 28px; height: 28px; box-sizing: border-box; border: 2px solid rgba(27, 138, 106, .18); border-top-color: #1b8a6a; border-radius: 50%; animation: startup-spin .8s linear infinite; }
-      .startup-en, html[lang^="en"] .startup-zh { display: none; }
-      html[lang^="en"] .startup-en { display: inline; }
-      @keyframes startup-spin { to { transform: rotate(360deg); } }
+      .startup-loading {
+        --st-bg: #f5f4f2;
+        --st-rail: #e3dfd8;
+        --st-guide: rgba(49, 45, 42, 0.22);
+        --st-p0: #005b7a;
+        --st-p1: #00789f;
+        --st-p2: #2ba5c9;
+        --st-accent: #c74634;
+        --st-core: rgba(49, 45, 42, 0.56);
+        --st-ribs: rgba(49, 45, 42, 0.28);
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        background: var(--st-bg);
+        opacity: 0;
+        animation: startup-reveal 0s 120ms forwards;
+      }
+      html[data-theme="dark"] .startup-loading {
+        --st-bg: #181614;
+        --st-rail: #2f2b27;
+        --st-guide: rgba(245, 243, 239, 0.16);
+        --st-p0: #2689ab;
+        --st-p1: #4db8d9;
+        --st-p2: #8be0f7;
+        --st-accent: #e06b57;
+        --st-core: rgba(245, 243, 239, 0.52);
+        --st-ribs: rgba(245, 243, 239, 0.24);
+      }
+      .startup-sr {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+        border: 0;
+      }
+      .startup-track { width: 108px; height: 94px; display: block; overflow: visible; }
+      .startup-track-primary {
+        stroke-dasharray: 26 74;
+        stroke-dashoffset: 0;
+        animation: st-orbit 1.85s linear infinite, st-breathe-a 1.85s ease-in-out infinite;
+      }
+      .startup-track-accent {
+        stroke: var(--st-accent);
+        stroke-dasharray: 10 90;
+        stroke-dashoffset: -50;
+        animation: st-orbit-b 1.85s linear infinite, st-breathe-b 1.85s ease-in-out infinite;
+      }
       @keyframes startup-reveal { to { opacity: 1; } }
-      @media (prefers-reduced-motion: reduce) { .startup-spinner { animation: none; } .startup-loading { animation: none; opacity: 1; } }
+      @keyframes st-orbit { from { stroke-dashoffset: 0; } to { stroke-dashoffset: -100; } }
+      @keyframes st-orbit-b { from { stroke-dashoffset: -50; } to { stroke-dashoffset: -150; } }
+      @keyframes st-breathe-a { 0%, 100% { stroke-dasharray: 24 76; } 50% { stroke-dasharray: 36 64; } }
+      @keyframes st-breathe-b { 0%, 100% { stroke-dasharray: 9 91; } 50% { stroke-dasharray: 14 86; } }
+      @media (prefers-reduced-motion: reduce) {
+        .startup-loading { animation: none; opacity: 1; }
+        .startup-track-primary { animation: st-orbit 8s linear infinite; }
+        .startup-track-accent { animation: st-orbit-b 8s linear infinite; }
+      }
+      @media (forced-colors: active) {
+        .startup-loading { forced-color-adjust: none; --st-bg: Canvas; --st-rail: GrayText; --st-guide: GrayText; --st-p0: Highlight; --st-p1: Highlight; --st-p2: Highlight; --st-accent: CanvasText; --st-core: CanvasText; --st-ribs: GrayText; }
+      }
     </style>
     <script>
       (function () {
@@ -45,7 +102,29 @@
     </script>
   </head>
   <body>
-    <div id="app"><div id="startup-loading" class="startup-loading" role="status" aria-live="polite"><span class="startup-spinner" aria-hidden="true"></span><span class="startup-zh">加载中…</span><span class="startup-en">Loading…</span></div></div>
+    <div id="app">
+      <div id="startup-loading" class="startup-loading" role="status" aria-live="polite">
+        <progress class="startup-sr" aria-label="Loading"></progress>
+        <svg class="startup-track" viewBox="0 0 120 104" fill="none" aria-hidden="true" focusable="false">
+          <defs>
+            <linearGradient id="stTrackGrad" x1="16" y1="14" x2="104" y2="90" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" style="stop-color:var(--st-p0)" />
+              <stop offset="55%" style="stop-color:var(--st-p1)" />
+              <stop offset="100%" style="stop-color:var(--st-p2)" />
+            </linearGradient>
+          </defs>
+          <path d="M 50.5 22.56 L 69.5 22.56 Q 77 22.56 80.75 29.06 L 90.25 45.5 Q 94 52 90.25 58.5 L 80.75 74.94 Q 77 81.44 69.5 81.44 L 50.5 81.44 Q 43 81.44 39.25 74.94 L 29.75 58.5 Q 26 52 29.75 45.5 L 39.25 29.06 Q 43 22.56 50.5 22.56 Z" stroke="var(--st-guide)" stroke-width="1" stroke-dasharray="2.5 3.5" />
+          <path d="M 48 13.9 L 72 13.9 Q 82 13.9 87 22.56 L 99 43.34 Q 104 52 99 60.66 L 87 81.44 Q 82 90.1 72 90.1 L 48 90.1 Q 38 90.1 33 81.44 L 21 60.66 Q 16 52 21 43.34 L 33 22.56 Q 38 13.9 48 13.9 Z" stroke="var(--st-rail)" stroke-width="6.5" stroke-linejoin="round" />
+          <path class="startup-track-primary" d="M 48 13.9 L 72 13.9 Q 82 13.9 87 22.56 L 99 43.34 Q 104 52 99 60.66 L 87 81.44 Q 82 90.1 72 90.1 L 48 90.1 Q 38 90.1 33 81.44 L 21 60.66 Q 16 52 21 43.34 L 33 22.56 Q 38 13.9 48 13.9 Z" pathLength="100" stroke="url(#stTrackGrad)" stroke-width="6.5" stroke-linecap="round" />
+          <path class="startup-track-accent" d="M 48 13.9 L 72 13.9 Q 82 13.9 87 22.56 L 99 43.34 Q 104 52 99 60.66 L 87 81.44 Q 82 90.1 72 90.1 L 48 90.1 Q 38 90.1 33 81.44 L 21 60.66 Q 16 52 21 43.34 L 33 22.56 Q 38 13.9 48 13.9 Z" pathLength="100" stroke-width="6.5" stroke-linecap="round" />
+          <g transform="translate(46, 38) scale(1.1667)">
+            <path d="M12 2.75L20 7.35v9.3L12 21.25 4 16.65v-9.3L12 2.75z" stroke="var(--st-core)" stroke-width="1.5" stroke-linejoin="round" />
+            <path d="M12 12l8-4.65M12 12v9.25M12 12L4 7.35" stroke="var(--st-ribs)" stroke-width="1.35" stroke-linejoin="round" />
+            <circle cx="12" cy="12" r="2.2" fill="var(--st-accent)" />
+          </g>
+        </svg>
+      </div>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

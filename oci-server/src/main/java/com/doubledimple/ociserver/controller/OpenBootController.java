@@ -2,6 +2,7 @@ package com.doubledimple.ociserver.controller;
 
 import com.doubledimple.dao.entity.BootInstance;
 import com.doubledimple.dao.repository.BootInstanceRepository;
+import com.doubledimple.ocicommon.enums.BootTaskTypeEnum;
 import com.doubledimple.ociserver.pojo.request.UpdateBootInstanceRequest;
 import com.doubledimple.ocicommon.param.ApiResponse;
 import com.doubledimple.ociserver.pojo.response.BootInstanceRes;
@@ -17,6 +18,7 @@ import org.springframework.util.CollectionUtils;
 import org.springframework.web.bind.annotation.*;
 
 import javax.annotation.Resource;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -82,6 +84,100 @@ public class OpenBootController  extends BaseController{
     }
 
     /**
+     * 按任务所属分组解析记录：
+     * - CREATE：按 (tenantId, architecture) 分组且仅包含 CREATE 类型
+     * - RESIZE / START：按 (tenantId, taskType, targetInstanceId) 分组，不串扰新建抢机任务
+     */
+    private List<BootInstance> resolveGroupTasks(BootInstance anchor) {
+        if (anchor == null) {
+            return Collections.emptyList();
+        }
+        BootTaskTypeEnum taskType = BootTaskTypeEnum.from(anchor.getTaskType());
+        if (taskType.isCreate()) {
+            return bootInstanceRepository.findCreateTasksByTenantIdAndArchitecture(
+                    anchor.getTenantId(), anchor.getArchitecture());
+        }
+        List<BootInstance> list = bootInstanceRepository.findByTenantAndTaskTypeAndTargetOrderByCreatedAtDesc(
+                anchor.getTenantId(), taskType.getCode(), anchor.getTargetInstanceId());
+        return CollectionUtils.isEmpty(list) ? Collections.singletonList(anchor) : list;
+    }
+
+    /**
+     * 创建已有实例 CPU/内存 扩容轮询任务
+     */
+    @PostMapping("/instanceTask/resize")
+    @ResponseBody
+    public ResponseEntity<ApiResponse> createResizeTask(@RequestBody Map<String, Object> body) {
+        try {
+            Long instanceDetailId = parseLongParam(body.get("instanceDetailId"));
+            if (instanceDetailId == null) {
+                instanceDetailId = parseLongParam(body.get("instanceId"));
+            }
+            Integer ocpu = parseIntParam(body.get("ocpu"));
+            if (ocpu == null) {
+                ocpu = parseIntParam(body.get("cpu"));
+            }
+            Integer memory = parseIntParam(body.get("memory"));
+            Integer loopTime = parseIntParam(body.get("loopTime"));
+            String dayGap = body.get("dayGap") != null ? String.valueOf(body.get("dayGap")) : null;
+            String remark = body.get("remark") != null ? String.valueOf(body.get("remark")) : null;
+
+            BootInstance saved = bootInstanceService.createResizeTask(
+                    instanceDetailId, ocpu, memory, loopTime, dayGap, remark);
+            return ResponseEntity.ok(ApiResponse.builder()
+                    .success(true)
+                    .message("已加入后台扩容轮询队列，容量恢复后将自动完成并通知")
+                    .data(saved)
+                    .build());
+        } catch (Exception e) {
+            log.warn("创建实例扩容轮询任务失败: {}", e.getMessage());
+            return ResponseEntity.badRequest().body(ApiResponse.error(e.getMessage()));
+        }
+    }
+
+    /**
+     * 创建已停机实例启动轮询任务
+     */
+    @PostMapping("/instanceTask/start")
+    @ResponseBody
+    public ResponseEntity<ApiResponse> createStartTask(@RequestBody Map<String, Object> body) {
+        try {
+            Long instanceDetailId = parseLongParam(body.get("instanceDetailId"));
+            if (instanceDetailId == null) {
+                instanceDetailId = parseLongParam(body.get("instanceId"));
+            }
+            Integer loopTime = parseIntParam(body.get("loopTime"));
+            String dayGap = body.get("dayGap") != null ? String.valueOf(body.get("dayGap")) : null;
+            String remark = body.get("remark") != null ? String.valueOf(body.get("remark")) : null;
+
+            BootInstance saved = bootInstanceService.createStartTask(
+                    instanceDetailId, loopTime, dayGap, remark);
+            return ResponseEntity.ok(ApiResponse.builder()
+                    .success(true)
+                    .message("已加入停机实例启动轮询队列，容量恢复后将自动开机并通知")
+                    .data(saved)
+                    .build());
+        } catch (Exception e) {
+            log.warn("创建停机实例启动轮询任务失败: {}", e.getMessage());
+            return ResponseEntity.badRequest().body(ApiResponse.error(e.getMessage()));
+        }
+    }
+
+    private static Long parseLongParam(Object value) {
+        if (value == null) return null;
+        String text = String.valueOf(value).trim();
+        if (text.isEmpty() || "null".equalsIgnoreCase(text)) return null;
+        return Long.valueOf(text);
+    }
+
+    private static Integer parseIntParam(Object value) {
+        if (value == null) return null;
+        String text = String.valueOf(value).trim();
+        if (text.isEmpty() || "null".equalsIgnoreCase(text)) return null;
+        return Integer.valueOf(text);
+    }
+
+    /**
      * 执行开机操作
      */
     @RequestMapping("/startBoot")
@@ -91,9 +187,9 @@ public class OpenBootController  extends BaseController{
         try {
             Optional<BootInstance> bootInstance1 = bootInstanceRepository.findById(booId);
             BootInstance bootInstance = bootInstance1.get();
-            List<BootInstance> byTenantIdAndArchitecture = bootInstanceRepository.findByTenantIdAndArchitectureOrderByCreatedAtDesc(bootInstance.getTenantId(), bootInstance.getArchitecture());
-            if (!CollectionUtils.isEmpty(byTenantIdAndArchitecture)){
-                for (BootInstance instance : byTenantIdAndArchitecture) {
+            List<BootInstance> groupTasks = resolveGroupTasks(bootInstance);
+            if (!CollectionUtils.isEmpty(groupTasks)){
+                for (BootInstance instance : groupTasks) {
                     if (instance.getStatus() == 0) {
                         bootInstanceService.startInstance(instance);
                     }
@@ -118,6 +214,11 @@ public class OpenBootController  extends BaseController{
             Optional<BootInstance> bootInstancePre = bootInstanceRepository.findById(booId);
             if (bootInstancePre.isPresent()){
                 BootInstance bootInstance = bootInstancePre.get();
+                if (!BootTaskTypeEnum.from(bootInstance.getTaskType()).isCreate()) {
+                    result.put("success", false);
+                    result.put("message", "扩容或停机启动轮询任务不支持克隆，请在实例页面重新发起");
+                    return result;
+                }
                 bootInstance.setId(null);
                 bootInstance.setCurrentAttemptCount(0);
                 bootInstance.setYesterdayAttemptCount(0);
@@ -142,7 +243,7 @@ public class OpenBootController  extends BaseController{
         try {
             Optional<BootInstance> bootInstance1 = bootInstanceRepository.findById(booId);
             BootInstance bootInstance = bootInstance1.get();
-            List<BootInstance> bootInstanceList = bootInstanceRepository.findByTenantIdAndArchitectureOrderByCreatedAtDesc(bootInstance.getTenantId(), bootInstance.getArchitecture());
+            List<BootInstance> bootInstanceList = resolveGroupTasks(bootInstance);
             result.put("data", bootInstanceList);
             result.put("success", true);
         } catch(Exception e) {
@@ -192,9 +293,9 @@ public class OpenBootController  extends BaseController{
         try {
             Optional<BootInstance> bootInstance1 = bootInstanceRepository.findById(booId);
             BootInstance bootInstance = bootInstance1.get();
-            List<BootInstance> byTenantIdAndArchitecture = bootInstanceRepository.findByTenantIdAndArchitectureOrderByCreatedAtDesc(bootInstance.getTenantId(), bootInstance.getArchitecture());
-            if (!CollectionUtils.isEmpty(byTenantIdAndArchitecture)) {
-                for (BootInstance instance : byTenantIdAndArchitecture) {
+            List<BootInstance> groupTasks = resolveGroupTasks(bootInstance);
+            if (!CollectionUtils.isEmpty(groupTasks)) {
+                for (BootInstance instance : groupTasks) {
                     if (instance.getStatus() == 1) {
                         bootInstanceService.stopBoot(instance);
                     }
@@ -278,8 +379,7 @@ public class OpenBootController  extends BaseController{
             Optional<BootInstance> bootInstance1 = bootInstanceRepository.findById(booId);
             if (bootInstance1.isPresent()){
                 BootInstance bootInstance = bootInstance1.get();
-                //根据 tenantId和架构查询,同时删除其他的记录
-                List<BootInstance> all = bootInstanceRepository.findByTenantIdAndArchitectureOrderByCreatedAtDesc(bootInstance.getTenantId(), bootInstance.getArchitecture());
+                List<BootInstance> all = resolveGroupTasks(bootInstance);
                 if (!CollectionUtils.isEmpty( all)){
                     for (BootInstance instance : all) {
                         bootInstanceService.deleteBoot(instance);
@@ -310,6 +410,8 @@ public class OpenBootController  extends BaseController{
                 bootInstanceService.deleteBoot(bootInstance);
                 result.put("tenantId", tenantId.toString());
                 result.put("architecture", architecture);
+                result.put("taskType", BootTaskTypeEnum.from(bootInstance.getTaskType()).getCode());
+                result.put("targetInstanceId", bootInstance.getTargetInstanceId());
                 result.put("success", true);
             }
         } catch (Exception e) {
@@ -325,10 +427,14 @@ public class OpenBootController  extends BaseController{
         Map<String, Object> result = new HashMap<>();
         try {
             Long tenantId = Long.valueOf(param.get("tenantId").toString());
-            String architecture = param.get("architecture").toString();
+            String architecture = param.get("architecture") != null ? param.get("architecture").toString() : "";
+            String taskTypeRaw = param.get("taskType") != null ? param.get("taskType").toString() : null;
+            String targetInstanceId = param.get("targetInstanceId") != null ? param.get("targetInstanceId").toString() : null;
 
-            List<BootInstance> list =
-                    bootInstanceRepository.findByTenantIdAndArchitectureOrderByCreatedAtDesc(tenantId, architecture);
+            BootTaskTypeEnum taskType = BootTaskTypeEnum.from(taskTypeRaw);
+            List<BootInstance> list = taskType.isCreate()
+                    ? bootInstanceRepository.findCreateTasksByTenantIdAndArchitecture(tenantId, architecture)
+                    : bootInstanceRepository.findByTenantAndTaskTypeAndTargetOrderByCreatedAtDesc(tenantId, taskType.getCode(), targetInstanceId);
 
             if (list == null || list.isEmpty()) {
                 // 没有记录了

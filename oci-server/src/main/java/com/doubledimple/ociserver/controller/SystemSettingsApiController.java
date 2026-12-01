@@ -329,7 +329,9 @@ public class SystemSettingsApiController  extends BaseController{
         if (redacted) guardSecurityWrite(httpRequest);
         try {
             Map<String, Object> data = new HashMap<>();
-            data.put("currentUsername", UserContext.getUsername());
+            String currentUsername = UserContext.getUsername();
+            data.put("currentUsername", currentUsername);
+            data.put("currentNickname", loginUserService.getNickname(currentUsername));
             data.put("siteLogoName", systemConfigService.getSiteLogoName());
             data.put("loginTenancyName", systemConfigService.getLoginTenancyName());
             if (redacted) {
@@ -729,6 +731,30 @@ public class SystemSettingsApiController  extends BaseController{
             return ResponseEntity.ok(response);
         } catch (Exception e) {
             return ResponseEntity.badRequest().body("品牌名称保存失败，名称应为 1–15 个字符，请重新读取确认");
+        }
+    }
+
+    @PostMapping("/settings/nickname")
+    public ResponseEntity<?> updateNickname(@RequestBody(required = false) Map<String, String> request,
+                                            HttpServletRequest httpRequest) {
+        guardSecurityWrite(httpRequest);
+        try {
+            String raw = request != null ? request.get("nickname") : "";
+            String saved = loginUserService.updateNickname(UserContext.getUsername(), raw);
+            return ResponseEntity.ok()
+                    .header("Cache-Control", "no-store")
+                    .body(successBody(java.util.Collections.singletonMap("nickname", saved)));
+        } catch (LoginUserService.AccountValidationException e) {
+            Map<String, Object> failure = new HashMap<>();
+            failure.put("success", false);
+            failure.put("errorKey", e.getErrorKey());
+            failure.put("writeAttempted", false);
+            failure.put("message", e.getMessage());
+            return ResponseEntity.badRequest().header("Cache-Control", "no-store").body(failure);
+        } catch (Exception e) {
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                    .header("Cache-Control", "no-store")
+                    .body("用户昵称保存失败，请重新读取确认");
         }
     }
 

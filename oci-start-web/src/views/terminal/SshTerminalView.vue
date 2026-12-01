@@ -97,8 +97,20 @@ function feedback(type: 'success' | 'info' | 'warning', key: string) {
 
 function goBack() {
   const previous = window.history.state?.back
-  if (typeof previous === 'string' && previous && previous !== route.fullPath) router.back()
-  else void router.push(route.path.startsWith('/oci/') ? '/oci/list' : '/vps/instances/list')
+  if (typeof previous === 'string' && previous && previous !== route.fullPath) {
+    router.back()
+    return
+  }
+  const fromInstanceId = typeof route.query.fromInstanceId === 'string' ? route.query.fromInstanceId.trim() : ''
+  const qTenantId = typeof route.query.tenantId === 'string' ? route.query.tenantId.trim() : ''
+  if (fromInstanceId && route.path.startsWith('/oci/')) {
+    void router.push({
+      path: `/redwood/instance/${encodeURIComponent(fromInstanceId)}`,
+      query: qTenantId ? { tenantId: qTenantId } : undefined,
+    })
+    return
+  }
+  void router.push(route.path.startsWith('/oci/') ? '/oci/list' : '/vps/instances/list')
 }
 async function loadConfig() {
   if (!instanceId.value || invalidScope.value || draftLocked.value) return

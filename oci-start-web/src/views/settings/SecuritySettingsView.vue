@@ -7,8 +7,9 @@ import PageBackButton from '@/components/PageBackButton.vue'
 import PrimaryBtn from '@/components/PrimaryBtn.vue'
 import GhostBtn from '@/components/GhostBtn.vue'
 import { setSiteLogoName } from '@/composables/useSiteBrand'
+import { useUserStore } from '@/stores/user'
 import { normalizeAccountSecurity, normalizeGithubSecurity, normalizeGoogleSecurity, normalizeLoginTenancyName,
-  normalizeMfaSecurity, normalizeTurnstileSecurity, type SecuritySettingsApiError } from '@/api/securitySettings'
+  normalizeMfaSecurity, normalizeNickname, normalizeTurnstileSecurity, type SecuritySettingsApiError } from '@/api/securitySettings'
 import SecuritySecretInput from './security/SecuritySecretInput.vue'
 import SecurityVaultPanel from './security/SecurityVaultPanel.vue'
 import SecurityIpWhitelistPanel from './security/SecurityIpWhitelistPanel.vue'
@@ -27,6 +28,7 @@ const sections: { id: Section; icon: string }[] = [
 const { t, locale } = useI18n()
 const route = useRoute()
 const router = useRouter()
+const userStore = useUserStore()
 const page = useSecuritySettings()
 const { settings, loading, loaded, problem, lastUpdated, mutation, contextLocked, canMutate, requiresReview,
   reviewReady, needRelogin, githubLookup, mfaEnrollment, mfaLoading, mfaProblem, verification } = page
@@ -52,6 +54,7 @@ const ipWhitelistEnabled = computed(() => Boolean(ipWhitelistPanelRef.value?.isE
 const ipWhitelistLoaded = computed(() => Boolean(ipWhitelistPanelRef.value?.loaded))
 const ipWhitelistDirty = computed(() => Boolean(ipWhitelistPanelRef.value?.isDirty))
 const account = reactive({ currentPassword: '', newUsername: '', newPassword: '', confirmPassword: '' })
+const nickname = ref('')
 const siteName = ref('')
 const loginTenancy = ref('')
 const tenancyCopied = ref(false)
@@ -72,7 +75,7 @@ let disposed = false
 const baseline = reactive<Record<Section, string>>({ account: '', tenancy: '', vault: '', ipWhitelist: '', github: '', google: '', mfa: '', turnstile: '' })
 function snapshot(section: Section): string {
   if (section === 'vault' || section === 'ipWhitelist') return ''
-  if (section === 'account') return JSON.stringify({ ...account, siteName: siteName.value })
+  if (section === 'account') return JSON.stringify({ ...account, nickname: nickname.value.trim(), siteName: siteName.value })
   if (section === 'tenancy') return JSON.stringify({ loginTenancy: loginTenancy.value.trim() })
   if (section === 'github') return JSON.stringify({ ...github, mode: modes.github })
   if (section === 'google') return JSON.stringify({ ...google, mode: modes.google })
@@ -122,6 +125,10 @@ const confirmTitle = computed(() => confirmation.value ? t(`securitySettings.con
 const confirmHint = computed(() => {
   const kind = confirmation.value
   if (kind === 'account') return t('securitySettings.confirmAccount')
+  if (kind === 'nickname') {
+    const trimmed = nickname.value.trim()
+    return trimmed ? t('securitySettings.confirmNickname', { name: trimmed }) : t('securitySettings.confirmNicknameClear')
+  }
   if (kind === 'logo') return t('securitySettings.confirmLogo', { name: siteName.value.trim() })
   if (kind === 'tenancy') {
     const trimmed = loginTenancy.value.trim()
@@ -134,6 +141,7 @@ const confirmHint = computed(() => {
 })
 const clearsSecret = computed(() => confirmation.value !== null && ['github', 'google', 'turnstile'].includes(confirmation.value) && secretMode.value === 'clear')
 const successLabel = computed(() => {
+  if (mutation.value.kind === 'nickname') return t('securitySettings.nicknameSaved')
   if (mutation.value.kind === 'logo') return t('securitySettings.siteSaved')
   if (mutation.value.kind === 'tenancy') return t(mutation.value.result?.loginTenancyName ? 'securitySettings.tenancySaved' : 'securitySettings.tenancyDisabled')
   if (mutation.value.kind === 'regenerateMfa') return t('securitySettings.mfaGenerated')
@@ -149,7 +157,7 @@ function clearEphemeral() {
 function resetSection(section: Section) {
   const saved = settings.value
   if (!saved) return
-  if (section === 'account') { clearAccount(); siteName.value = saved.siteLogoName }
+  if (section === 'account') { clearAccount(); nickname.value = saved.currentNickname || ''; siteName.value = saved.siteLogoName }
   if (section === 'tenancy') { loginTenancy.value = saved.loginTenancyName; tenancyCopied.value = false; tenancyCopyError.value = false }
   if (section === 'github') {
     Object.assign(github, saved.github, { clientSecret: '' }); modes.github = saved.github.hasClientSecret ? 'keep' : 'replace'
@@ -215,6 +223,10 @@ function back() { if (window.history.state?.back) router.back(); else void route
 function login() { clearEphemeral(); window.location.assign('/login') }
 function acknowledge() { if (reviewReady.value) { resetAll(); page.acknowledgeReview() } }
 function changeGithubName() { github.githubId = ''; page.cancelGithubLookup() }
+function nicknameEnter(event: KeyboardEvent) {
+  if (event.isComposing) return
+  event.preventDefault(); prepare('nickname')
+}
 function siteNameEnter(event: KeyboardEvent) {
   if (event.isComposing) return
   event.preventDefault(); prepare('logo')
@@ -274,6 +286,15 @@ function prepare(kind: SecurityMutationKind) {
     && loginTenancy.value.trim().toLowerCase() === settings.value.currentUsername.trim().toLowerCase()) {
     validation.value = 'tenancySameAsUsername'; return
   }
+  if (kind === 'nickname') {
+    const trimmed = nickname.value.trim()
+    if (trimmed === (settings.value?.currentNickname || '')) return
+    if (trimmed && settings.value?.currentUsername
+      && trimmed.toLowerCase() === settings.value.currentUsername.trim().toLowerCase()) {
+      validation.value = 'nicknameSameAsUsername'; return
+    }
+    try { normalizeNickname(trimmed) } catch { validation.value = 'nickname'; return }
+  }
   if (kind === 'logo' && siteName.value.trim() === settings.value?.siteLogoName) return
   if (kind === 'logo' && (!siteName.value.trim() || siteName.value.trim().length > 15)) { validation.value = 'site'; return }
   if (['github', 'google', 'turnstile'].includes(kind)
@@ -298,6 +319,7 @@ async function submit() {
   const kind = confirmation.value
   if (!kind || !canMutate.value) return
   if (kind === 'account') await page.saveAccount(account)
+  else if (kind === 'nickname') await page.saveNickname(nickname.value)
   else if (kind === 'logo') await page.saveLogo(siteName.value)
   else if (kind === 'tenancy') await page.saveLoginTenancy(loginTenancy.value)
   else if (kind === 'github') await page.saveGithub({ ...github, keepSecret: modes.github === 'keep' })
@@ -314,12 +336,17 @@ async function submit() {
   if (kind === 'turnstile') turnstile.secretKey = ''
   code.value = ''
   if (mutation.value.outcome === 'success') {
-    if (kind === 'logo' && mutation.value.result?.logoName !== undefined) {
+    if (kind === 'nickname' && mutation.value.result?.nickname !== undefined) {
+      const nextNick = (!problem.value || problem.value.key === 'saveMismatch') && settings.value
+        ? settings.value.currentNickname : mutation.value.result.nickname
+      userStore.setNickname(nextNick); nickname.value = nextNick
+      baseline.account = JSON.stringify({ currentPassword: '', newUsername: '', newPassword: '', confirmPassword: '', nickname: nextNick, siteName: siteName.value })
+    } else if (kind === 'logo' && mutation.value.result?.logoName !== undefined) {
       // A newer successful read takes precedence; a failed read still has a confirmed save receipt.
       const name = (!problem.value || problem.value.key === 'saveMismatch') && settings.value
         ? settings.value.siteLogoName : mutation.value.result.logoName
       setSiteLogoName(name); siteName.value = name
-      baseline.account = JSON.stringify({ currentPassword: '', newUsername: '', newPassword: '', confirmPassword: '', siteName: name })
+      baseline.account = JSON.stringify({ currentPassword: '', newUsername: '', newPassword: '', confirmPassword: '', nickname: nickname.value.trim(), siteName: name })
     } else if (!problem.value && !needRelogin.value) resetSection(active.value)
   } else if (mutation.value.outcome === 'unknown' && !problem.value && !needRelogin.value) {
     // Show the actual read-back before offering acknowledgement of an unknown write.
@@ -410,6 +437,7 @@ onBeforeUnmount(() => {
               <div v-if="active === 'account'" class="security-cards">
                 <div class="security-card">
                   <div class="security-field"><span class="security-label">{{ t('securitySettings.currentUser') }}</span><strong class="security-current-user">{{ settings?.currentUsername || '—' }}</strong></div>
+                  <div class="security-field"><label for="security-user-nickname">{{ t('securitySettings.nickname') }}</label><div class="security-input-action"><input id="security-user-nickname" v-model="nickname" type="text" maxlength="32" autocomplete="off" :placeholder="t('securitySettings.nicknamePlaceholder')" @keydown.enter="nicknameEnter" /><GhostBtn :disabled="!canMutate || nickname.trim() === (settings?.currentNickname || '')" @click="prepare('nickname')"><i class="i-mdi-check" aria-hidden="true" />{{ t('securitySettings.saveNickname') }}</GhostBtn></div><small>{{ t('securitySettings.nicknameHint') }}</small></div>
                   <div class="security-field"><label for="security-site-name">{{ t('securitySettings.siteName') }}</label><div class="security-input-action"><input id="security-site-name" v-model="siteName" type="text" maxlength="15" autocomplete="off" @keydown.enter="siteNameEnter" /><GhostBtn :disabled="!canMutate || siteName.trim() === settings?.siteLogoName" @click="prepare('logo')"><i class="i-mdi-check" aria-hidden="true" />{{ t('securitySettings.saveSite') }}</GhostBtn></div><small>{{ t('securitySettings.siteHint') }}</small></div>
                 </div>
                 <div class="security-card">

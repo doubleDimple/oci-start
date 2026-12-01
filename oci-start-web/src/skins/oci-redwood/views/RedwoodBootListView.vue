@@ -4,11 +4,13 @@ import { useI18n } from 'vue-i18n'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import {
   bootTaskError,
+  bootTaskGroupKey,
   getBootTasks,
   isBootTaskId,
   type BootTaskAction,
   type BootTaskError,
   type BootTaskGroup,
+  type BootTaskType,
 } from '@/api/bootTasks'
 import { getInstanceParent, getInstanceTenants } from '@/api/instances'
 import PageErrorNotice from '@/components/PageErrorNotice.vue'
@@ -39,6 +41,7 @@ const total = ref(0)
 
 // Client-side instant refinements
 const query = ref('')
+const taskTypeFilter = ref<'ALL' | BootTaskType>('ALL')
 const statusFilter = ref<'ALL' | 'ACTIVE' | 'IDLE'>('ALL')
 const archFilter = ref<'ALL' | 'ARM' | 'AMD'>('ALL')
 const showNames = ref(false)
@@ -87,7 +90,27 @@ function cleanLabel(value?: string): string {
 }
 
 function rowKey(row: BootTaskGroup): string {
-  return `${row.tenantId}:${row.architecture}`
+  return bootTaskGroupKey(row)
+}
+
+function taskTypeLabel(type?: BootTaskType): string {
+  if (type === 'RESIZE') return '扩容轮询'
+  if (type === 'START') return '停机启动'
+  return '新建抢机'
+}
+
+function taskTypeIcon(type?: BootTaskType): string {
+  if (type === 'RESIZE') return 'i-mdi-arrow-expand-all'
+  if (type === 'START') return 'i-mdi-power'
+  return 'i-mdi-rocket-launch-outline'
+}
+
+function openTargetInstance(row: BootTaskGroup) {
+  if (!row.targetInstanceDetailId) return
+  void router.push({
+    path: `/redwood/instance/${encodeURIComponent(row.targetInstanceDetailId)}`,
+    query: row.tenantId ? { tenantId: row.tenantId } : undefined,
+  })
 }
 
 function isNameVisible(row: BootTaskGroup): boolean {
@@ -142,16 +165,21 @@ function groupActionIcon(act: string): string {
 const visibleRows = computed(() => {
   const q = query.value.trim().toLowerCase()
   return rows.value.filter(row => {
+    if (taskTypeFilter.value !== 'ALL' && (row.taskType || 'CREATE') !== taskTypeFilter.value) return false
     if (statusFilter.value === 'ACTIVE' && !row.openBootFlag) return false
     if (statusFilter.value === 'IDLE' && row.openBootFlag) return false
     if (archFilter.value !== 'ALL' && archBucket(row) !== archFilter.value) return false
     if (!q) return true
     const code = resolveOciRegionCode({ region: row.regionName })
-    return `${row.defName} ${row.tenancyName} ${row.regionName} ${code} ${row.architecture}`
+    return `${row.defName} ${row.tenancyName} ${row.regionName} ${code} ${row.architecture} ${row.targetInstanceName} ${row.targetInstanceId} ${taskTypeLabel(row.taskType)}`
       .toLowerCase()
       .includes(q)
   })
 })
+
+function setTaskTypeFilter(next: 'ALL' | BootTaskType) {
+  taskTypeFilter.value = next
+}
 
 function setStatusFilter(next: 'ALL' | 'ACTIVE' | 'IDLE') {
   statusFilter.value = next
@@ -343,6 +371,21 @@ onBeforeUnmount(() => {
         />
       </div>
 
+      <div class="rw-chip-group" role="group" aria-label="任务类型">
+        <button type="button" :aria-pressed="taskTypeFilter === 'ALL'" @click="setTaskTypeFilter('ALL')">
+          全部类型
+        </button>
+        <button type="button" :aria-pressed="taskTypeFilter === 'CREATE'" @click="setTaskTypeFilter('CREATE')">
+          新建抢机
+        </button>
+        <button type="button" :aria-pressed="taskTypeFilter === 'RESIZE'" @click="setTaskTypeFilter('RESIZE')">
+          扩容轮询
+        </button>
+        <button type="button" :aria-pressed="taskTypeFilter === 'START'" @click="setTaskTypeFilter('START')">
+          停机启动
+        </button>
+      </div>
+
       <div class="rw-chip-group" role="group" :aria-label="t('redwood.bootTasks.colStatus')">
         <button type="button" :aria-pressed="statusFilter === 'ALL'" @click="setStatusFilter('ALL')">
           {{ t('redwood.bootTasks.statusAll') }}
@@ -427,7 +470,7 @@ onBeforeUnmount(() => {
         <thead>
           <tr>
             <th scope="col">{{ t('redwood.bootTasks.colAccount') }}</th>
-            <th scope="col">{{ t('redwood.bootTasks.colArch') }}</th>
+            <th scope="col">任务类型 / 目标</th>
             <th scope="col">{{ t('redwood.bootTasks.colStatus') }}</th>
             <th scope="col">{{ t('redwood.bootTasks.colConfigs') }}</th>
             <th scope="col">{{ t('redwood.bootTasks.colAttempts') }}</th>
@@ -459,9 +502,34 @@ onBeforeUnmount(() => {
             </th>
 
             <td>
-              <span class="rw-arch-tag" :class="archBucket(row).toLowerCase()">
-                {{ row.architecture || '—' }}
-              </span>
+              <div class="rw-type-cell">
+                <div class="rw-type-row">
+                  <span class="rw-type-tag" :class="(row.taskType || 'CREATE').toLowerCase()">
+                    <i :class="taskTypeIcon(row.taskType)" aria-hidden="true" />
+                    <span>{{ taskTypeLabel(row.taskType) }}</span>
+                  </span>
+                  <span class="rw-arch-tag" :class="archBucket(row).toLowerCase()">
+                    {{ row.architecture || '—' }}
+                  </span>
+                </div>
+                <div v-if="row.taskType === 'RESIZE' || row.taskType === 'START'" class="rw-target-line">
+                  <button
+                    v-if="row.targetInstanceDetailId"
+                    type="button"
+                    class="rw-target-link"
+                    :title="row.targetInstanceId || row.targetInstanceName"
+                    @click="openTargetInstance(row)"
+                  >
+                    {{ row.targetInstanceName || row.targetInstanceId }}
+                  </button>
+                  <span v-else class="rw-subtext rw-mono">
+                    {{ row.targetInstanceName || row.targetInstanceId || '—' }}
+                  </span>
+                  <span v-if="row.taskType === 'RESIZE' && row.ocpu > 0" class="rw-spec-chip rw-mono">
+                    → {{ row.ocpu }}C / {{ row.memory }}G
+                  </span>
+                </div>
+              </div>
             </td>
 
             <td>
@@ -521,12 +589,12 @@ onBeforeUnmount(() => {
                   </button>
                   <template #dropdown>
                     <el-dropdown-menu>
-                      <el-dropdown-item command="add">
+                      <el-dropdown-item v-if="(row.taskType || 'CREATE') === 'CREATE'" command="add">
                         <i class="i-mdi-plus" aria-hidden="true" />
                         <span>{{ t('redwood.bootTasks.addConfig') }}</span>
                       </el-dropdown-item>
                       <el-dropdown-item
-                        v-for="act in groupActions.filter(item => item !== 'delete')"
+                        v-for="act in groupActions.filter(item => item !== 'delete' && ((row.taskType || 'CREATE') === 'CREATE' || item !== 'clone'))"
                         :key="act"
                         :command="act"
                       >
@@ -824,6 +892,73 @@ onBeforeUnmount(() => {
   background: var(--rw-pine-bg);
   color: var(--rw-pine);
   border-color: var(--rw-pine-border);
+}
+.rw-type-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.rw-type-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.rw-type-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 3px;
+  font-size: 11.5px;
+  font-weight: 700;
+  border: 1px solid var(--rw-border);
+  background: var(--rw-surface-subtle);
+  color: var(--rw-text-2);
+}
+.rw-type-tag.create {
+  background: var(--rw-pine-bg);
+  color: var(--rw-pine);
+  border-color: var(--rw-pine-border);
+}
+.rw-type-tag.resize {
+  background: rgba(180, 106, 4, 0.11);
+  color: #9a5700;
+  border-color: rgba(180, 106, 4, 0.28);
+}
+.rw-type-tag.start {
+  background: var(--rw-ok-bg);
+  color: var(--rw-ok);
+  border-color: rgba(36, 107, 90, 0.28);
+}
+.rw-target-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+.rw-target-link {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--rw-pine);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rw-target-link:hover {
+  text-decoration: underline;
+}
+.rw-spec-chip {
+  font-size: 11px;
+  color: var(--rw-text-2);
+  padding: 0 5px;
+  border-radius: 3px;
+  background: var(--rw-surface-subtle);
+  border: 1px solid var(--rw-border);
 }
 .rw-status {
   display: inline-flex;

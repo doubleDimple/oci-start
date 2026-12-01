@@ -3,14 +3,14 @@ import {
   SecuritySettingsApiError, deleteSecurityMfa, loadSecurityMfaEnrollment, loadSecuritySettings,
   lookupSecurityGithub, regenerateSecurityMfa, securitySettingsError, updateGithubSecurity,
   updateGoogleSecurity, updateMfaSecurity, updateSecurityAccount,
-  updateSecurityLoginTenancy, updateSecurityLogo, updateTurnstileSecurity, verifySecurityMfa,
+  updateSecurityLoginTenancy, updateSecurityLogo, updateSecurityNickname, updateTurnstileSecurity, verifySecurityMfa,
   type AccountSecurityInput, type GithubIdentity, type GithubSecurityInput, type GoogleSecurityInput,
   type MfaEnrollment, type MfaSecurityInput, type SecuritySettings, type TurnstileSecurityInput,
 } from '@/api/securitySettings'
 
-export type SecurityMutationKind = 'account' | 'logo' | 'tenancy' | 'github' | 'google' | 'mfa'
+export type SecurityMutationKind = 'account' | 'nickname' | 'logo' | 'tenancy' | 'github' | 'google' | 'mfa'
   | 'regenerateMfa' | 'deleteMfa' | 'turnstile'
-export interface SecurityMutationResult { kind: SecurityMutationKind; logoName?: string; loginTenancyName?: string; needRelogin?: boolean }
+export interface SecurityMutationResult { kind: SecurityMutationKind; nickname?: string; logoName?: string; loginTenancyName?: string; needRelogin?: boolean }
 export interface SecurityMutation {
   kind: SecurityMutationKind | null; pending: boolean; outcome: 'idle' | 'success' | 'unknown' | 'failed'
   problem: SecuritySettingsApiError | null; result: SecurityMutationResult | null
@@ -191,6 +191,13 @@ export function useSecuritySettings() {
       }, current => current.currentUsername === expectedUsername)
     } finally { release() }
   }
+  async function saveNickname(nickname: string): Promise<void> {
+    const expected = nickname.trim()
+    await perform('nickname', async () => {
+      const result = await updateSecurityNickname(expected)
+      return { kind: 'nickname', nickname: result.nickname }
+    }, current => current.currentNickname === expected)
+  }
   async function saveLogo(logoName: string): Promise<void> {
     const snapshot = logoName
     await perform('logo', async () => { await updateSecurityLogo(snapshot); return { kind: 'logo', logoName: snapshot.trim() } },
@@ -267,7 +274,7 @@ export function useSecuritySettings() {
   })
   return { settings, loading, loaded, problem, lastUpdated, refresh, mutation, contextLocked, canMutate,
     requiresReview, reviewReady, acknowledgeReview, clearMutation, needRelogin,
-    saveAccount, saveLogo, saveLoginTenancy, saveGithub, saveGoogle, saveMfa, regenerateMfa, deleteMfa, saveTurnstile,
+    saveAccount, saveNickname, saveLogo, saveLoginTenancy, saveGithub, saveGoogle, saveMfa, regenerateMfa, deleteMfa, saveTurnstile,
     githubLookup, lookupGithub, cancelGithubLookup, mfaEnrollment, mfaLoading, mfaProblem,
     loadMfaEnrollment, clearMfaEnrollment, verification, verifyMfa, clearVerification }
 }

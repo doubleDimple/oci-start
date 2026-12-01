@@ -75,8 +75,20 @@ function feedback(type: 'success' | 'info' | 'warning', key: string) {
 }
 function goBack() {
   const previous = window.history.state?.back
-  if (typeof previous === 'string' && previous && previous !== route.fullPath) router.back()
-  else void router.push('/oci/list')
+  if (typeof previous === 'string' && previous && previous !== route.fullPath) {
+    router.back()
+    return
+  }
+  const fromInstanceId = typeof route.query.fromInstanceId === 'string' ? route.query.fromInstanceId.trim() : ''
+  const qTenantId = typeof route.query.tenantId === 'string' ? route.query.tenantId.trim() : ''
+  if (fromInstanceId) {
+    void router.push({
+      path: `/redwood/instance/${encodeURIComponent(fromInstanceId)}`,
+      query: qTenantId ? { tenantId: qTenantId } : undefined,
+    })
+    return
+  }
+  void router.push('/oci/list')
 }
 async function loadMetadata() {
   if (invalidScope.value || metadataLoading.value || hasSession.value || busy.value) return

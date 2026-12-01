@@ -104,9 +104,21 @@ export function getConsoleControlUrl(): string {
 }
 
 /**
- * Keep the existing deployment contract: HTTP uses this host's websockify port;
- * HTTPS requires the same-origin /websockify/{port} reverse proxy. Never trust a
- * returned remote hostname or URL, and preserve bracketed IPv6 literals.
+ * Authenticated same-origin VNC binary WebSocket proxy (/ws/vnc/{vncId}).
+ * Protected by Sa-Token HttpOnly session cookie, IP ban check, and Origin check.
+ */
+export function isAuthenticatedVncPath(value: unknown): value is string {
+  return typeof value === 'string' && /^\/ws\/vnc\/[A-Za-z0-9_-]{32,64}$/.test(value)
+}
+
+export function getAuthenticatedVncUrl(vncPath: string): string {
+  if (!isAuthenticatedVncPath(vncPath)) throw new ConsoleApiError('invalidInput')
+  const location = pageLocation()
+  return `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}${vncPath}`
+}
+
+/**
+ * Legacy fallback when server does not provide an authenticated vncPath.
  */
 export function getVncUrl(port: number): string {
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new ConsoleApiError('invalidInput')

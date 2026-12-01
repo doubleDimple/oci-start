@@ -103,8 +103,20 @@ function deleteVisibility(value: boolean) { if (!value) closeDelete() }
 function beforeDeleteClose(done: () => void) { if (canDismissModal.value) { closeDelete(); done() } }
 function back() {
   const previous = window.history.state?.back
-  if (typeof previous === 'string' && previous.startsWith('/') && !previous.startsWith('//') && previous !== route.fullPath) router.back()
-  else void router.push('/oci/list')
+  if (typeof previous === 'string' && previous.startsWith('/') && !previous.startsWith('//') && previous !== route.fullPath) {
+    router.back()
+    return
+  }
+  const fromInstanceId = typeof route.query.fromInstanceId === 'string' ? route.query.fromInstanceId.trim() : ''
+  const qTenantId = typeof route.query.tenantId === 'string' ? route.query.tenantId.trim() : ''
+  if (fromInstanceId) {
+    void router.push({
+      path: `/redwood/instance/${encodeURIComponent(fromInstanceId)}`,
+      query: qTenantId ? { tenantId: qTenantId } : undefined,
+    })
+    return
+  }
+  void router.push('/oci/list')
 }
 </script>
 

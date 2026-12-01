@@ -91,6 +91,15 @@
     justify-content: space-between;
   }
 
+  .auth-boot-splash {
+    flex: 1;
+    min-height: 100dvh;
+    width: 100%;
+    display: grid;
+    place-items: center;
+    padding: 24px;
+  }
+
   /* ---------------- Step 1: Redwood Split Tenancy Layout ---------------- */
   .tenancy-split-shell {
     min-height: 100dvh;
@@ -614,12 +623,6 @@
     line-height: 1.5;
   }
 
-  .loading-status {
-    margin: 12px 0 4px;
-    font-size: 13.5px;
-    color: var(--muted);
-  }
-
   /* ---------------- Step 2 Tenancy Context Pill ---------------- */
   .tenancy-context-bar {
     display: flex;
@@ -1101,6 +1104,7 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    * { animation: none !important; transition: none !important; }
+    .submit-arrow { transition: none; }
+    .spin { animation-duration: 6s; }
   }
 }

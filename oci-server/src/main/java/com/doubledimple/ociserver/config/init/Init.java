@@ -11,6 +11,7 @@ import org.springframework.boot.CommandLineRunner;
 import org.springframework.stereotype.Component;
 
 import javax.annotation.Resource;
+import java.security.SecureRandom;
 import java.util.UUID;
 
 /**
@@ -24,7 +25,8 @@ import java.util.UUID;
 @Slf4j
 public class Init implements CommandLineRunner {
 
-    public static String turnstileBypassToken = "";
+    public static volatile String turnstileBypassToken = "";
+    private static final SecureRandom TOKEN_RANDOM = new SecureRandom();
 
     @Resource
     private AppVersionRepository versionRepository;
@@ -145,17 +147,23 @@ public class Init implements CommandLineRunner {
             boolean isEnabled = config != null && config.isEnabled();
 
             if (isEnabled) {
-                turnstileBypassToken = UUID.randomUUID().toString().replace("-", "").substring(0, 16);
+                byte[] bytes = new byte[16];
+                TOKEN_RANDOM.nextBytes(bytes);
+                StringBuilder hex = new StringBuilder(32);
+                for (byte b : bytes) {
+                    hex.append(Character.forDigit((b >>> 4) & 0xF, 16))
+                            .append(Character.forDigit(b & 0xF, 16));
+                }
+                turnstileBypassToken = hex.toString();
                 log.info("========================  安全提示 / SECURITY NOTICE  ========================");
                 log.info("检测到系统已开启 Turnstile 人机验证。");
                 log.info("Turnstile CAPTCHA verification is currently enabled.");
                 log.info("--------------------------------------------------------------------------------");
-                log.info("如果由于配置错误(如 SiteKey 填错)导致无法登录，你可以调用以下急救接口强制禁用：");
-                log.info("If misconfiguration (e.g., wrong SiteKey) prevents login, use the emergency API below to disable it:");
-                log.info("GET  /api/disTurnstile?token={}", turnstileBypassToken);
+                log.info("如果由于配置错误(如 SiteKey 填错)导致无法登录，仅可在服务器本机 127.0.0.1 直连调用急救接口：");
+                log.info("curl 'http://127.0.0.1:9856/api/disTurnstile?token={}'", turnstileBypassToken);
                 log.info("--------------------------------------------------------------------------------");
-                log.info("安全注意: 该 Token 仅本次启动有效，且使用一次后即失效！");
-                log.info("WARNING: This Token is valid for the current startup only and expires after a single use!");
+                log.info("安全注意: 该 Token 仅本次启动有效、仅限本机回环直连、且使用一次后即失效！");
+                log.info("WARNING: Loopback-only single-use emergency token valid for current startup only!");
                 log.info("================================================================================================");
             }
         } catch (Exception e) {

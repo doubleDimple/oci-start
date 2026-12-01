@@ -22,6 +22,7 @@ import com.doubledimple.ociserver.controller.login.GoogleLoginController;
 import com.doubledimple.ociserver.service.VerifyService;
 import com.doubledimple.ociserver.service.impl.system.SystemConfigService;
 import com.doubledimple.ociserver.service.login.LoginFailureGuard;
+import com.doubledimple.ociserver.service.login.LoginTenancyGateService;
 import com.doubledimple.ociserver.service.login.LoginUserService;
 import com.doubledimple.ociserver.service.login.GlobalLoginGuard;
 import com.doubledimple.ociserver.service.login.GlobalLoginGuardTestSupport;
@@ -140,6 +141,10 @@ class VueLoginFlowTest {
         })
                 .when(globalGuard).completeLogin(any(), any());
         ReflectionTestUtils.setField(controller, "globalLoginGuard", globalGuard);
+        LoginTenancyGateService tenancyGate = mock(LoginTenancyGateService.class);
+        when(tenancyGate.isGateEnabled()).thenReturn(false);
+        when(tenancyGate.isSessionVerified(any())).thenReturn(true);
+        ReflectionTestUtils.setField(controller, "loginTenancyGateService", tenancyGate);
         ReflectionTestUtils.setField(controller, "verifyService", verification);
         ReflectionTestUtils.setField(controller, "otpService", otp);
         ReflectionTestUtils.setField(controller, "objectMapper", json);
@@ -239,7 +244,8 @@ class VueLoginFlowTest {
         if (mfaEnabled && !"-".equals(mfaCode) && !messagePassed) verify(otp).verifyMfaCode(mfaCode);
         else verify(otp, never()).verifyMfaCode(anyString());
         verifyNoInteractions(exportGuard);
-        verify(globalGuard, never()).recordCredentialFailure();
+        boolean factorSubmitted = !"-".equals(messageCode) || !"-".equals(mfaCode);
+        verify(globalGuard, times(!accepted && factorSubmitted ? 1 : 0)).recordCredentialFailure();
         verify(globalGuard, times(accepted ? 1 : 0)).completeLogin(any(), any());
     }
 
@@ -417,6 +423,7 @@ class VueLoginFlowTest {
             GoogleUser googleUser = new GoogleUser();
             googleUser.setEmail("owner@example.invalid");
             googleUser.setName("google-owner");
+            googleUser.setEmailVerified(true);
             when(oauthRemote.exchange(eq("https://www.googleapis.com/oauth2/v3/userinfo"), eq(HttpMethod.GET),
                     any(HttpEntity.class), eq(GoogleUser.class))).thenReturn(ResponseEntity.ok(googleUser));
             when(users.registerThirdPartyUser("owner@example.invalid", "google-owner", LoginTypeEnum.GOOGLE)).thenReturn(local);
@@ -431,8 +438,11 @@ class VueLoginFlowTest {
         MockMvc oauthMvc = MockMvcBuilders.standaloneSetup(oauth)
                 .setMessageConverters(new StringHttpMessageConverter(StandardCharsets.UTF_8))
                 .addFilters(new CharacterEncodingFilter("UTF-8", true)).build();
-        MockHttpServletResponse start = oauthMvc.perform(get("/api/" + provider + "/login/url")
-                .param("remember-me", "true")).andReturn().getResponse();
+        MvcResult startResult = oauthMvc.perform(get("/api/" + provider + "/login/url")
+                .param("remember-me", "true")).andReturn();
+        MockHttpServletResponse start = startResult.getResponse();
+        MockHttpSession oauthSession = (MockHttpSession) startResult.getRequest().getSession(false);
+        assertNotNull(oauthSession);
         assertEquals(200, start.getStatus());
         String state = UriComponentsBuilder.fromUriString(start.getContentAsString()).build().getQueryParams().getFirst("state");
         assertNotNull(state);
@@ -441,6 +451,7 @@ class VueLoginFlowTest {
         }
 
         MockHttpServletResponse result = oauthMvc.perform(get("/api/" + provider + "/callback")
+                .session(oauthSession)
                 .param("code", "mock-provider-code").param("state", state)).andReturn().getResponse();
 
         assertEquals(302, result.getStatus());
@@ -460,6 +471,65 @@ class VueLoginFlowTest {
         verify(globalGuard, never()).recordCredentialFailure();
         verifyNoInteractions(exportGuard);
         verify(oauthRemote).postForEntity(anyString(), any(HttpEntity.class), eq(Map.class));
+    }
+
+    @Test
+    void oauthCallbackRejectsCrossSessionCsrfAndUnverifiedGoogleEmail() throws Exception {
+        RestTemplate oauthRemote = mock(RestTemplate.class);
+        GoogleLoginController google = new GoogleLoginController();
+        when(settings.getGoogleConfig().isEnabled()).thenReturn(true);
+        when(settings.getGoogleConfig().getClientId()).thenReturn("test-google-client");
+        when(settings.getGoogleConfig().getRedirectUri()).thenReturn("https://example.invalid/api/google/callback");
+        when(settings.getGoogleConfig().getEmail()).thenReturn("owner@example.invalid");
+        ReflectionTestUtils.setField(google, "restTemplate", oauthRemote);
+        ReflectionTestUtils.setField(google, "globalLoginGuard", globalGuard);
+        ReflectionTestUtils.setField(google, "loginFailureGuard", failureGuard);
+        ReflectionTestUtils.setField(google, "loginUserService", users);
+        ReflectionTestUtils.setField(google, "systemConfigService", settings);
+        MockMvc oauthMvc = MockMvcBuilders.standaloneSetup(google)
+                .setMessageConverters(new StringHttpMessageConverter(StandardCharsets.UTF_8))
+                .addFilters(new CharacterEncodingFilter("UTF-8", true)).build();
+
+        // 1. Cross-session callback without initiating session is rejected (anti OAuth Login CSRF)
+        MvcResult start = oauthMvc.perform(get("/api/google/login/url")).andReturn();
+        String state = UriComponentsBuilder.fromUriString(start.getResponse().getContentAsString())
+                .build().getQueryParams().getFirst("state");
+        MockHttpServletResponse csrfResp = oauthMvc.perform(get("/api/google/callback")
+                .param("code", "mock-code").param("state", state)).andReturn().getResponse();
+        assertEquals(302, csrfResp.getStatus());
+        assertTrue(csrfResp.getRedirectedUrl().startsWith("/login?error="));
+        assertNull(csrfResp.getCookie(TOKEN_NAME));
+        verifyNoInteractions(oauthRemote);
+
+        // 2. Unverified Google email is rejected even with matching session & email
+        MockHttpSession session = (MockHttpSession) start.getRequest().getSession(false);
+        GoogleUser unverified = new GoogleUser();
+        unverified.setEmail("owner@example.invalid");
+        unverified.setName("google-owner");
+        unverified.setEmailVerified(false);
+        when(oauthRemote.postForEntity(anyString(), any(HttpEntity.class), eq(Map.class)))
+                .thenReturn(ResponseEntity.ok(Collections.singletonMap("access_token", "tok")));
+        when(oauthRemote.exchange(eq("https://www.googleapis.com/oauth2/v3/userinfo"), eq(HttpMethod.GET),
+                any(HttpEntity.class), eq(GoogleUser.class))).thenReturn(ResponseEntity.ok(unverified));
+        MockHttpServletResponse unverifiedResp = oauthMvc.perform(get("/api/google/callback")
+                .session(session).param("code", "mock-code").param("state", state)).andReturn().getResponse();
+        assertEquals(302, unverifiedResp.getStatus());
+        assertTrue(unverifiedResp.getRedirectedUrl().startsWith("/login?error="));
+        assertNull(unverifiedResp.getCookie(TOKEN_NAME));
+    }
+
+    @Test
+    void corruptedCiphertextInBootstrappedSessionDoesNotDowngradeToPlaintext() throws Exception {
+        MvcResult bootstrap = mvc.perform(get("/api/auth/bootstrap")).andReturn();
+        MockHttpSession session = (MockHttpSession) bootstrap.getRequest().getSession(false);
+
+        MockHttpServletResponse response = mvc.perform(loginRequest(true, PASSWORD).session(session))
+                .andReturn().getResponse();
+
+        assertEquals(400, response.getStatus());
+        assertEquals("RSA_DECRYPT_FAILED", json.readTree(response.getContentAsString()).get("code").asText());
+        assertNull(response.getCookie(TOKEN_NAME));
+        verify(users, never()).validateCredentials(any(), any());
     }
 
     @Test

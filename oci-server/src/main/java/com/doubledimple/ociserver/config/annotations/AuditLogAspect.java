@@ -6,12 +6,14 @@ import com.alibaba.fastjson2.filter.ValueFilter;
 import com.doubledimple.ocicommon.utils.IpUtils;
 import com.doubledimple.ociserver.config.context.UserContext;
 import com.doubledimple.ociserver.service.AuditLogService;
+import com.doubledimple.ociserver.service.login.LoginUserService;
 import lombok.extern.slf4j.Slf4j;
 import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.annotation.Around;
 import org.aspectj.lang.annotation.Aspect;
 import org.aspectj.lang.annotation.Pointcut;
 import org.aspectj.lang.reflect.MethodSignature;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.core.annotation.AnnotationUtils;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
@@ -43,11 +45,15 @@ import java.util.regex.Pattern;
 public class AuditLogAspect {
 
     private static final Pattern SENSITIVE_KEY_PATTERN = Pattern.compile(
-            "(?i)(password|passwd|pwd|passphrase|secret|token|apikey|privatekey|credential|authorization|verificationcode|mfacode|otp|recoverycode|turnstileresponse|^code$)"
+            "(?i)(password|passwd|pwd|passphrase|secret|token|apikey|privatekey|credential|authorization|verificationcode|mfacode|otp|recoverycode|turnstileresponse|^code$|username|newusername)"
     );
 
     @Resource
     private AuditLogService auditLogService;
+
+    @Lazy
+    @Resource
+    private LoginUserService loginUserService;
 
     @Resource(name = "taskExecutor")
     private ThreadPoolExecutor taskExecutor;
@@ -126,6 +132,10 @@ public class AuditLogAspect {
             }
             if (!StringUtils.hasText(username)) {
                 username = "anonymous";
+            } else if (!"anonymous".equalsIgnoreCase(username)) {
+                username = loginUserService != null
+                        ? loginUserService.resolveLogDisplayName(username)
+                        : LoginUserService.DEFAULT_LOG_DISPLAY_NAME;
             }
 
             // 2. 标题 / 模块描述

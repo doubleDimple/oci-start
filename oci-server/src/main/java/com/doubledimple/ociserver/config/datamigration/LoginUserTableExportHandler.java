@@ -56,7 +56,7 @@ public class LoginUserTableExportHandler implements TableExportHandler {
         if (count != null && count > 0) {
             // 删除所有要插入的列，让外层 insert 语句不执行
             rowData.clear();
-            log.warn("LoginUser 导入时跳过已有用户：{}", username);
+            log.warn("LoginUser 导入时跳过已有用户");
         }
     }
 }

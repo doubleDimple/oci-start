@@ -3,7 +3,9 @@ import { allowsInstanceAction, hasTenantPermission, isManagedTenant } from '@/ut
 import PageErrorNotice from '@/components/PageErrorNotice.vue'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRouter } from 'vue-router'
 import type { InstanceRow } from '@/api/instances'
+import { bootTaskError, createResizePollingTask, createStartPollingTask } from '@/api/bootTasks'
 import { tenantError, tenantPost, tenantPut } from '@/api/tenant'
 import GhostBtn from '@/components/GhostBtn.vue'
 import PrimaryBtn from '@/components/PrimaryBtn.vue'
@@ -11,10 +13,12 @@ import PrimaryBtn from '@/components/PrimaryBtn.vue'
 type Action = 'start' | 'stop' | 'terminate' | 'remark' | 'name' | 'config' | 'volume' | 'vpu' | 'delete'
 interface OperationResponse { success?: boolean; status?: string; message?: string; msg?: string }
 
-const props = defineProps<{ action: Action; row: InstanceRow }>()
+const props = defineProps<{ action: Action; row: InstanceRow; defaultPolling?: boolean }>()
 const emit = defineEmits<{ close: []; changed: [] }>()
 const { t, n } = useI18n()
+const router = useRouter()
 const busy = ref(false)
+const pollingSubmitting = ref(false)
 const sendingCode = ref(false)
 const codeSent = ref(false)
 const code = ref('')
@@ -24,6 +28,10 @@ const cpu = ref<number | undefined>()
 const memory = ref<number | undefined>()
 const volume = ref<number | undefined>()
 const vpu = ref(0)
+const pollingMode = ref(false)
+const loopTime = ref(30)
+const dayGap = ref('0-23')
+const pollingSuccessText = ref('')
 const state = ref<'idle' | 'success' | 'failed' | 'uncertain'>('idle')
 const errorKey = ref('')
 const errorText = ref('')
@@ -32,7 +40,12 @@ let resendTimer: ReturnType<typeof setInterval> | undefined
 let generation = 0
 let disposed = false
 
-const working = computed(() => busy.value || sendingCode.value)
+const working = computed(() => busy.value || sendingCode.value || pollingSubmitting.value)
+const supportsPolling = computed(() => props.action === 'config' || props.action === 'start')
+const isCapacityError = computed(() => {
+  const txt = `${errorText.value || ''}`.toLowerCase()
+  return txt.includes('capacity') || txt.includes('容量') || txt.includes('429') || txt.includes('too many') || txt.includes('internalerror')
+})
 const locked = computed(() => working.value || state.value === 'success' || state.value === 'uncertain')
 const danger = computed(() => ['stop', 'terminate', 'delete'].includes(props.action))
 const DRAWER_ACTION_ICONS: Record<string, string> = {
@@ -52,6 +65,8 @@ const currentVolume = computed(() => props.row.bootVolumeSizeInGBs)
 const knownVolume = computed(() => typeof currentVolume.value === 'number' && Number.isFinite(currentVolume.value) && currentVolume.value > 0)
 const error = computed(() => errorKey.value ? t(`instanceOperations.errors.${errorKey.value}`) : errorText.value)
 const actionLabel = computed(() => {
+  if (props.action === 'config' && pollingMode.value) return '加入后台扩容轮询'
+  if (props.action === 'start' && pollingMode.value) return '加入后台轮询启动'
   if (props.action === 'terminate') return t(`instanceOperations.actions.${codeSent.value ? 'terminate' : 'sendCode'}`)
   if (props.action === 'volume') return t('instanceOperations.actions.expand')
   if (['start', 'stop', 'delete'].includes(props.action)) return t(`instanceOperations.actions.${props.action}`)
@@ -81,6 +96,11 @@ function reset() {
   memory.value = props.row.memoryInGBs ?? undefined
   volume.value = props.row.bootVolumeSizeInGBs ?? undefined
   vpu.value = props.row.vpusPerGB ?? 0
+  pollingMode.value = Boolean(props.defaultPolling && supportsPolling.value)
+  loopTime.value = 30
+  dayGap.value = '0-23'
+  pollingSuccessText.value = ''
+  pollingSubmitting.value = false
   state.value = 'idle'
   errorKey.value = ''
   errorText.value = ''
@@ -119,8 +139,19 @@ function validate() {
   if (props.action === 'name' && !name.value.trim()) return failValidation('name')
   if (props.action === 'terminate' && !/^\d{6}$/.test(code.value.trim())) return failValidation('code')
   if (props.action === 'config') {
-    if (!Number.isInteger(cpu.value) || cpu.value! < 1 || cpu.value! > 24) return failValidation('cpu')
-    if (!Number.isInteger(memory.value) || memory.value! < 1 || memory.value! > 256) return failValidation('memory')
+    if (!Number.isInteger(cpu.value) || cpu.value! < 1 || cpu.value! > 64) return failValidation('cpu')
+    if (!Number.isInteger(memory.value) || memory.value! < 1 || memory.value! > 512) return failValidation('memory')
+  }
+  if (supportsPolling.value && pollingMode.value) {
+    if (!Number.isInteger(loopTime.value) || loopTime.value < 15) {
+      errorText.value = '轮询间隔最低为 15 秒，避免触发云端限流'
+      return false
+    }
+    const gap = dayGap.value.trim()
+    if (gap && !/^(\d{1,2})-(\d{1,2})$/.test(gap)) {
+      errorText.value = '执行时段格式不正确（例如 0-23）'
+      return false
+    }
   }
   if (props.action === 'volume') {
     if (!knownVolume.value) return failValidation('volumeUnknown')
@@ -168,9 +199,58 @@ async function sendCode() {
   }
 }
 
+async function submitPollingTask() {
+  if (!supportsPolling.value || working.value) return
+  if (!allowsInstanceAction(props.row.permissionContext, props.action)) return
+  errorKey.value = ''
+  errorText.value = ''
+  pollingMode.value = true
+  if (!validate()) return
+  const current = generation
+  pollingSubmitting.value = true
+  try {
+    const res = props.action === 'config'
+      ? await createResizePollingTask({
+        instanceDetailId: props.row.id,
+        ocpu: cpu.value!,
+        memory: memory.value!,
+        loopTime: Math.max(15, Number(loopTime.value) || 30),
+        dayGap: dayGap.value.trim() || '0-23',
+      })
+      : await createStartPollingTask({
+        instanceDetailId: props.row.id,
+        loopTime: Math.max(15, Number(loopTime.value) || 30),
+        dayGap: dayGap.value.trim() || '0-23',
+      })
+    if (disposed || current !== generation) return
+    pollingSuccessText.value = res.message
+    state.value = 'success'
+    emit('changed')
+  } catch (cause) {
+    if (disposed || current !== generation) return
+    const err = bootTaskError(cause)
+    state.value = 'failed'
+    errorText.value = err.detail || tenantError(cause) || '创建后台轮询任务失败'
+  } finally {
+    if (!disposed && current === generation) pollingSubmitting.value = false
+  }
+}
+
+function goToPollingQueue() {
+  emit('close')
+  void router.push({
+    path: '/boot/fullBootList',
+    query: props.row.tenantId ? { tenantId: props.row.tenantId } : undefined,
+  })
+}
+
 async function submit() {
   if (!allowsInstanceAction(props.row.permissionContext, props.action)) return
   if (locked.value) return
+  if (supportsPolling.value && pollingMode.value) {
+    await submitPollingTask()
+    return
+  }
   if (props.action === 'terminate' && !codeSent.value) { await sendCode(); return }
   errorKey.value = ''
   errorText.value = ''
@@ -270,11 +350,28 @@ onBeforeUnmount(() => { disposed = true; generation++; clearInterval(resendTimer
           <template v-else-if="action === 'config'">
             <div class="operation-fields">
               <el-form-item :label="t('instanceOperations.fields.cpu')" for="instance-operation-cpu">
-                <el-input-number id="instance-operation-cpu" v-model="cpu" :min="1" :max="24" :step="1" :precision="0" controls-position="right" />
+                <el-input-number id="instance-operation-cpu" v-model="cpu" :min="1" :max="64" :step="1" :precision="0" controls-position="right" />
               </el-form-item>
               <el-form-item :label="t('instanceOperations.fields.memory')" for="instance-operation-memory">
-                <el-input-number id="instance-operation-memory" v-model="memory" :min="1" :max="256" :step="1" :precision="0" controls-position="right" />
+                <el-input-number id="instance-operation-memory" v-model="memory" :min="1" :max="512" :step="1" :precision="0" controls-position="right" />
               </el-form-item>
+            </div>
+            <div class="polling-mode-box">
+              <div class="polling-mode-head">
+                <div class="polling-mode-copy">
+                  <strong>后台轮询扩容</strong>
+                  <span>区域容量紧张时自动按周期重试，扩容成功后通过通知提醒</span>
+                </div>
+                <el-switch v-model="pollingMode" :disabled="locked" />
+              </div>
+              <div v-if="pollingMode" class="operation-fields polling-fields">
+                <el-form-item label="轮询间隔 (秒)" for="instance-polling-loop">
+                  <el-input-number id="instance-polling-loop" v-model="loopTime" :min="15" :max="3600" :step="5" :precision="0" controls-position="right" />
+                </el-form-item>
+                <el-form-item label="执行时段 (小时)" for="instance-polling-gap">
+                  <el-input id="instance-polling-gap" v-model="dayGap" placeholder="0-23" maxlength="5" />
+                </el-form-item>
+              </div>
             </div>
             <p class="operation-note operation-last-note">{{ t('instanceOperations.hints.config') }}</p>
           </template>
@@ -293,12 +390,25 @@ onBeforeUnmount(() => { disposed = true; generation++; clearInterval(resendTimer
           </template>
         </el-form>
       </div>
-      <el-alert v-if="state === 'success'" :title="t(`instanceOperations.success.${actionHintKey}`)" type="success" :closable="false" show-icon role="status" />
+      <div v-if="state === 'success'" class="polling-success-wrap">
+        <el-alert :title="pollingSuccessText || t(`instanceOperations.success.${actionHintKey}`)" type="success" :closable="false" show-icon role="status" />
+        <div v-if="pollingSuccessText" class="polling-success-actions">
+          <GhostBtn @click="goToPollingQueue">查看轮询任务队列 →</GhostBtn>
+        </div>
+      </div>
       <el-alert v-else-if="state === 'uncertain'" :title="t('instanceOperations.hints.uncertain')" type="warning" :closable="false" show-icon role="alert" />
       <template v-else-if="error">
         <PageErrorNotice v-if="state === 'failed' || errorText">{{ error }}</PageErrorNotice>
         <div v-else class="operation-error" role="alert"><p>{{ error }}</p></div>
-        <p v-if="state === 'failed'" class="operation-note">{{ t('instanceOperations.hints.failedCheck') }}</p>
+        <div v-if="action === 'config' && state === 'failed' && !pollingMode" class="polling-fallback-bar">
+          <p class="polling-fallback-tip">
+            {{ isCapacityError ? '当前宿主机容量不足，可直接转为后台定时轮询扩容：' : '也可加入后台轮询任务，按周期自动重试扩容：' }}
+          </p>
+          <PrimaryBtn :loading="pollingSubmitting" @click="submitPollingTask">
+            一键转为后台轮询扩容 (每 {{ loopTime }} 秒)
+          </PrimaryBtn>
+        </div>
+        <p v-else-if="state === 'failed'" class="operation-note">{{ t('instanceOperations.hints.failedCheck') }}</p>
       </template>
     </div>
 
@@ -323,6 +433,25 @@ onBeforeUnmount(() => { disposed = true; generation++; clearInterval(resendTimer
     <el-alert
       :title="t(`instanceOperations.hints.${actionHintKey}`)" :type="danger ? 'warning' : 'info'" :closable="false" show-icon
     />
+    <div v-if="action === 'start' && state !== 'success'" class="polling-mode-box polling-mode-dialog">
+      <div class="polling-mode-head">
+        <div class="polling-mode-copy">
+          <strong>后台轮询启动</strong>
+          <span>若启动时提示容量不足，可交由后台持续轮询，容量恢复后自动开机</span>
+        </div>
+        <el-switch v-model="pollingMode" :disabled="locked" />
+      </div>
+      <el-form v-if="pollingMode" label-position="top" :disabled="locked" class="operation-form polling-dialog-form" @submit.prevent="submit">
+        <div class="operation-fields">
+          <el-form-item label="轮询间隔 (秒)" for="start-polling-loop">
+            <el-input-number id="start-polling-loop" v-model="loopTime" :min="15" :max="3600" :step="5" :precision="0" controls-position="right" />
+          </el-form-item>
+          <el-form-item label="执行时段 (小时)" for="start-polling-gap">
+            <el-input id="start-polling-gap" v-model="dayGap" placeholder="0-23" maxlength="5" />
+          </el-form-item>
+        </div>
+      </el-form>
+    </div>
     <el-form v-if="action === 'terminate' && codeSent" label-position="top" :disabled="locked" class="operation-form" @submit.prevent="submit">
       <p class="operation-note">{{ t('instanceOperations.hints.codeRequested') }}</p>
       <el-form-item :label="t('instanceOperations.fields.code')" for="instance-operation-code">
@@ -335,12 +464,25 @@ onBeforeUnmount(() => { disposed = true; generation++; clearInterval(resendTimer
         </el-button>
       </div>
     </el-form>
-    <el-alert v-if="state === 'success'" :title="t(`instanceOperations.success.${actionHintKey}`)" type="success" :closable="false" show-icon role="status" />
+    <div v-if="state === 'success'" class="polling-success-wrap">
+      <el-alert :title="pollingSuccessText || t(`instanceOperations.success.${actionHintKey}`)" type="success" :closable="false" show-icon role="status" />
+      <div v-if="pollingSuccessText" class="polling-success-actions">
+        <GhostBtn @click="goToPollingQueue">查看轮询任务队列 →</GhostBtn>
+      </div>
+    </div>
     <el-alert v-else-if="state === 'uncertain'" :title="t('instanceOperations.hints.uncertain')" type="warning" :closable="false" show-icon role="alert" />
     <template v-else-if="error">
       <PageErrorNotice v-if="state === 'failed' || errorText || errorKey === 'codeFailed'">{{ error }}</PageErrorNotice>
       <div v-else class="operation-error" role="alert"><p>{{ error }}</p></div>
-      <p v-if="state === 'failed'" class="operation-note">{{ t('instanceOperations.hints.failedCheck') }}</p>
+      <div v-if="action === 'start' && state === 'failed' && !pollingMode" class="polling-fallback-bar">
+        <p class="polling-fallback-tip">
+          {{ isCapacityError ? '当前宿主机容量不足导致开机失败，可一键转为后台轮询启动：' : '也可转为后台轮询启动任务，按周期自动尝试开机：' }}
+        </p>
+        <PrimaryBtn :loading="pollingSubmitting" @click="submitPollingTask">
+          一键转为后台轮询启动 (每 {{ loopTime }} 秒)
+        </PrimaryBtn>
+      </div>
+      <p v-else-if="state === 'failed'" class="operation-note">{{ t('instanceOperations.hints.failedCheck') }}</p>
     </template>
     <template #footer>
       <GhostBtn :disabled="working" @click="close">{{ t(`instanceOperations.actions.${state === 'uncertain' ? 'refresh' : state === 'success' ? 'close' : 'cancel'}`) }}</GhostBtn>
@@ -398,6 +540,19 @@ onBeforeUnmount(() => { disposed = true; generation++; clearInterval(resendTimer
 .operation-verification .el-button { white-space: normal; text-align: left; }
 .operation-error { color: var(--status-danger); font-size: var(--font-size-secondary); overflow-wrap: anywhere; }
 .operation-error p { margin: 8px 0 0; }
+.polling-mode-box { margin: 8px 0 14px; padding: 12px 14px; border-radius: var(--r-card); border: 1px solid var(--border); background: var(--bg-card); }
+.polling-mode-dialog { margin-top: 14px; }
+.polling-mode-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.polling-mode-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.polling-mode-copy strong { font-size: var(--font-size-body); color: var(--text-primary); }
+.polling-mode-copy span { font-size: 12px; color: var(--text-secondary); line-height: 1.45; }
+.polling-fields { margin-top: 12px; }
+.polling-dialog-form { margin-top: 12px; }
+.polling-dialog-form :deep(.el-form-item) { margin-bottom: 0; }
+.polling-fallback-bar { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; margin-top: 10px; padding: 12px 14px; border-radius: var(--r-card); border: 1px solid var(--border); background: var(--bg-card-subtle); }
+.polling-fallback-tip { margin: 0; font-size: var(--font-size-secondary); color: var(--text-primary); line-height: 1.5; }
+.polling-success-wrap { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
+.polling-success-actions { display: flex; justify-content: flex-end; }
 :global(.instance-operation-dialog .el-dialog__footer) { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 :global(.instance-operation-dialog .el-dialog__footer button) { white-space: normal; }
 @media (max-width: 760px) {

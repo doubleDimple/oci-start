@@ -211,18 +211,51 @@ public class VerifyServiceImpl implements VerifyService {
         return flag;
     }
 
+    private String displayNameForLog(LoginUser user) {
+        if (loginUserService != null) {
+            return loginUserService.resolveLogDisplayName(user);
+        }
+        if (user != null && org.springframework.util.StringUtils.hasText(user.getNickname())
+                && !user.getNickname().trim().equalsIgnoreCase(user.getUsername())) {
+            return user.getNickname().trim();
+        }
+        return LoginUserService.generateRandomAlias();
+    }
+
+    private String displayNameForLog(String username) {
+        if (loginUserService != null) {
+            return loginUserService.resolveLogDisplayName(username);
+        }
+        return LoginUserService.generateRandomAlias();
+    }
+
     @Override
     public void sendVerificationCodeForLogin(String username,HttpServletRequest  request) {
         globalLoginGuard.assertAllowed();
         String clientIp = loginFailureGuard.assertAllowed(request);
+        if (systemConfigService != null && !isMessageEnabled()) {
+            throw new MessageLoginDisabledException("消息验证码登录未启用");
+        }
         Optional<LoginUser> loginUserOptional = loginUserRepository.findByUsername(username);
         if (!loginUserOptional.isPresent()){
-            loginFailureGuard.failed(clientIp, username, true);
-            throw new IllegalStateException("用户名或密码错误");
+            GlobalLoginGuard.LoginGuardException globalFailure = null;
+            try {
+                globalLoginGuard.recordCredentialFailure();
+            } catch (GlobalLoginGuard.LoginGuardException failure) {
+                globalFailure = failure;
+            }
+            try {
+                loginFailureGuard.failed(clientIp, username, true);
+            } catch (com.doubledimple.ociserver.config.exception.IpBannedException failure) {
+                if (globalFailure != null) throw globalFailure;
+                throw failure;
+            }
+            if (globalFailure != null) throw globalFailure;
+            throw new UnknownLoginUserException("用户名或密码错误");
         }
         // 登录及敏感导出使用八位大写字母和数字；MFA、密码重置等用途保留原格式。
         String verificationCode = generateAlphanumericVerificationCode();
-        log.info("用户:{} 已生成登录验证码", username);
+        log.info("用户 [{}] 已生成登录验证码", displayNameForLog(loginUserOptional.get()));
         // 将验证码存入Guava Cache
         String cacheKey = VERIFICATION_CODE_LOGIN_PREFIX + username;
         verificationCodeCache.put(cacheKey, verificationCode);
@@ -231,6 +264,20 @@ public class VerifyServiceImpl implements VerifyService {
             messageFactory.getType(MessageEnum.TELEGRAM).sendVerificationCodeMessage(username,verificationCode);
         } catch (Exception e) {
             log.error("消息发送失败，异常类型:{}", e.getClass().getSimpleName());
+        }
+    }
+
+    /** Thrown when message verification login is disabled so callers fail before user lookup. */
+    public static final class MessageLoginDisabledException extends IllegalStateException {
+        public MessageLoginDisabledException(String message) {
+            super(message);
+        }
+    }
+
+    /** Internal marker allowing HTTP layer to return a uniform anti-enumeration response. */
+    public static final class UnknownLoginUserException extends IllegalStateException {
+        public UnknownLoginUserException(String message) {
+            super(message);
         }
     }
 
@@ -266,7 +313,8 @@ public class VerifyServiceImpl implements VerifyService {
             throw new IllegalStateException("用户名或密码错误");
         }
 
-        log.info("用户:{} 请求密码重置验证码", username);
+        String displayName = displayNameForLog(loginUserOptional.get());
+        log.info("用户 [{}] 请求密码重置验证码", displayName);
 
         // 2. 检查发送频率限制（可选，防止频繁发送）
         String rateLimitKey = "reset_rate_limit_" + username;
@@ -289,7 +337,7 @@ public class VerifyServiceImpl implements VerifyService {
         try {
             messageFactory.getType(MessageEnum.TELEGRAM).sendMessageTemplate(String.format(MESSAGE_PASSWORD_RESET_CODE_TEMPLATE,username, verificationCode));
         } catch (Exception e) {
-            log.error("密码重置验证码发送失败，用户:{}, 异常类型:{}", username, e.getClass().getSimpleName());
+            log.error("用户 [{}] 密码重置验证码发送失败，异常类型:{}", displayName, e.getClass().getSimpleName());
             // 发送失败，清除验证码
             verificationCodeCache.invalidate(cacheKey);
             throw new IllegalStateException("验证码发送失败，请稍后重试");
@@ -329,7 +377,7 @@ public class VerifyServiceImpl implements VerifyService {
         String tokenKey = RESET_TOKEN_PREFIX + resetToken;
         resetTokenCache.put(tokenKey, username);
 
-        log.info("用户:{} 验证码验证成功，生成重置token", username);
+        log.info("用户 [{}] 密码重置验证码验证成功，已生成重置token", displayNameForLog(loginUserOptional.get()));
         return resetToken;
     }
 
@@ -361,11 +409,12 @@ public class VerifyServiceImpl implements VerifyService {
         }
 
         // 6. 发送新密码到通知终端
+        String displayName = displayNameForLog(username);
         try {
             messageFactory.getType(MessageEnum.TELEGRAM).sendMessageTemplate(String.format(MESSAGE_NEW_PASSWORD_TEMPLATE,username, newPassword));
-            log.info("用户:{} 密码重置成功", username);
+            log.info("用户 [{}] 密码重置成功", displayName);
         } catch (Exception e) {
-            log.error("新密码通知发送失败，用户:{}, 异常类型:{}", username, e.getClass().getSimpleName());
+            log.error("用户 [{}] 新密码通知发送失败，异常类型:{}", displayName, e.getClass().getSimpleName());
         }
 
         return "";
@@ -390,7 +439,7 @@ public class VerifyServiceImpl implements VerifyService {
         try {
             String message = String.format(MESSAGE_DATA_EXPORT_CODE_TEMPLATE, username, issued.code);
             messageFactory.getType(MessageEnum.TELEGRAM).sendMessageTemplateText(message,Boolean.FALSE);
-            log.info("用户:{} 导出验证码已发送", username);
+            log.info("用户 [{}] 导出验证码已发送", displayNameForLog(username));
         } catch (Exception e) {
             // Do not erase a newer code if another request issued one while this notification was pending.
             verificationCodeCache.asMap().remove(issued.cacheKey, issued.code);
@@ -404,7 +453,7 @@ public class VerifyServiceImpl implements VerifyService {
         exportVerificationGuard.verify(username, verificationCode,
                 userId -> verificationCodeCache.getIfPresent(VERIFICATION_CODE_EXPORT_PREFIX + userId),
                 (userId, savedCode) -> verificationCodeCache.asMap().remove(VERIFICATION_CODE_EXPORT_PREFIX + userId, savedCode));
-        log.info("用户:{} 导出验证码校验通过", username);
+        log.info("用户 [{}] 导出验证码校验通过", displayNameForLog(username));
     }
 
     private static final class ExportCode {

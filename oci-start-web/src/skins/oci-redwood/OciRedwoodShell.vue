@@ -102,9 +102,24 @@ const currentPageTitle = computed(() => {
   if (currentPath.value === '/email/management') return t('redwood.nav.emailService')
   if (currentPath.value === '/system/ai/models') return t('redwood.nav.aiModels')
   if (currentPath.value === '/delayTest') return t('redwood.nav.delayTest')
-  if (isRedwoodInstancePath(currentPath.value)) return t('redwood.instanceDetail.tabOverview')
+  if (isRedwoodInstancePath(currentPath.value)) {
+    const tab = typeof route.query.tab === 'string' ? route.query.tab : 'overview'
+    if (tab === 'network') return t('redwood.instanceDetail.tabNetwork')
+    if (tab === 'storage') return t('redwood.instanceDetail.tabStorage')
+    if (tab === 'monitoring') return '监控与云代理'
+    if (tab === 'runCommand') return t('redwood.instanceDetail.tabRunCommand')
+    if (tab === 'tools') return t('redwood.instanceDetail.tabTools')
+    return t('redwood.instanceDetail.tabOverview')
+  }
   return typeof route.meta.title === 'string' ? route.meta.title : ''
 })
+
+function routeComponentKey(currentRoute: { path: string; fullPath: string }): string {
+  if (isRedwoodInstancePath(currentRoute.path) || isRedwoodTenantPath(currentRoute.path)) {
+    return currentRoute.path
+  }
+  return currentRoute.fullPath
+}
 
 function handleUnifiedBack() {
   const delegated = stageBackHost.value?.querySelector<HTMLButtonElement>('.page-back-button:not(:disabled)')
@@ -462,10 +477,10 @@ onBeforeUnmount(() => {
             <RedwoodAiModelsView v-else-if="currentPath === '/system/ai/models'" />
             <RedwoodTrafficView v-else-if="currentPath === '/monitor/homePage'" />
             <RouterView v-else v-slot="{ Component, route: currentRoute }">
-              <div v-if="wrapWorkspace" :key="currentRoute.fullPath" class="route-workspace">
+              <div v-if="wrapWorkspace" :key="routeComponentKey(currentRoute)" class="route-workspace">
                 <component :is="Component" />
               </div>
-              <component :is="Component" v-else :key="currentRoute.fullPath" />
+              <component :is="Component" v-else :key="routeComponentKey(currentRoute)" />
             </RouterView>
           </section>
 

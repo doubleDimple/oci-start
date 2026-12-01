@@ -215,8 +215,20 @@ function canLeave() {
 function goBack() {
   if (!canLeave()) return
   const previous: unknown = window.history.state?.back
-  if (typeof previous === 'string' && previous && previous !== route.fullPath) router.back()
-  else void router.push({ path: '/oci/list', query: tenantId.value ? { tenantId: tenantId.value } : {} })
+  if (typeof previous === 'string' && previous && previous !== route.fullPath) {
+    router.back()
+    return
+  }
+  const fromInstanceId = typeof route.query.fromInstanceId === 'string' ? route.query.fromInstanceId.trim() : ''
+  const qTenantId = typeof route.query.tenantId === 'string' ? route.query.tenantId.trim() : tenantId.value
+  if (fromInstanceId) {
+    void router.push({
+      path: `/redwood/instance/${encodeURIComponent(fromInstanceId)}`,
+      query: qTenantId ? { tenantId: qTenantId, tab: 'network' } : { tab: 'network' },
+    })
+    return
+  }
+  void router.push({ path: '/oci/list', query: qTenantId ? { tenantId: qTenantId } : {} })
 }
 function beforeUnload(event: BeforeUnloadEvent) {
   if (!busy.value) return

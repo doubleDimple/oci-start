@@ -1,5 +1,7 @@
 package com.doubledimple.ociserver.service.impl;
 
+import cn.dev33.satoken.stp.StpUtil;
+import com.doubledimple.ociserver.config.socket.WebSocketSessionGuard;
 import com.doubledimple.ociserver.service.LogService;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.io.input.ReversedLinesFileReader;
@@ -14,6 +16,7 @@ import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -31,6 +34,9 @@ public class LogServiceImpl implements LogService {
     @Autowired
     @Qualifier("sseLogExecutor")
     private Executor sseLogExecutor;
+
+    @Autowired(required = false)
+    private WebSocketSessionGuard sessionGuard;
 
     private static final String LOG_RELATIVE_PATH = "logs/application.log"; // 日志相对路径
     private static final Pattern LOGGER_NAME = Pattern.compile("(?:^|\\s)(?:[\\w$]+\\.)*([\\w$]+)$");
@@ -84,12 +90,39 @@ public class LogServiceImpl implements LogService {
     @Override
     public SseEmitter streamLogs(boolean isBootLog) {
         SseEmitter emitter = new SseEmitter(0L);
+        String streamId = "sse-log-" + UUID.randomUUID();
+        String boundLoginId = null;
+        String boundTokenValue = null;
+        try {
+            if (StpUtil.isLogin()) {
+                boundLoginId = StpUtil.getLoginIdAsString();
+                boundTokenValue = StpUtil.getTokenValue();
+            }
+        } catch (Exception ignored) {
+            // Unit tests without Sa-Token request context may invoke streamLogs directly.
+        }
+        final String loginId = boundLoginId;
+        final String tokenValue = boundTokenValue;
+
         AtomicBoolean closed = new AtomicBoolean(false);
         AtomicReference<Tailer> tailerRef = new AtomicReference<>();
         Runnable cleanup = () -> {
             closed.set(true);
+            if (sessionGuard != null) {
+                sessionGuard.unregisterManagedStream(streamId);
+            }
             Tailer tailer = tailerRef.getAndSet(null);
             if (tailer != null) tailer.stop();
+        };
+        Runnable revokeAndClose = () -> {
+            boolean shouldComplete = closed.compareAndSet(false, true);
+            cleanup.run();
+            if (shouldComplete) {
+                try {
+                    emitter.complete();
+                } catch (Exception ignored) {
+                }
+            }
         };
         Runnable fail = () -> {
             boolean notify = closed.compareAndSet(false, true);
@@ -101,10 +134,21 @@ public class LogServiceImpl implements LogService {
         emitter.onTimeout(fail);
         emitter.onError(error -> fail.run());
 
+        if (sessionGuard != null && loginId != null && tokenValue != null) {
+            if (!sessionGuard.registerManagedStream(streamId, loginId, tokenValue, revokeAndClose)) {
+                return emitter;
+            }
+        }
+
         TailerListenerAdapter listener = new TailerListenerAdapter() {
             @Override
             public void handle(String line) {
                 if (closed.get()) return;
+                if (sessionGuard != null && loginId != null && tokenValue != null
+                        && !sessionGuard.verifyTokenActive(loginId, tokenValue)) {
+                    revokeAndClose.run();
+                    return;
+                }
                 try {
                     if (!isBootLog || isBootLogLine(line)) {
                         emitter.send(line);

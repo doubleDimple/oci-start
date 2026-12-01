@@ -91,9 +91,9 @@ public interface BootInstanceRepository extends JpaRepository<BootInstance, Long
             @Param("limit") int limit);
 
     /**
-     * 查询到期任务，并按 (tenant_id, architecture) 去重：每组只取最早到期的一条。
-     * 避免"同一账号+架构有大量重复任务时挤占 LIMIT 名额、饿死其它账号"的问题。
-     * （同组若 next_execution_time 完全相同出现并列，由调用方的内存去重再兜一层）
+     * 查询到期任务，并按 (tenant_id, task_type, target_instance_id, architecture) 去重：每组只取最早到期的一条。
+     * CREATE 任务按 (tenant_id, architecture) 单飞；RESIZE / START 任务按 (tenant_id, task_type, target_instance_id) 单飞，
+     * 互不挤占名额、互不阻塞。
      */
     @Query(value = "SELECT * FROM BOOT_INSTANCE b " +
             "WHERE b.status = 1 AND b.next_execution_time <= :currentTime " +
@@ -101,6 +101,8 @@ public interface BootInstanceRepository extends JpaRepository<BootInstance, Long
             "    SELECT MIN(b2.next_execution_time) FROM BOOT_INSTANCE b2 " +
             "    WHERE b2.status = 1 " +
             "      AND b2.tenant_id = b.tenant_id " +
+            "      AND COALESCE(b2.task_type, 'CREATE') = COALESCE(b.task_type, 'CREATE') " +
+            "      AND COALESCE(b2.target_instance_id, '') = COALESCE(b.target_instance_id, '') " +
             "      AND COALESCE(b2.architecture, '') = COALESCE(b.architecture, '') " +
             "      AND b2.next_execution_time <= :currentTime) " +
             "ORDER BY b.next_execution_time ASC " +
@@ -219,10 +221,15 @@ public interface BootInstanceRepository extends JpaRepository<BootInstance, Long
             "b1.data_gap," +
             "b1.fail_count," +
             "b1.notify_flag," +
-            "b1.operating_system_version " +
+            "b1.operating_system_version," +
+            "b1.task_type," +
+            "b1.target_instance_detail_id," +
+            "b1.target_instance_id," +
+            "b1.target_instance_name " +
             "FROM BOOT_INSTANCE b1 " +
             "INNER JOIN (" +
-            "    SELECT tenant_id, architecture, MIN(id) as min_id, " +
+            "    SELECT tenant_id, COALESCE(task_type, 'CREATE') as grp_task_type, " +
+            "           COALESCE(target_instance_id, '') as grp_target_id, architecture, MIN(id) as min_id, " +
             "           COUNT(*) as record_count, " +
             "           SUM(fail_count) as fail_count, " +
             "           SUM(add_count) as total_count, " +
@@ -230,16 +237,54 @@ public interface BootInstanceRepository extends JpaRepository<BootInstance, Long
             "           SUM(yesterday_attempt_count) as total_yesterday_attempt_count " +
             "    FROM BOOT_INSTANCE " +
             "    WHERE (:tenantId IS NULL OR tenant_id = :tenantId) " +
-            "    GROUP BY tenant_id, architecture" +
+            "    GROUP BY tenant_id, COALESCE(task_type, 'CREATE'), COALESCE(target_instance_id, ''), architecture" +
             ") b2 ON b1.id = b2.min_id " +
-            "ORDER BY b1.tenant_id, b1.architecture",
+            "ORDER BY b1.created_at DESC, b1.tenant_id, b1.architecture",
             countQuery = "SELECT COUNT(*) FROM (" +
-                    "SELECT tenant_id, architecture " +
+                    "SELECT tenant_id, COALESCE(task_type, 'CREATE'), COALESCE(target_instance_id, ''), architecture " +
                     "FROM BOOT_INSTANCE " +
                     "WHERE (:tenantId IS NULL OR tenant_id = :tenantId) " +
-                    "GROUP BY tenant_id, architecture) as grouped",
+                    "GROUP BY tenant_id, COALESCE(task_type, 'CREATE'), COALESCE(target_instance_id, ''), architecture) as grouped",
             nativeQuery = true)
     Page<BootInstance> findAllGroupedWithSumAddCount(@Param("tenantId") Long tenantId, Pageable pageable);
+
+    @Query("SELECT b FROM BootInstance b WHERE b.tenantId = :tenantId AND b.architecture = :architecture " +
+            "AND (b.taskType IS NULL OR b.taskType = '' OR b.taskType = 'CREATE') ORDER BY b.createdAt DESC")
+    List<BootInstance> findCreateTasksByTenantIdAndArchitecture(
+            @Param("tenantId") Long tenantId,
+            @Param("architecture") String architecture);
+
+    @Query("SELECT COUNT(b) FROM BootInstance b WHERE b.tenantId = :tenantId AND b.architecture = :architecture " +
+            "AND (b.taskType IS NULL OR b.taskType = '' OR b.taskType = 'CREATE') AND b.status = 1")
+    long countRunningCreateTasksByTenantIdAndArchitecture(
+            @Param("tenantId") Long tenantId,
+            @Param("architecture") String architecture);
+
+    @Query("SELECT b FROM BootInstance b WHERE b.taskType = :taskType AND b.targetInstanceId = :targetInstanceId " +
+            "AND b.status IN (0, 1) ORDER BY b.createdAt DESC")
+    List<BootInstance> findActiveByTaskTypeAndTargetInstanceId(
+            @Param("taskType") String taskType,
+            @Param("targetInstanceId") String targetInstanceId);
+
+    @Query("SELECT b FROM BootInstance b WHERE b.tenantId = :tenantId AND b.taskType = :taskType " +
+            "AND COALESCE(b.targetInstanceId, '') = COALESCE(:targetInstanceId, '') ORDER BY b.createdAt DESC")
+    List<BootInstance> findByTenantAndTaskTypeAndTargetOrderByCreatedAtDesc(
+            @Param("tenantId") Long tenantId,
+            @Param("taskType") String taskType,
+            @Param("targetInstanceId") String targetInstanceId);
+
+    @Query("SELECT COUNT(b) FROM BootInstance b WHERE b.tenantId = :tenantId AND b.taskType = :taskType " +
+            "AND b.targetInstanceId = :targetInstanceId AND b.status = 1")
+    long countRunningByTenantAndTaskTypeAndTarget(
+            @Param("tenantId") Long tenantId,
+            @Param("taskType") String taskType,
+            @Param("targetInstanceId") String targetInstanceId);
+
+    @Modifying
+    @Transactional
+    @Query("UPDATE BootInstance b SET b.addCount = b.addCount + 1, b.currentAttemptCount = b.currentAttemptCount + 1, " +
+            "b.updatedAt = CURRENT_TIMESTAMP WHERE b.id = :id")
+    void incrementAttemptCounters(@Param("id") Long id);
 
 
 
@@ -284,6 +329,11 @@ public interface BootInstanceRepository extends JpaRepository<BootInstance, Long
     @Transactional
     @Query("update BootInstance b set b.status = 2, b.updatedAt = CURRENT_TIMESTAMP where b.id = :id")
     void markStatusAsSuccess(@Param("id") Long id);
+
+    @Modifying
+    @Transactional
+    @Query("update BootInstance b set b.status = 2, b.successCount = 1, b.updatedAt = CURRENT_TIMESTAMP where b.id = :id")
+    void markPollingTaskSuccess(@Param("id") Long id);
 
     @Modifying
     @Transactional

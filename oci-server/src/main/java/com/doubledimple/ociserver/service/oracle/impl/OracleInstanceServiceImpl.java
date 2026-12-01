@@ -18,6 +18,7 @@ import com.doubledimple.ocicommon.utils.DateTimeUtils;
 import com.doubledimple.ociserver.config.annotations.UseSocksProxy;
 import com.doubledimple.ociserver.config.task.PingConnTimeTask;
 import com.doubledimple.ociserver.config.ProxyContext;
+import com.doubledimple.ociserver.config.TenantProxyBinder;
 import com.doubledimple.ociserver.pojo.domain.dto.User;
 import com.doubledimple.ociserver.pojo.enums.MessageEnum;
 import com.doubledimple.ociserver.pojo.request.IpVnicSwitchRequest;
@@ -631,7 +632,8 @@ public class OracleInstanceServiceImpl implements OracleInstanceService {
         Tenant tenant = tenantRepository.findById(tenantId).get();
         SimpleAuthenticationDetailsProvider provider = OciUtils.getProvider(tenant);
         String shape = instanceDetails.getShape();
-        try(ComputeClient computeClient = ComputeClient.builder().build(provider)) {
+        TenantProxyBinder.applyForTenant(tenant);
+        try(ComputeClient computeClient = ComputeClient.builder().clientConfigurator(ProxyContext.get()).build(provider)) {
             // 构建更新请求
             UpdateInstanceShapeConfigDetails build = UpdateInstanceShapeConfigDetails.builder()
                     .memoryInGBs(memory.floatValue())
@@ -656,6 +658,8 @@ public class OracleInstanceServiceImpl implements OracleInstanceService {
         }catch (Exception e){
             log.error("修改实例配置出现错误: {}",e.getMessage(),e);
             throw new RuntimeException("配置更新失败：" + e.getMessage(), e);
+        } finally {
+            TenantProxyBinder.clear();
         }
     }
 
@@ -1003,7 +1007,8 @@ public class OracleInstanceServiceImpl implements OracleInstanceService {
             if (byId.isPresent()){
                 Tenant tenant = byId.get();
                 SimpleAuthenticationDetailsProvider provider = OciUtils.getProvider(tenant);
-                try(ComputeClient computeClient = ComputeClient.builder().build(provider)) {
+                TenantProxyBinder.applyForTenant(tenant);
+                try(ComputeClient computeClient = ComputeClient.builder().clientConfigurator(ProxyContext.get()).build(provider)) {
                         if (instanceDetails.getState().equalsIgnoreCase(Stopped.getValue())){
                             computeClient.instanceAction(
                                     InstanceActionRequest.builder()
@@ -1014,7 +1019,10 @@ public class OracleInstanceServiceImpl implements OracleInstanceService {
                             oracleInstanceDetailRepository.saveAndFlush(instanceDetails);
                         }
                 }catch (Exception e){
-                    log.error("停止实例失败,原因为:{}",e.getMessage(), e);
+                    log.error("启动实例失败,原因为:{}",e.getMessage(), e);
+                    throw new RuntimeException(e.getMessage(), e);
+                } finally {
+                    TenantProxyBinder.clear();
                 }
             }
         }

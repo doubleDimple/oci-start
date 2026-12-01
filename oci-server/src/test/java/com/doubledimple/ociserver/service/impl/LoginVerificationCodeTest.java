@@ -151,10 +151,32 @@ class LoginVerificationCodeTest {
     void anUnknownUserStillRegistersTheExistingSecurityFailureAndSendsNothing() {
         when(users.findByUsername(USER)).thenReturn(Optional.empty());
 
-        assertThrows(IllegalStateException.class, () -> service.sendVerificationCodeForLogin(USER, request));
+        assertThrows(VerifyServiceImpl.UnknownLoginUserException.class, () -> service.sendVerificationCodeForLogin(USER, request));
 
         verify(guard).failed(IP, USER, true);
+        verify(globalGuard).recordCredentialFailure();
         verifyNoInteractions(messages);
+    }
+
+    @Test
+    void unknownUsernameReturnsUniform200AndCooldownBlocksRapidReplay() throws Exception {
+        when(users.findByUsername("no-such-user")).thenReturn(Optional.empty());
+        ApiController controller = new ApiController();
+        ReflectionTestUtils.setField(controller, "verifyService", service);
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(controller).build();
+
+        // Unknown username returns 200 OK (indistinguishable from valid username)
+        mvc.perform(post("/api/send-verification-code").contentType("application/json")
+                        .content("{\"username\":\"no-such-user\"}"))
+                .andExpect(status().isOk());
+        verify(guard).failed(anyString(), eq("no-such-user"), eq(true));
+        verify(globalGuard).recordCredentialFailure();
+        verifyNoInteractions(messages);
+
+        // Immediate retry from the same IP is rate-limited with 429
+        mvc.perform(post("/api/send-verification-code").contentType("application/json")
+                        .content("{\"username\":\"" + USER + "\"}"))
+                .andExpect(status().isTooManyRequests());
     }
 
     @Test

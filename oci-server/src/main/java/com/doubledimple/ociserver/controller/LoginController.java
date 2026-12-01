@@ -276,7 +276,7 @@ public class LoginController {
                 sessionAttempted[0] = true;
                 StpUtil.login(user.getUsername(), rememberMe);
             }, () -> { if (sessionAttempted[0]) StpUtil.logout(); }));
-            log.info("用户 [{}] 登录成功，rememberMe={}", username, rememberMe);
+            log.info("用户 [{}] 登录成功，rememberMe={}", loginUserService.resolveLogDisplayName(user), rememberMe);
 
             // 登录成功后清除 RSA 密钥与租户门禁会话标记，防止重复使用
             HttpSession session = request.getSession(false);
@@ -310,7 +310,7 @@ public class LoginController {
         } catch (IpBannedException e) {
             throw e;
         } catch (Exception e) {
-            log.warn("用户 [{}] 登录失败，异常类型：{}", username, e.getClass().getSimpleName());
+            log.warn("登录失败，异常类型：{}", e.getClass().getSimpleName());
             redirectError(response, request, isAjax, mobile, e.getMessage());
         }
     }

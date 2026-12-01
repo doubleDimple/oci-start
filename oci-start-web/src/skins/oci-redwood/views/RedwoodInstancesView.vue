@@ -60,6 +60,7 @@ const colWrapRef = ref<HTMLElement | null>(null)
 // Dialogs
 const selectedRow = ref<InstanceRow | null>(null)
 const operation = ref<Operation | ''>('')
+const operationDefaultPolling = ref(false)
 const networkAction = ref<'ip' | 'ipv6' | ''>('')
 const reinstallOpen = ref(false)
 const exportOpen = ref(false)
@@ -273,7 +274,22 @@ function openSsh(row: InstanceRow) {
 function openTerminate(row: InstanceRow) {
   if (!allowsInstanceAction(row.permissionContext, 'terminate')) return
   selectedRow.value = row
+  operationDefaultPolling.value = false
   operation.value = 'terminate'
+}
+
+function openQuickStart(row: InstanceRow, defaultPolling = false) {
+  if (!allowsInstanceAction(row.permissionContext, 'start')) return
+  selectedRow.value = row
+  operationDefaultPolling.value = defaultPolling
+  operation.value = 'start'
+}
+
+function openQuickConfig(row: InstanceRow) {
+  if (!allowsInstanceAction(row.permissionContext, 'config')) return
+  selectedRow.value = row
+  operationDefaultPolling.value = false
+  operation.value = 'config'
 }
 
 function openCreateBoot() {
@@ -289,6 +305,7 @@ function openExport() {
 
 function closeDialogs() {
   operation.value = ''
+  operationDefaultPolling.value = false
   networkAction.value = ''
   reinstallOpen.value = false
   exportOpen.value = false
@@ -580,6 +597,24 @@ onBeforeUnmount(() => {
                   {{ t('redwood.instances.detail') }}
                 </button>
                 <button
+                  v-if="stateCode(row) === 'STOPPED' && allowsInstanceAction(row.permissionContext, 'start')"
+                  type="button"
+                  class="rw-btn rw-btn-sm"
+                  title="立即启动或加入后台轮询启动"
+                  @click="openQuickStart(row)"
+                >
+                  {{ t('instances.start') }}
+                </button>
+                <button
+                  v-if="allowsInstanceAction(row.permissionContext, 'config') && stateCode(row) !== 'TERMINATED' && stateCode(row) !== 'TERMINATING'"
+                  type="button"
+                  class="rw-btn rw-btn-sm"
+                  title="调整 CPU/内存或后台轮询扩容"
+                  @click="openQuickConfig(row)"
+                >
+                  调配
+                </button>
+                <button
                   v-if="allowsInstanceAction(row.permissionContext, 'ssh')"
                   type="button"
                   class="rw-btn rw-btn-sm"
@@ -625,9 +660,10 @@ onBeforeUnmount(() => {
     <!-- Reuse Real Existing Instance Dialogs -->
     <InstanceOperationDialog
       v-if="selectedRow && operation"
-      :key="`${selectedRow.id}-${operation}`"
+      :key="`${selectedRow.id}-${operation}-${operationDefaultPolling}`"
       :row="selectedRow"
       :action="operation"
+      :default-polling="operationDefaultPolling"
       @close="closeDialogs"
       @changed="loadRows"
     />

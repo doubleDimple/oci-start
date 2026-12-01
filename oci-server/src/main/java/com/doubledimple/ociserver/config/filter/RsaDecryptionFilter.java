@@ -75,8 +75,10 @@ public class RsaDecryptionFilter extends OncePerRequestFilter {
                         return;
                     }
                 } catch (Exception e) {
-                    log.warn("【降级登录告警】解密失败，回退至明文验证,请尽快升级到最新版本。IP: {}, User-Agent: {}, 异常类型: {}",
-                            getClientIpAddress(request), request.getHeader("User-Agent"), e.getClass().getSimpleName());
+                    log.warn("【登录拒绝】RSA 密码解密失败，拒绝明文降级。IP: {}, 异常类型: {}",
+                            getClientIpAddress(request), e.getClass().getSimpleName());
+                    rejectEncryptionFailure(request, response);
+                    return;
                 }
             } else {
                 if (encryptedPassword != null) {
@@ -86,6 +88,20 @@ public class RsaDecryptionFilter extends OncePerRequestFilter {
             }
         }
         filterChain.doFilter(request, response);
+    }
+
+    private void rejectEncryptionFailure(HttpServletRequest request, HttpServletResponse response) throws IOException {
+        String accept = request.getHeader("Accept");
+        if ("XMLHttpRequest".equals(request.getHeader("X-Requested-With"))
+                || (accept != null && accept.contains("application/json"))) {
+            response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
+            response.setContentType("application/json;charset=utf-8");
+            response.setHeader("Cache-Control", "no-store");
+            response.getWriter().write("{\"success\":false,\"code\":\"RSA_DECRYPT_FAILED\",\"message\":\"密码加密校验失败，请刷新页面后重试\"}");
+        } else {
+            boolean mobile = com.doubledimple.ociserver.utils.DesktopUtils.isMobileRequest(request);
+            response.sendRedirect((mobile ? "/m/login" : "/login") + "?error=true");
+        }
     }
 
     /**

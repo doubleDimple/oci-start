@@ -1,7 +1,8 @@
 import { computed, onBeforeUnmount, readonly, ref, shallowRef } from 'vue'
 import { checkSession } from '@/utils/session'
 import {
-  ConsoleApiError, getConsoleControlUrl, getVncUrl, isConsoleInstanceId,
+  ConsoleApiError, getAuthenticatedVncUrl, getConsoleControlUrl, getVncUrl,
+  isAuthenticatedVncPath, isConsoleInstanceId,
   type ConsoleMetadata,
 } from '@/api/console'
 
@@ -199,6 +200,12 @@ export function useConsoleSession() {
     command.value = event.command
     if (typeof event.message === 'string' && event.message) appendOutput(event.message + '\r\n')
     clearDeadline()
+    if (isAuthenticatedVncPath(event.vncPath)) {
+      state.value = 'connecting'
+      vncUrl.value = getAuthenticatedVncUrl(event.vncPath)
+      setDeadline(VNC_TIMEOUT, 'vncTimeout')
+      return
+    }
     if (event.websockifyPort == null) {
       // Existing server fallback also emits vnc_ready when websockify fails.
       // A manual command is useful, but it does not establish a browser display.

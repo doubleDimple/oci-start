@@ -17,6 +17,10 @@ public interface BootInstanceService {
 
     void saveBootInstance(BootInstance bootInstance);
 
+    BootInstance createResizeTask(Long instanceDetailId, Integer ocpu, Integer memory, Integer loopTime, String dayGap, String remark);
+
+    BootInstance createStartTask(Long instanceDetailId, Integer loopTime, String dayGap, String remark);
+
     Map<String, Object> getBootVolumeQuota(String tenantId);
 
     List<BootInstance> getAllTenants(long tenantId);

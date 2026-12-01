@@ -67,6 +67,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -155,6 +156,7 @@ public class RescueWebSocketHandler extends TextWebSocketHandler {
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     private final Map<String, Future<?>> sessionTasks = new ConcurrentHashMap<>();
+    private final Map<String, ScheduledFuture<?>> heartbeatTasks = new ConcurrentHashMap<>();
 
     // 新增线程池，用于处理救援任务
     private final ExecutorService executorService = Executors.newCachedThreadPool();
@@ -176,21 +178,38 @@ public class RescueWebSocketHandler extends TextWebSocketHandler {
         if (sessionGuard != null && !sessionGuard.registerAndVerify(session)) {
             return;
         }
-        // 添加心跳检测
-        heartbeatExecutor.scheduleAtFixedRate(() -> {
+        String sessionId = session.getId();
+        // 添加心跳检测（记录任务句柄，断连时取消避免泄漏）
+        ScheduledFuture<?> task = heartbeatExecutor.scheduleAtFixedRate(() -> {
             try {
                 if (sessionGuard != null && !sessionGuard.verifyActive(session)) {
+                    cancelHeartbeat(sessionId);
                     return;
                 }
                 if (session.isOpen()) {
                     Map<String, Object> heartbeat = new HashMap<>();
                     heartbeat.put("type", "heartbeat");
-                    session.sendMessage(new TextMessage(objectMapper.writeValueAsString(heartbeat)));
+                    synchronized (messageLock) {
+                        if (session.isOpen()) {
+                            session.sendMessage(new TextMessage(objectMapper.writeValueAsString(heartbeat)));
+                        }
+                    }
+                } else {
+                    cancelHeartbeat(sessionId);
                 }
             } catch (IOException e) {
                 log.error("发送心跳失败", e);
+                cancelHeartbeat(sessionId);
             }
         }, 0, 30, TimeUnit.SECONDS);
+        heartbeatTasks.put(sessionId, task);
+    }
+
+    private void cancelHeartbeat(String sessionId) {
+        ScheduledFuture<?> task = heartbeatTasks.remove(sessionId);
+        if (task != null && !task.isCancelled()) {
+            task.cancel(false);
+        }
     }
 
     @Override
@@ -1053,6 +1072,9 @@ public class RescueWebSocketHandler extends TextWebSocketHandler {
      * 消息格式更专业，包含时间戳、操作类型和详细信息
      */
     private void sendMessage(WebSocketSession session, String message) {
+        if (sessionGuard != null && !sessionGuard.verifyActive(session)) {
+            return;
+        }
         synchronized (messageLock) {
             try {
                 if (!session.isOpen()) {
@@ -1138,6 +1160,7 @@ public class RescueWebSocketHandler extends TextWebSocketHandler {
             sessionGuard.unregister(session);
         }
         String sessionId = session.getId();
+        cancelHeartbeat(sessionId);
         // 中断救援线程
         Future<?> future = sessionTasks.remove(sessionId);
         if (future != null && !future.isDone()) {

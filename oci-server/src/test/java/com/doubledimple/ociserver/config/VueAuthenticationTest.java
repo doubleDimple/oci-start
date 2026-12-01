@@ -7,7 +7,10 @@ import com.doubledimple.ociserver.config.filter.RsaDecryptionFilter;
 import com.doubledimple.ociserver.controller.LoginController;
 import com.doubledimple.ociserver.service.VerifyService;
 import com.doubledimple.ociserver.service.impl.system.SystemConfigService;
+import com.doubledimple.ociserver.service.login.GlobalLoginGuard;
+import com.doubledimple.ociserver.service.login.GlobalLoginGuardTestSupport;
 import com.doubledimple.ociserver.service.login.LoginFailureGuard;
+import com.doubledimple.ociserver.service.login.LoginTenancyGateService;
 import com.doubledimple.ociserver.service.login.LoginUserService;
 import com.doubledimple.ociserver.service.mfa.OTPService;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -56,6 +59,13 @@ class VueAuthenticationTest {
         when(failureGuard.assertAllowed(any())).thenAnswer(invocation ->
                 IpUtils.getClientIpAddress(invocation.getArgument(0)));
         ReflectionTestUtils.setField(controller, "loginFailureGuard", failureGuard);
+        GlobalLoginGuard globalGuard = mock(GlobalLoginGuard.class);
+        when(globalGuard.status()).thenReturn(GlobalLoginGuardTestSupport.status(false));
+        ReflectionTestUtils.setField(controller, "globalLoginGuard", globalGuard);
+        LoginTenancyGateService tenancyGate = mock(LoginTenancyGateService.class);
+        when(tenancyGate.isGateEnabled()).thenReturn(false);
+        when(tenancyGate.isSessionVerified(any())).thenReturn(true);
+        ReflectionTestUtils.setField(controller, "loginTenancyGateService", tenancyGate);
         ReflectionTestUtils.setField(controller, "verifyService", verification);
         ReflectionTestUtils.setField(controller, "otpService", otp);
         ReflectionTestUtils.setField(controller, "objectMapper", json);

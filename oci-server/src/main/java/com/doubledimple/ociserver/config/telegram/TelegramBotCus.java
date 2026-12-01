@@ -319,8 +319,10 @@ public class TelegramBotCus extends TelegramLongPollingBot implements Initializi
         try {
             TelegramUserService telegramUserService = getTelegramUserService();
 
-            //也要检查用户权限
-            if (!telegramUserService.checkUser(user.getId())){
+            // 仅允许与后台绑定 chatId 一致的私聊非机器人管理员
+            boolean isPrivateChat = message.getChat() != null && "private".equals(message.getChat().getType());
+            if (!isPrivateChat || user == null || Boolean.TRUE.equals(user.getIsBot())
+                    || !telegramUserService.checkUser(user.getId(), chatId)) {
                 sendTextMessage(chatId, "🚫 抱歉，您没有权限使用此机器人。");
                 return;
             }
@@ -480,8 +482,10 @@ public class TelegramBotCus extends TelegramLongPollingBot implements Initializi
                 return;
             }
 
-            // 检查用户权限
-            if (!telegramUserService.isUserAuthorized(user.getId())) {
+            // 检查用户权限（必须与当前绑定 chatId 一致且已授权）
+            if (user == null || Boolean.TRUE.equals(user.getIsBot())
+                    || !telegramUserService.isConfiguredOwner(user.getId(), chatId)
+                    || !telegramUserService.isUserAuthorized(user.getId())) {
                 sendTextMessage(chatId, "🚫 抱歉，您没有权限使用此机器人。");
                 return;
             }
@@ -803,6 +807,10 @@ public class TelegramBotCus extends TelegramLongPollingBot implements Initializi
      */
     private void handleStartCommand(Long chatId, User user, TelegramUserService telegramUserService) {
         try {
+            if (user == null || !telegramUserService.isConfiguredOwner(user.getId(), chatId)) {
+                sendTextMessage(chatId, "🚫 抱歉，您没有权限激活此机器人。");
+                return;
+            }
             TelegramUser telegramUserUpdate = new TelegramUser();
             telegramUserUpdate.setUserId(user.getId());
             telegramUserUpdate.setUsername(user.getUserName());

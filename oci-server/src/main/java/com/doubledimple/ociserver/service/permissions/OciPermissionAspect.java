@@ -39,6 +39,8 @@ public class OciPermissionAspect {
         rule("OracleInstanceServiceImpl", "sendCode", "instance", 0, "", "INSTANCE_DELETE");
         rule("OracleInstanceServiceImpl", "startInstance,stopInstanceByInstanceId", "instance", 0, "", "INSTANCE_POWER");
         rule("OracleInstanceServiceImpl", "updateInstanceConfig,updateInstanceName", "instance", 0, "", "INSTANCE_UPDATE");
+        rule("BootInstanceServiceImpl", "createResizeTask", "instance", 0, "", "INSTANCE_UPDATE");
+        rule("BootInstanceServiceImpl", "createStartTask", "instance", 0, "", "INSTANCE_POWER");
         rule("OracleInstanceServiceImpl", "handleShrink,handleExpansion", "instance", 0, "", "VOLUME_MANAGE");
         rule("OracleInstanceServiceImpl", "enableOrRefreshIpv6,changePublicIp,changePublicIp2", "instance", 0, "", "NETWORK_MANAGE");
         // This historical DTO calls the local InstanceDetails ID "tenantId".
@@ -91,6 +93,8 @@ public class OciPermissionAspect {
         rule("OciLimitsIncreaseService", "createRequest,cancelRequest", "tenant", 0, "", "REGION_SUBSCRIBE");
         rule("OciRunCommandService", "listExecutions,getExecution", "instance", 0, "", "BASIC_READ");
         rule("OciRunCommandService", "createCommand,cancelCommand", "instance", 0, "", "INSTANCE_REINSTALL");
+        rule("OciInstanceAgentService", "getAgentConfig", "instance", 0, "", "BASIC_READ");
+        rule("OciInstanceAgentService", "updateMonitoring,updateAgentConfig", "instance", 0, "", "INSTANCE_UPDATE");
         rule("CloudBusinessServiceImpl", "queryDailyCost", "tenant", 0, "tenantId", "COST_READ");
         rule("OciBillingService", "getPaymentsAndInvoices,listInvoiceLines,downloadInvoicePdf,getMyCredits", "tenant", 0, "", "COST_READ");
         rule("OciAnnouncementService", "listAnnouncements,getAnnouncementDetail,acknowledgeAnnouncement", "tenant", 0, "", "BASIC_READ");

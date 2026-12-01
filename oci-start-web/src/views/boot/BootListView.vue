@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { bootTaskError, getBootTasks, isBootTaskId, type BootTaskAction, type BootTaskError, type BootTaskGroup } from '@/api/bootTasks'
+import { bootTaskError, bootTaskGroupKey, getBootTasks, isBootTaskId, type BootTaskAction, type BootTaskError, type BootTaskGroup } from '@/api/bootTasks'
 import { getInstanceParent, getInstanceRegions, getInstanceTenants, type InstanceTenant } from '@/api/instances'
 import GhostBtn from '@/components/GhostBtn.vue'
 import PrimaryBtn from '@/components/PrimaryBtn.vue'
@@ -72,7 +72,7 @@ let pageScopeInitialized = false
 
 function number(value: string | number) { return new Intl.NumberFormat(locale.value === 'zh' ? 'zh-CN' : 'en-US').format(typeof value === 'string' ? BigInt(value) : value) }
 function label(value: string) { return value === '未设置' || !value ? t('bootTasks.unset') : value === '未知' ? t('bootTasks.unknown') : value }
-function rowKey(row: BootTaskGroup) { return `${row.tenantId}:${row.architecture}` }
+function rowKey(row: BootTaskGroup) { return bootTaskGroupKey(row) }
 function isNameVisible(row: BootTaskGroup) { return showNames.value || visibleNames.value.has(rowKey(row)) }
 function maskedName(row: BootTaskGroup) {
   const value = label(row.tenancyName || row.defName)

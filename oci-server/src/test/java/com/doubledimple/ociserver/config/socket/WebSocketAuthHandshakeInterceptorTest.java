@@ -8,6 +8,7 @@ import com.doubledimple.ociserver.config.socker.LogWebSocketHandler;
 import com.doubledimple.ociserver.config.socker.MonitorWebSocketHandler;
 import com.doubledimple.ociserver.config.socker.RescueWebSocketHandler;
 import com.doubledimple.ociserver.config.socker.SshWebSocketHandler;
+import com.doubledimple.ociserver.config.socker.VncProxyWebSocketHandler;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.server.ServletServerHttpRequest;
 import org.springframework.http.server.ServletServerHttpResponse;
@@ -145,6 +146,7 @@ class WebSocketAuthHandshakeInterceptorTest {
                 new ConsoleWebSocketConfig(mock(ConsoleWebSocketHandler.class), interceptor),
                 new RescueWebSocketConfig(mock(RescueWebSocketHandler.class), interceptor),
                 new AiChatWebSocketConfig(mock(AiChatWebSocketHandler.class), interceptor),
+                new VncProxyWebSocketConfig(mock(VncProxyWebSocketHandler.class), interceptor),
                 monitorConfig
         );
 
@@ -234,5 +236,40 @@ class WebSocketAuthHandshakeInterceptorTest {
         assertFalse(guard.verifyActive(expiring));
         verify(expiring).close(any(CloseStatus.class));
         assertEquals(0, guard.getTrackedSessionCount());
+
+        // 5. Managed SSE streams also terminate immediately upon Sa-Token logout
+        tokenAlive[0] = true;
+        final boolean[] streamClosed = {false};
+        assertTrue(guard.registerManagedStream("sse-1", "mouboss", "tok-live", () -> streamClosed[0] = true));
+        assertEquals(1, guard.getTrackedStreamCount());
+        guard.doLogout("login", "mouboss", "tok-live");
+        assertTrue(streamClosed[0]);
+        assertEquals(0, guard.getTrackedStreamCount());
+    }
+
+    @Test
+    void vncProxyRejectsCrossAccountAndUnknownRoutesAndRevokesOnConsoleClose() throws Exception {
+        WebSocketSessionGuard guard = new WebSocketSessionGuard((login, token) -> true);
+        VncProxyWebSocketHandler handler = new VncProxyWebSocketHandler();
+        ReflectionTestUtils.setField(handler, "sessionGuard", guard);
+
+        String vncPath = handler.registerRoute("console-1", "owner-user", 5900);
+        assertTrue(vncPath.startsWith("/ws/vnc/"));
+
+        // Different authenticated user cannot attach to owner's VNC route
+        WebSocketSession intruder = mock(WebSocketSession.class);
+        Map<String, Object> intruderAttrs = new HashMap<>();
+        intruderAttrs.put(WebSocketAuthHandshakeInterceptor.ATTR_LOGIN_ID, "other-user");
+        intruderAttrs.put(WebSocketAuthHandshakeInterceptor.ATTR_TOKEN_VALUE, "tok-other");
+        when(intruder.getId()).thenReturn("ws-intruder");
+        when(intruder.isOpen()).thenReturn(true);
+        when(intruder.getAttributes()).thenReturn(intruderAttrs);
+        when(intruder.getUri()).thenReturn(java.net.URI.create("wss://panel.example.com" + vncPath));
+
+        handler.afterConnectionEstablished(intruder);
+        verify(intruder).close(WebSocketSessionGuard.UNAUTHORIZED_CLOSE);
+
+        handler.revokeRoutesForConsoleSession("console-1");
+        assertEquals(0, (int) ReflectionTestUtils.invokeMethod(handler, "getRouteCount"));
     }
 }

@@ -15,6 +15,7 @@ import com.doubledimple.dao.repository.OciComputerInfoRepository;
 import com.doubledimple.dao.repository.OracleInstanceDetailRepository;
 import com.doubledimple.dao.repository.RegisterDetailRepository;
 import com.doubledimple.dao.repository.TenantRepository;
+import com.doubledimple.ocicommon.enums.BootTaskTypeEnum;
 import com.doubledimple.ocicommon.enums.RegionEnum;
 import com.doubledimple.ociserver.config.task.CreateInstanceTaskV2;
 import com.doubledimple.ociserver.pojo.domain.dto.User;
@@ -75,6 +76,8 @@ import static java.lang.System.*;
 public class BootInstanceServiceImpl implements BootInstanceService {
 
     public static final int scanInterval = 10;
+    public static final int DEFAULT_POLLING_LOOP_TIME = 30;
+    public static final int MIN_POLLING_LOOP_TIME = 15;
     public static final int MIN_BOOT_VOLUME_GB = 47;
     public static final int MAX_BOOT_VOLUME_GB = 32768;
     public static final int FREE_TIER_BOOT_VOLUME_LIMIT_GB = 200;
@@ -165,6 +168,7 @@ public class BootInstanceServiceImpl implements BootInstanceService {
             bootInstanceAdd.setCreatedAt(now);
             bootInstanceAdd.setUpdatedAt(now);
             bootInstanceAdd.setStatus(1);
+            bootInstanceAdd.setTaskType(BootTaskTypeEnum.CREATE.getCode());
             bootInstanceAdd.setLastResetDate(LocalDate.now());
 
             bootInstances.add(bootInstanceAdd);
@@ -187,6 +191,196 @@ public class BootInstanceServiceImpl implements BootInstanceService {
                         .sendMessageTemplate(String.format(MESSAGE_CONFIG_SUCCESS_TEMPLATE,tenant.getUserName(),RegionEnum.getRegionCode( tenant.getRegion()))),executor);
     }
 
+    @Transactional
+    @Override
+    public BootInstance createResizeTask(Long instanceDetailId, Integer ocpu, Integer memory, Integer loopTime, String dayGap, String remark) {
+        if (instanceDetailId == null) {
+            throw new IllegalArgumentException("目标实例 ID 不能为空");
+        }
+        if (ocpu == null || ocpu < 1 || ocpu > 64) {
+            throw new IllegalArgumentException("目标 CPU 核心数必须在 1-64 之间");
+        }
+        if (memory == null || memory < 1 || memory > 512) {
+            throw new IllegalArgumentException("目标内存大小必须在 1-512 GB 之间");
+        }
+        InstanceDetails instanceDetails = oracleInstanceDetailRepository.findById(instanceDetailId)
+                .orElseThrow(() -> new IllegalArgumentException("目标实例不存在"));
+        validateTargetInstanceForPolling(instanceDetails);
+
+        Tenant tenant = tenantRepository.findById(instanceDetails.getTenantId())
+                .orElseThrow(() -> new IllegalArgumentException("租户不存在"));
+        OciPermissions.require(tenant, BootTaskTypeEnum.RESIZE.getRequiredPermission());
+
+        int effectiveLoopTime = normalizePollingLoopTime(loopTime);
+        String effectiveDayGap = StringUtils.isNotBlank(dayGap) ? dayGap.trim() : "0-23";
+        LocalDateTime now = LocalDateTime.now();
+
+        List<BootInstance> existing = bootInstanceRepository.findActiveByTaskTypeAndTargetInstanceId(
+                BootTaskTypeEnum.RESIZE.getCode(), instanceDetails.getInstanceId());
+        BootInstance task;
+        if (!CollectionUtils.isEmpty(existing)) {
+            task = existing.get(0);
+            task.setOcpu(ocpu);
+            task.setMemory(memory);
+            task.setLoopTime(effectiveLoopTime);
+            task.setDayGap(effectiveDayGap);
+            task.setTargetInstanceDetailId(instanceDetails.getId());
+            task.setTargetInstanceName(instanceDetails.getDisplayName());
+            task.setPublicIp(instanceDetails.getPublicIps());
+            if (StringUtils.isNotBlank(remark)) {
+                task.setRemark(remark.trim());
+            }
+            task.setStatus(1);
+            task.setNextExecutionTime(new Timestamp(System.currentTimeMillis() + 2000L));
+            task.setUpdatedAt(now);
+        } else {
+            task = buildBasePollingTask(instanceDetails, BootTaskTypeEnum.RESIZE, effectiveLoopTime, effectiveDayGap, now);
+            task.setOcpu(ocpu);
+            task.setMemory(memory);
+            task.setRemark(StringUtils.isNotBlank(remark)
+                    ? remark.trim()
+                    : ("扩容目标: " + ocpu + "C / " + memory + "G"));
+        }
+        BootInstance saved = bootInstanceRepository.saveAndFlush(task);
+
+        String displayName = StringUtils.defaultIfBlank(instanceDetails.getDisplayName(), instanceDetails.getInstanceId());
+        CompletableFuture.runAsync(() -> {
+            try {
+                String msg = String.format(
+                        "🚀 [已创建实例扩容轮询任务]\n账号: %s\n区域: %s\n实例: %s\n目标规格: %dC / %dG\n轮询间隔: %d秒",
+                        StringUtils.defaultIfBlank(tenant.getUserName(), tenant.getTenancyName()),
+                        RegionEnum.getCodeByName(tenant.getRegion()),
+                        displayName,
+                        ocpu,
+                        memory,
+                        effectiveLoopTime);
+                messageFactory.getType(MessageEnum.TELEGRAM).sendMessageTemplate(msg);
+            } catch (Exception ignored) {
+                // ignore notification failure
+            }
+        }, executor);
+
+        return saved;
+    }
+
+    @Transactional
+    @Override
+    public BootInstance createStartTask(Long instanceDetailId, Integer loopTime, String dayGap, String remark) {
+        if (instanceDetailId == null) {
+            throw new IllegalArgumentException("目标实例 ID 不能为空");
+        }
+        InstanceDetails instanceDetails = oracleInstanceDetailRepository.findById(instanceDetailId)
+                .orElseThrow(() -> new IllegalArgumentException("目标实例不存在"));
+        validateTargetInstanceForPolling(instanceDetails);
+
+        Tenant tenant = tenantRepository.findById(instanceDetails.getTenantId())
+                .orElseThrow(() -> new IllegalArgumentException("租户不存在"));
+        OciPermissions.require(tenant, BootTaskTypeEnum.START.getRequiredPermission());
+
+        int effectiveLoopTime = normalizePollingLoopTime(loopTime);
+        String effectiveDayGap = StringUtils.isNotBlank(dayGap) ? dayGap.trim() : "0-23";
+        LocalDateTime now = LocalDateTime.now();
+
+        List<BootInstance> existing = bootInstanceRepository.findActiveByTaskTypeAndTargetInstanceId(
+                BootTaskTypeEnum.START.getCode(), instanceDetails.getInstanceId());
+        BootInstance task;
+        if (!CollectionUtils.isEmpty(existing)) {
+            task = existing.get(0);
+            task.setLoopTime(effectiveLoopTime);
+            task.setDayGap(effectiveDayGap);
+            task.setTargetInstanceDetailId(instanceDetails.getId());
+            task.setTargetInstanceName(instanceDetails.getDisplayName());
+            task.setPublicIp(instanceDetails.getPublicIps());
+            if (StringUtils.isNotBlank(remark)) {
+                task.setRemark(remark.trim());
+            }
+            task.setStatus(1);
+            task.setNextExecutionTime(new Timestamp(System.currentTimeMillis() + 2000L));
+            task.setUpdatedAt(now);
+        } else {
+            task = buildBasePollingTask(instanceDetails, BootTaskTypeEnum.START, effectiveLoopTime, effectiveDayGap, now);
+            task.setRemark(StringUtils.isNotBlank(remark) ? remark.trim() : "已停机实例轮询启动");
+        }
+        BootInstance saved = bootInstanceRepository.saveAndFlush(task);
+
+        String displayName = StringUtils.defaultIfBlank(instanceDetails.getDisplayName(), instanceDetails.getInstanceId());
+        CompletableFuture.runAsync(() -> {
+            try {
+                String msg = String.format(
+                        "🚀 [已创建停机实例启动轮询任务]\n账号: %s\n区域: %s\n实例: %s\n轮询间隔: %d秒",
+                        StringUtils.defaultIfBlank(tenant.getUserName(), tenant.getTenancyName()),
+                        RegionEnum.getCodeByName(tenant.getRegion()),
+                        displayName,
+                        effectiveLoopTime);
+                messageFactory.getType(MessageEnum.TELEGRAM).sendMessageTemplate(msg);
+            } catch (Exception ignored) {
+                // ignore notification failure
+            }
+        }, executor);
+
+        return saved;
+    }
+
+    private void validateTargetInstanceForPolling(InstanceDetails instanceDetails) {
+        if (StringUtils.isBlank(instanceDetails.getInstanceId())) {
+            throw new IllegalArgumentException("目标实例缺少 OCID，请先同步实例列表");
+        }
+        String state = instanceDetails.getState() != null ? instanceDetails.getState().trim().toUpperCase(Locale.ROOT) : "";
+        if ("TERMINATED".equals(state) || "TERMINATING".equals(state)) {
+            throw new IllegalArgumentException("目标实例已终止，无法创建轮询任务");
+        }
+    }
+
+    private int normalizePollingLoopTime(Integer loopTime) {
+        if (loopTime == null || loopTime <= 0) {
+            return DEFAULT_POLLING_LOOP_TIME;
+        }
+        return Math.max(MIN_POLLING_LOOP_TIME, loopTime);
+    }
+
+    private BootInstance buildBasePollingTask(
+            InstanceDetails instanceDetails,
+            BootTaskTypeEnum taskType,
+            int loopTime,
+            String dayGap,
+            LocalDateTime now) {
+        BootInstance task = new BootInstance();
+        task.setBootId(currentTimeMillis() + IdUtil.randomUUID());
+        task.setTenantId(instanceDetails.getTenantId());
+        task.setTaskType(taskType.getCode());
+        task.setTargetInstanceDetailId(instanceDetails.getId());
+        task.setTargetInstanceId(instanceDetails.getInstanceId());
+        task.setTargetInstanceName(instanceDetails.getDisplayName());
+        task.setArchitecture(resolveInstanceArchitecture(instanceDetails));
+        task.setOcpu(instanceDetails.getOcpus() != null && instanceDetails.getOcpus() > 0 ? instanceDetails.getOcpus() : 1);
+        task.setMemory(instanceDetails.getMemoryInGBs() != null && instanceDetails.getMemoryInGBs() > 0 ? instanceDetails.getMemoryInGBs() : 1);
+        task.setDisk(instanceDetails.getBootVolumeSizeInGBs() != null && instanceDetails.getBootVolumeSizeInGBs() > 0
+                ? instanceDetails.getBootVolumeSizeInGBs().intValue() : 50);
+        task.setLoopTime(loopTime);
+        task.setInstanceCount(1);
+        task.setStatus(1);
+        task.setRootPassword("");
+        task.setPublicIp(instanceDetails.getPublicIps());
+        task.setCloudType(1);
+        task.setDayGap(dayGap);
+        task.setNextExecutionTime(new Timestamp(System.currentTimeMillis() + 2000L));
+        task.setCreatedAt(now);
+        task.setUpdatedAt(now);
+        task.setLastResetDate(LocalDate.now());
+        return task;
+    }
+
+    private String resolveInstanceArchitecture(InstanceDetails instanceDetails) {
+        if (StringUtils.isNotBlank(instanceDetails.getArchitecture())) {
+            return instanceDetails.getArchitecture().trim();
+        }
+        String shape = StringUtils.defaultString(instanceDetails.getShape()).toUpperCase(Locale.ROOT);
+        if (shape.contains(".A1.") || shape.contains(".A2.") || shape.contains("ARM")) {
+            return "ARM";
+        }
+        return "AMD";
+    }
+
     @Override
     public List<BootInstance> getAllTenants(long tenantId) {
         return bootInstanceRepository.queryBootInstanceByTenantId(tenantId);
@@ -196,21 +390,36 @@ public class BootInstanceServiceImpl implements BootInstanceService {
     @Override
     public void startInstance(BootInstance bootInstance) {
         BootInstance stored = bootInstanceRepository.findById(bootInstance.getId())
-                .orElseThrow(() -> new IllegalArgumentException("抢机任务不存在"));
+                .orElseThrow(() -> new IllegalArgumentException("任务不存在"));
         Tenant tenant = tenantRepository.findById(stored.getTenantId())
                 .orElseThrow(() -> new IllegalArgumentException("租户不存在"));
-        OciPermissions.require(tenant, "INSTANCE_CREATE");
+        BootTaskTypeEnum taskType = BootTaskTypeEnum.from(stored.getTaskType());
+        OciPermissions.require(tenant, taskType.getRequiredPermission());
         User user = bootPojo(tenant, stored);
 
         bootInstanceRepository.updateBootInstanceStatusById(stored.getId(),1);
         bootInstanceRepository.flush();
 
         //推送信息
-        CompletableFuture.runAsync(() ->
-                messageFactory.getType(MessageEnum.TELEGRAM)
-                        .sendMessageTemplate(String.format(MESSAGE_CONFIG_SUCCESS_TEMPLATE,user.getUserName(),user.getRegion())));
-
-
+        if (taskType.isCreate()) {
+            CompletableFuture.runAsync(() ->
+                    messageFactory.getType(MessageEnum.TELEGRAM)
+                            .sendMessageTemplate(String.format(MESSAGE_CONFIG_SUCCESS_TEMPLATE,user.getUserName(),user.getRegion())));
+        } else {
+            String instanceLabel = StringUtils.defaultIfBlank(stored.getTargetInstanceName(), stored.getTargetInstanceId());
+            CompletableFuture.runAsync(() -> {
+                try {
+                    messageFactory.getType(MessageEnum.TELEGRAM).sendMessageTemplate(
+                            String.format("▶️ [已恢复%s任务]\n账号: %s\n区域: %s\n实例: %s",
+                                    taskType.getLabel(),
+                                    StringUtils.defaultIfBlank(tenant.getUserName(), tenant.getTenancyName()),
+                                    RegionEnum.getCodeByName(tenant.getRegion()),
+                                    instanceLabel));
+                } catch (Exception ignored) {
+                    // ignore
+                }
+            });
+        }
     }
 
     @Transactional
@@ -307,77 +516,97 @@ public class BootInstanceServiceImpl implements BootInstanceService {
 
     @Override
     public ApiResponse updateBootInstance(UpdateBootInstanceRequest request) {
-        // 1. 参数校验
-        if (request.getOcpu() == null || request.getOcpu() <= 0) {
-            return ApiResponse.error("OCPU必须大于0");
-        }
-        if (request.getMemory() == null || request.getMemory() <= 0) {
-            return ApiResponse.error("内存必须大于0");
-        }
-        if (request.getDisk() == null || request.getDisk() < MIN_BOOT_VOLUME_GB) {
-            return ApiResponse.error("引导卷容量不能低于 " + MIN_BOOT_VOLUME_GB + " GB");
-        }
-        if (request.getDisk() > MAX_BOOT_VOLUME_GB) {
-            return ApiResponse.error("引导卷容量不能超过 " + MAX_BOOT_VOLUME_GB + " GB");
+        if (request == null || StringUtils.isBlank(request.getId())) {
+            return ApiResponse.error("任务 ID 不能为空");
         }
         if (request.getLoopTime() == null || request.getLoopTime() <= 0) {
             return ApiResponse.error("循环时间必须大于0");
         }
-        if (StringUtils.isBlank(request.getRootPassword())) {
-            return ApiResponse.error("Root密码不能为空");
-        }
 
-        // 2. 查询实例
+        // 1. 查询任务并校验权限
         BootInstance instance = bootInstanceRepository.findById(Long.valueOf(request.getId()))
-                .orElseThrow(() -> new RuntimeException("实例不存在"));
+                .orElseThrow(() -> new RuntimeException("任务不存在"));
         Tenant tenant = tenantRepository.findById(instance.getTenantId())
                 .orElseThrow(() -> new IllegalArgumentException("租户不存在"));
-        OciPermissions.require(tenant, "INSTANCE_CREATE");
-        try {
-            validateBootVolumeDisk(tenant, request.getDisk(), 1, false);
-        } catch (IllegalArgumentException e) {
-            return ApiResponse.error(e.getMessage());
+        BootTaskTypeEnum taskType = BootTaskTypeEnum.from(instance.getTaskType());
+        OciPermissions.require(tenant, taskType.getRequiredPermission());
+
+        int effectiveLoopTime = request.getLoopTime();
+        if (taskType.isCreate()) {
+            if (request.getOcpu() == null || request.getOcpu() <= 0) {
+                return ApiResponse.error("OCPU必须大于0");
+            }
+            if (request.getMemory() == null || request.getMemory() <= 0) {
+                return ApiResponse.error("内存必须大于0");
+            }
+            if (request.getDisk() == null || request.getDisk() < MIN_BOOT_VOLUME_GB) {
+                return ApiResponse.error("引导卷容量不能低于 " + MIN_BOOT_VOLUME_GB + " GB");
+            }
+            if (request.getDisk() > MAX_BOOT_VOLUME_GB) {
+                return ApiResponse.error("引导卷容量不能超过 " + MAX_BOOT_VOLUME_GB + " GB");
+            }
+            if (StringUtils.isBlank(request.getRootPassword())) {
+                return ApiResponse.error("Root密码不能为空");
+            }
+            try {
+                validateBootVolumeDisk(tenant, request.getDisk(), 1, false);
+            } catch (IllegalArgumentException e) {
+                return ApiResponse.error(e.getMessage());
+            }
+        } else {
+            effectiveLoopTime = Math.max(MIN_POLLING_LOOP_TIME, request.getLoopTime());
+            if (taskType.isResize()) {
+                if (request.getOcpu() == null || request.getOcpu() < 1 || request.getOcpu() > 64) {
+                    return ApiResponse.error("目标 CPU 核心数必须在 1-64 之间");
+                }
+                if (request.getMemory() == null || request.getMemory() < 1 || request.getMemory() > 512) {
+                    return ApiResponse.error("目标内存大小必须在 1-512 GB 之间");
+                }
+            }
         }
 
-        // 3. 计算下次执行时间
+        // 2. 计算下次执行时间
         Timestamp currentTime = new Timestamp(System.currentTimeMillis());
         Timestamp oldNextExecutionTime = instance.getNextExecutionTime();
 
-        // 如果循环时间变小了，需要特殊处理
-        if (request.getLoopTime() < instance.getLoopTime()) {
-            // 计算原定下次执行时间还有多久
+        if (oldNextExecutionTime == null) {
+            int initialDelay = Math.max(effectiveLoopTime, scanInterval);
+            instance.setNextExecutionTime(new Timestamp(currentTime.getTime() + initialDelay * 1000L));
+        } else if (effectiveLoopTime < instance.getLoopTime()) {
             long remainSeconds = (oldNextExecutionTime.getTime() - currentTime.getTime()) / 1000;
-
-            if (remainSeconds > request.getLoopTime()) {
-                // 如果剩余时间比新的循环时间长，按新的循环时间计算
-                int initialDelay = Math.max(request.getLoopTime(), scanInterval);
-                instance.setNextExecutionTime(new Timestamp(currentTime.getTime() + initialDelay * 1000));
+            if (remainSeconds > effectiveLoopTime) {
+                int initialDelay = Math.max(effectiveLoopTime, scanInterval);
+                instance.setNextExecutionTime(new Timestamp(currentTime.getTime() + initialDelay * 1000L));
             } else {
-                // 如果剩余时间比新的循环时间短，保持原有的下次执行时间
                 instance.setNextExecutionTime(oldNextExecutionTime);
             }
         } else {
-            // 如果循环时间变大或不变，保持原有的下次执行时间
             instance.setNextExecutionTime(oldNextExecutionTime);
         }
 
-        // 4. 更新实例信息
-        instance.setOcpu(request.getOcpu());
-        instance.setMemory(request.getMemory());
-        instance.setDisk(request.getDisk());
-        instance.setLoopTime(request.getLoopTime());
-        instance.setRootPassword(request.getRootPassword());
+        // 3. 更新任务配置
+        if (taskType.isCreate()) {
+            instance.setOcpu(request.getOcpu());
+            instance.setMemory(request.getMemory());
+            instance.setDisk(request.getDisk());
+            instance.setRootPassword(request.getRootPassword());
+        } else if (taskType.isResize()) {
+            instance.setOcpu(request.getOcpu());
+            instance.setMemory(request.getMemory());
+        }
+        instance.setLoopTime(effectiveLoopTime);
         instance.setUpdatedAt(LocalDateTime.now());
-        instance.setDayGap(request.getDayGap());
+        if (StringUtils.isNotBlank(request.getDayGap())) {
+            instance.setDayGap(request.getDayGap());
+        }
 
-        // 5. 保存更新
+        // 4. 保存更新
         try {
             bootInstanceRepository.saveAndFlush(instance);
-            //更新实例的循环时间
-            createInstanceTask.updateTaskInterval(instance.getBootId(), request.getLoopTime());
+            createInstanceTask.updateTaskInterval(instance.getBootId(), effectiveLoopTime);
             return ApiResponse.success("success");
         } catch (Exception e) {
-            log.error("更新实例配置失败", e);
+            log.error("更新任务配置失败", e);
             return ApiResponse.error("更新失败: " + e.getMessage());
         }
     }
@@ -635,11 +864,19 @@ public class BootInstanceServiceImpl implements BootInstanceService {
                     bootInstanceUpdate.setUserName("未设置");
                     bootInstanceUpdate.setRegionName("未知");
                 }
-                bootInstanceUpdate.setAddCount(bootInstance.getAddCount() - bootInstance.getSuccessCount());
+                BootTaskTypeEnum taskType = BootTaskTypeEnum.from(bootInstance.getTaskType());
+                bootInstanceUpdate.setTaskType(taskType.getCode());
+                bootInstanceUpdate.setAddCount(Math.max(0, bootInstance.getAddCount() - bootInstance.getSuccessCount()));
                 bootInstanceUpdate.setRecordCount(bootInstance.getAddCount());
                 bootInstanceUpdate.setCreateAtStr(bootInstance.getFormattedCreatedAt());
-                //boolean b = bootInstanceRepository.existsRunningTaskByTenantId(bootInstance.getTenantId());
-                long l = bootInstanceRepository.existsRunningTaskByTenantIdAndArchitecture(bootInstance.getTenantId(), bootInstance.getArchitecture());
+                long l;
+                if (taskType.isCreate()) {
+                    l = bootInstanceRepository.countRunningCreateTasksByTenantIdAndArchitecture(
+                            bootInstance.getTenantId(), bootInstance.getArchitecture());
+                } else {
+                    l = bootInstanceRepository.countRunningByTenantAndTaskTypeAndTarget(
+                            bootInstance.getTenantId(), taskType.getCode(), bootInstance.getTargetInstanceId());
+                }
                 boolean b = l > 0;
                 bootInstanceUpdate.setOpenBootFlag(b);
                 bootInstanceUpdate.setExecutingCount(l);

@@ -1,24 +1,42 @@
 package com.doubledimple.ociserver.security;
 
+import com.doubledimple.ocicommon.param.ApiResponse;
 import com.doubledimple.ocicommon.param.PingResult;
 import com.doubledimple.ocicommon.utils.PingUtil;
+import com.doubledimple.dao.repository.LoginUserRepository;
+import com.doubledimple.dao.repository.TelegramUserRepository;
 import com.doubledimple.ociserver.config.MetricsConfig;
+import com.doubledimple.ociserver.config.init.Init;
 import com.doubledimple.ociserver.config.socket.WebsockifyConfig;
+import com.doubledimple.ociserver.config.telegram.TelegramUserService;
 import com.doubledimple.ociserver.controller.ApiController;
 import com.doubledimple.ociserver.controller.MonitorApiController;
 import com.doubledimple.ociserver.controller.SftpController;
+import com.doubledimple.ociserver.controller.login.LoginUserController;
+import com.doubledimple.ociserver.pojo.request.TelegramConfig;
 import com.doubledimple.ociserver.service.impl.TenantServiceImpl;
+import com.doubledimple.ociserver.service.impl.system.SystemConfigService;
+import com.doubledimple.ociserver.service.login.LoginTenancyGateService;
+import com.doubledimple.ociserver.service.login.LoginUserService;
 import com.doubledimple.ociserver.service.oracle.impl.OciNetBootServiceImpl;
 import com.doubledimple.ociserver.utils.oracle.OciCliUtils;
 import org.junit.jupiter.api.Test;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.cors.CorsConfiguration;
 
 import java.lang.reflect.Method;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.*;
 
 class SecurityHardeningRegressionTest {
 
@@ -126,5 +144,95 @@ class SecurityHardeningRegressionTest {
 
         assertThrows(UnsupportedOperationException.class, () ->
                 OciCliUtils.connectToInstanceConsole("ssh user@host"));
+    }
+
+    @Test
+    void telegramBotRejectsUnauthorizedStrangersEvenWhenUserTableIsEmpty() {
+        TelegramUserService service = new TelegramUserService();
+        TelegramUserRepository repo = mock(TelegramUserRepository.class);
+        SystemConfigService configService = mock(SystemConfigService.class);
+        when(repo.findAll()).thenReturn(Collections.emptyList());
+
+        TelegramConfig cfg = new TelegramConfig();
+        cfg.setEnabled(true);
+        cfg.setChatId("123456789");
+        when(configService.getTelegramConfig()).thenReturn(cfg);
+        ReflectionTestUtils.setField(service, "telegramUserRepository", repo);
+        ReflectionTestUtils.setField(service, "systemConfigService", configService);
+
+        // Stranger cannot hijack bot even before owner runs /active
+        assertFalse(service.checkUser(999999999L, 999999999L));
+        // Group chat mismatch rejected
+        assertFalse(service.checkUser(123456789L, -100123456L));
+        // Configured private chat owner is allowed
+        assertTrue(service.checkUser(123456789L, 123456789L));
+
+        // Disabled config rejects everyone
+        cfg.setEnabled(false);
+        assertFalse(service.checkUser(123456789L, 123456789L));
+    }
+
+    @Test
+    void disTurnstileRequiresDirectLoopbackAndConsumesTokenOnce() {
+        String previous = Init.turnstileBypassToken;
+        try {
+            Init.turnstileBypassToken = "0123456789abcdef0123456789abcdef";
+            LoginUserController controller = new LoginUserController();
+            SystemConfigService configService = mock(SystemConfigService.class);
+            ReflectionTestUtils.setField(controller, "systemConfigService", configService);
+
+            // External IP rejected
+            MockHttpServletRequest external = new MockHttpServletRequest("GET", "/api/disTurnstile");
+            external.setRemoteAddr("203.0.113.5");
+            assertFalse(controller.disTurnstile(Init.turnstileBypassToken, external).isSuccess());
+
+            // Proxied loopback rejected
+            MockHttpServletRequest proxied = new MockHttpServletRequest("GET", "/api/disTurnstile");
+            proxied.setRemoteAddr("127.0.0.1");
+            proxied.addHeader("X-Forwarded-For", "203.0.113.5");
+            assertFalse(controller.disTurnstile(Init.turnstileBypassToken, proxied).isSuccess());
+
+            // Direct loopback succeeds once and clears token
+            MockHttpServletRequest direct = new MockHttpServletRequest("GET", "/api/disTurnstile");
+            direct.setRemoteAddr("127.0.0.1");
+            ApiResponse ok = controller.disTurnstile("0123456789abcdef0123456789abcdef", direct);
+            assertTrue(ok.isSuccess());
+            verify(configService, times(1)).disTurnstile();
+            assertEquals("", Init.turnstileBypassToken);
+
+            // Replay fails
+            assertFalse(controller.disTurnstile("0123456789abcdef0123456789abcdef", direct).isSuccess());
+        } finally {
+            Init.turnstileBypassToken = previous;
+        }
+    }
+
+    @Test
+    void unknownUsernameRunsDummyBcryptMatchToMitigateTimingOracle() {
+        LoginUserService service = new LoginUserService();
+        LoginUserRepository repo = mock(LoginUserRepository.class);
+        PasswordEncoder encoder = mock(PasswordEncoder.class);
+        when(repo.findByUsername("nonexistent")).thenReturn(Optional.empty());
+        ReflectionTestUtils.setField(service, "loginUserRepository", repo);
+        ReflectionTestUtils.setField(service, "passwordEncoder", encoder);
+
+        assertThrows(LoginUserService.CredentialValidationException.class,
+                () -> service.validateCredentials("nonexistent", "candidate-password"));
+        verify(encoder, times(1)).matches(eq("candidate-password"), anyString());
+    }
+
+    @Test
+    void legacyConfigEndpointsStayHiddenBehindUnverifiedTenancyGate() {
+        ApiController controller = new ApiController();
+        LoginTenancyGateService gate = mock(LoginTenancyGateService.class);
+        when(gate.isSessionVerified(any())).thenReturn(false);
+        ReflectionTestUtils.setField(controller, "loginTenancyGateService", gate);
+
+        MockHttpServletRequest req = new MockHttpServletRequest("GET", "/api/config/mfa-enabled");
+        assertFalse(controller.isMessageEnabled(req));
+        assertFalse(controller.getMfaEnabled(req));
+        Map<String, Object> turnstile = controller.getTurnstileConfig(req);
+        assertEquals(Boolean.FALSE, turnstile.get("enabled"));
+        assertEquals("", turnstile.get("siteKey"));
     }
 }

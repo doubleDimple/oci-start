@@ -32,26 +32,27 @@ import org.springframework.web.client.RestTemplate;
 import javax.annotation.Resource;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
+import javax.servlet.http.HttpSession;
 import java.io.IOException;
-
-import static com.doubledimple.ociserver.utils.DesktopUtils.isMobileRequest;
-import java.math.BigInteger;
+import java.io.Serializable;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.util.Base64;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
+
+import static com.doubledimple.ociserver.utils.DesktopUtils.isMobileRequest;
 
 /**
- * @version 1.0.0
- * @ClassName GoogleLoginController
- * @Description TODO
- * @Author doubleDimple
- * @Date 2026-01-19 13:30
+ * Google OAuth2 登录控制器（使用绑定 HttpSession 的一次性 State 防止 OAuth Login CSRF，并强制校验 email_verified）
  */
 @Controller
 @Slf4j
 public class GoogleLoginController extends BaseController {
+
+    private static final String SESSION_OAUTH_STATE = "oauth.google.state";
+    private static final long STATE_TTL_MS = 5 * 60 * 1000L;
 
     @Resource
     private SystemConfigService systemConfigService;
@@ -69,9 +70,28 @@ public class GoogleLoginController extends BaseController {
     @Resource
     private LoginTenancyGateService loginTenancyGateService;
 
-    private static final Map<String, Long> STATE_CACHE = new ConcurrentHashMap<>();
-
     private final SecureRandom secureRandom = new SecureRandom();
+
+    private static final class StateInfo implements Serializable {
+        private static final long serialVersionUID = 1L;
+        final String state;
+        final long expireTime;
+        final boolean rememberMe;
+
+        StateInfo(String state, long expireTime, boolean rememberMe) {
+            this.state = state;
+            this.expireTime = expireTime;
+            this.rememberMe = rememberMe;
+        }
+    }
+
+    private static boolean parseRememberMe(String value) {
+        if (StringUtils.isBlank(value)) {
+            return false;
+        }
+        String v = value.trim().toLowerCase();
+        return "on".equals(v) || "true".equals(v) || "1".equals(v) || "yes".equals(v);
+    }
 
     /**
      * 获取 Google 登录授权 URL
@@ -83,8 +103,8 @@ public class GoogleLoginController extends BaseController {
             HttpServletRequest request) {
         try {
             globalLoginGuard.assertAllowed();
-            if (!loginTenancyGateService.isSessionVerified(request)) {
-                String clientIp = loginFailureGuard.assertAllowed(request);
+            String clientIp = loginFailureGuard.assertAllowed(request);
+            if (loginTenancyGateService != null && !loginTenancyGateService.isSessionVerified(request)) {
                 loginFailureGuard.failed(clientIp, "tenancy-gate", true);
                 return ResponseEntity.status(HttpStatus.FORBIDDEN)
                         .cacheControl(CacheControl.noStore()).body("请先完成云账户（租户）名称校验");
@@ -94,24 +114,28 @@ public class GoogleLoginController extends BaseController {
                 return ResponseEntity.badRequest().body("Google Sign-in is not enabled.");
             }
 
-            String randomStr = new BigInteger(130, secureRandom).toString(32);
-            String state = randomStr + "_" + rememberMe;
-            STATE_CACHE.put(state, System.currentTimeMillis() + 5 * 60 * 1000);
-            cleanExpiredStates();
+            boolean isRememberMe = parseRememberMe(rememberMe);
+            String state = generateStateToken();
+            HttpSession session = request.getSession(true);
+            session.setAttribute(SESSION_OAUTH_STATE,
+                    new StateInfo(state, System.currentTimeMillis() + STATE_TTL_MS, isRememberMe));
+
             String url = String.format(
                     "https://accounts.google.com/o/oauth2/v2/auth?client_id=%s&redirect_uri=%s&response_type=code&scope=openid%%20email%%20profile&state=%s",
-                    config.getClientId(),
+                    URLEncoder.encode(config.getClientId(), StandardCharsets.UTF_8.name()),
                     URLEncoder.encode(config.getRedirectUri(), StandardCharsets.UTF_8.name()),
-                    state
+                    URLEncoder.encode(state, StandardCharsets.UTF_8.name())
             );
             return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(url);
         } catch (GlobalLoginGuard.LoginGuardException e) {
             return ResponseEntity.status(e.isBlocked() ? HttpStatus.FORBIDDEN : HttpStatus.SERVICE_UNAVAILABLE)
                     .cacheControl(CacheControl.noStore()).body(e.getMessage());
+        } catch (IpBannedException e) {
+            throw e;
         } catch (Exception e) {
             log.error("获取Google登录URL失败", e);
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                    .body("获取Google登录URL失败: " + e.getMessage());
+                    .body("获取Google登录URL失败");
         }
     }
 
@@ -127,13 +151,13 @@ public class GoogleLoginController extends BaseController {
         try {
             globalLoginGuard.assertAllowed();
             String clientIp = loginFailureGuard.assertAllowed(request);
-            log.info("Receiving Google callback. Code len: {}, State: {}", code.length(), state);
-            Long expireTime = STATE_CACHE.remove(state);
-            if (expireTime == null) {
-                log.warn("非法登录请求：State 不存在或已被使用. State: {}", state);
+            HttpSession session = request.getSession(false);
+            StateInfo stateInfo = consumeSessionState(session, state);
+            if (stateInfo == null) {
+                log.warn("非法 Google 登录回调：会话 State 缺失或不匹配");
                 throw new RuntimeException("Invalid request or the page has expired. Please refresh and try again.");
             }
-            if (System.currentTimeMillis() > expireTime) {
+            if (System.currentTimeMillis() > stateInfo.expireTime) {
                 throw new RuntimeException("Login request timed out. Please log in again.");
             }
             GoogleConfig config = systemConfigService.getGoogleConfig();
@@ -147,9 +171,13 @@ public class GoogleLoginController extends BaseController {
             if (StringUtils.isBlank(allowedEmail)) {
                 throw new RuntimeException("Access denied: No administrator email has been configured for login.");
             }
-            if (!allowedEmail.equalsIgnoreCase(googleUser.getEmail())) {
-                log.warn("非授权 Google 账号尝试登录: {}", googleUser.getEmail());
-                throw new RuntimeException("your email " + googleUser.getEmail() + " Unauthorized access to this system");
+            if (googleUser == null || !googleUser.isEmailVerified()) {
+                log.warn("拒绝未验证邮箱的 Google 账号登录");
+                throw new RuntimeException("Access denied: Google email address is not verified.");
+            }
+            if (!allowedEmail.trim().equalsIgnoreCase(googleUser.getEmail())) {
+                log.warn("非授权 Google 账号尝试登录");
+                throw new RuntimeException("Unauthorized Google account");
             }
 
             String usernamePrefix = googleUser.getName() != null ? googleUser.getName() : googleUser.getEmail().split("@")[0];
@@ -159,14 +187,17 @@ public class GoogleLoginController extends BaseController {
                     LoginTypeEnum.GOOGLE
             );
 
-            boolean isRememberMe = state.endsWith("_true") || state.endsWith("_on");
+            boolean isRememberMe = stateInfo.rememberMe;
             boolean[] sessionAttempted = {false};
             loginFailureGuard.withLoginLock(clientIp, () -> globalLoginGuard.completeLogin(() -> {
                 loginFailureGuard.loginSucceededInCurrentTransaction(clientIp);
                 sessionAttempted[0] = true;
                 StpUtil.login(localUser.getUsername(), isRememberMe);
             }, () -> { if (sessionAttempted[0]) StpUtil.logout(); }));
-            log.info("Google login success, user={}, rememberMe={}", localUser.getUsername(), isRememberMe);
+            if (loginTenancyGateService != null) {
+                loginTenancyGateService.clearSession(request);
+            }
+            log.info("Google login success, user={}, rememberMe={}", loginUserService.resolveLogDisplayName(localUser), isRememberMe);
 
             String redirectUrl = isMobileRequest(request) ? "/m/tenants" : "/index";
             response.sendRedirect(redirectUrl);
@@ -183,9 +214,29 @@ public class GoogleLoginController extends BaseController {
         }
     }
 
-    private void cleanExpiredStates() {
-        long now = System.currentTimeMillis();
-        STATE_CACHE.entrySet().removeIf(entry -> now > entry.getValue());
+    private String generateStateToken() {
+        byte[] bytes = new byte[24];
+        secureRandom.nextBytes(bytes);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+    }
+
+    private static StateInfo consumeSessionState(HttpSession session, String providedState) {
+        if (session == null || StringUtils.isBlank(providedState)) {
+            return null;
+        }
+        Object storedObj = session.getAttribute(SESSION_OAUTH_STATE);
+        session.removeAttribute(SESSION_OAUTH_STATE);
+        if (!(storedObj instanceof StateInfo)) {
+            return null;
+        }
+        StateInfo info = (StateInfo) storedObj;
+        if (StringUtils.isBlank(info.state)
+                || !MessageDigest.isEqual(
+                        info.state.getBytes(StandardCharsets.UTF_8),
+                        providedState.getBytes(StandardCharsets.UTF_8))) {
+            return null;
+        }
+        return info;
     }
 
     /**
@@ -240,19 +291,4 @@ public class GoogleLoginController extends BaseController {
             throw new RuntimeException("获取用户信息失败");
         }
     }
-
-    /**
-     * 创建 Spring Security 认证对象
-     */
-    /*private Authentication createAuthentication(GoogleUser googleUser) {
-        List<GrantedAuthority> authorities = Collections.singletonList(
-                new SimpleGrantedAuthority("ROLE_USER")
-        );
-        return new UsernamePasswordAuthenticationToken(
-                googleUser.getName() != null ? googleUser.getName() : googleUser.getEmail(),
-                "",
-                authorities
-        );
-    }*/
-
 }

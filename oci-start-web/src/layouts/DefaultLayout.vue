@@ -40,7 +40,7 @@ const siteBrandRequest = new AbortController()
 let disposed = false
 // Reset any hidden provider retained by an already mounted development session.
 if (shell.cloudType !== 1) shell.setCloud(1)
-const userLabel = computed(() => user.username || t(user.loading ? 'header.loading' : 'header.user'))
+const userLabel = computed(() => user.displayName || t(user.loading ? 'header.loading' : 'header.user'))
 const languageLabel = computed(() => `${t('header.language')} · ${locale.value === 'zh' ? '简体中文' : 'English'}`)
 const themeIcon = computed(() => themeMode.value === 'system' ? 'i-mdi-monitor' : theme.value === 'dark' ? 'i-mdi-weather-night' : 'i-mdi-white-balance-sunny')
 const compactMedia = window.matchMedia('(max-width: 760px)')
@@ -429,7 +429,7 @@ function retryNavigation() {
       </div>
 
       <div class="side-user">
-        <UserAvatar :name="user.username" context="sidebar" />
+        <UserAvatar :name="user.displayName" context="sidebar" />
         <div class="side-user-meta">
           <b>{{ userLabel }}</b>
           <small>{{ shell.cloudName }}</small>
@@ -491,7 +491,7 @@ function retryNavigation() {
           <HeaderMessages ref="messages" />
           <el-dropdown trigger="click" placement="bottom-end" :popper-class="compactViewport ? 'mobile-account-menu' : undefined" @command="userCommand">
             <button class="user-chip" type="button" :title="t(user.loadFailed ? 'header.userFailed' : 'header.userMenu')" :aria-label="`${userLabel} · ${t('header.userMenu')}`">
-              <UserAvatar :name="user.username" />
+              <UserAvatar :name="user.displayName" />
               <span>
                 <b>{{ userLabel }}</b>
                 <small>{{ shell.cloudName }}</small>

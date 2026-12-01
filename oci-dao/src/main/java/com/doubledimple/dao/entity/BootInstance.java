@@ -129,6 +129,30 @@ public class BootInstance {
     @Column(name = "notify_flag")
     private String notifyFlag = "NO";
 
+    /**
+     * 任务类型：CREATE（新建抢机，默认）/ RESIZE（扩容轮询）/ START（停机启动轮询）
+     */
+    @Column(name = "task_type", length = 32)
+    private String taskType = "CREATE";
+
+    /**
+     * 目标本地实例详情 ID（RESIZE / START 任务使用）
+     */
+    @Column(name = "target_instance_detail_id")
+    private Long targetInstanceDetailId;
+
+    /**
+     * 目标云端实例 OCID（RESIZE / START 任务使用）
+     */
+    @Column(name = "target_instance_id", length = 255)
+    private String targetInstanceId;
+
+    /**
+     * 目标实例名称（冗余展示）
+     */
+    @Column(name = "target_instance_name", length = 255)
+    private String targetInstanceName;
+
     @PrePersist
     protected void onCreate() {
         createdAt = LocalDateTime.now();
@@ -398,6 +422,38 @@ public class BootInstance {
 
     public void setNotifyFlag(String notifyFlag) {
         this.notifyFlag = notifyFlag;
+    }
+
+    public String getTaskType() {
+        return taskType;
+    }
+
+    public void setTaskType(String taskType) {
+        this.taskType = taskType;
+    }
+
+    public Long getTargetInstanceDetailId() {
+        return targetInstanceDetailId;
+    }
+
+    public void setTargetInstanceDetailId(Long targetInstanceDetailId) {
+        this.targetInstanceDetailId = targetInstanceDetailId;
+    }
+
+    public String getTargetInstanceId() {
+        return targetInstanceId;
+    }
+
+    public void setTargetInstanceId(String targetInstanceId) {
+        this.targetInstanceId = targetInstanceId;
+    }
+
+    public String getTargetInstanceName() {
+        return targetInstanceName;
+    }
+
+    public void setTargetInstanceName(String targetInstanceName) {
+        this.targetInstanceName = targetInstanceName;
     }
 
     public void incrementAttemptCount() {

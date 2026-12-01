@@ -3,6 +3,7 @@ package com.doubledimple.ociserver.controller.login;
 import com.doubledimple.ociserver.config.annotations.CheckLoginUser;
 import com.doubledimple.ociserver.config.context.UserContext;
 import com.doubledimple.ociserver.config.init.Init;
+import com.doubledimple.ociserver.config.security.IpWhitelistService;
 import com.doubledimple.ociserver.controller.BaseController;
 import com.doubledimple.ocicommon.param.ApiResponse;
 import com.doubledimple.ociserver.service.impl.system.SystemConfigService;
@@ -20,9 +21,11 @@ import org.springframework.web.bind.annotation.ResponseBody;
 import org.springframework.web.bind.annotation.RestController;
 
 import javax.annotation.Resource;
+import javax.servlet.http.HttpServletRequest;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.HashMap;
 import java.util.Map;
-import java.util.UUID;
 
 /**
  * @version 1.0.0
@@ -53,17 +56,43 @@ public class LoginUserController  extends BaseController {
         }
     }
 
-    //禁用turntile
+    // 禁用 Turnstile（仅限服务器本机 127.0.0.1 / ::1 直连调用，单次有效）
     @GetMapping("/disTurnstile")
     @ResponseBody
-    public ApiResponse disTurnstile(@RequestParam(value = "token", required = false) String token) {
-        if (StringUtils.isBlank(token) || !token.equals(Init.turnstileBypassToken)) {
+    public ApiResponse disTurnstile(@RequestParam(value = "token", required = false) String token,
+                                    HttpServletRequest request) {
+        if (!isDirectLoopback(request)) {
+            return ApiResponse.error("仅允许在服务器本机 127.0.0.1 直连调用此急救接口");
+        }
+        String expected = Init.turnstileBypassToken;
+        if (StringUtils.isBlank(token) || StringUtils.isBlank(expected)
+                || !MessageDigest.isEqual(
+                        token.trim().getBytes(StandardCharsets.UTF_8),
+                        expected.getBytes(StandardCharsets.UTF_8))) {
             return ApiResponse.error("Token无效、已过期或系统未开启Turnstile验证，禁用失败！");
         }
+        synchronized (Init.class) {
+            if (!MessageDigest.isEqual(
+                    token.trim().getBytes(StandardCharsets.UTF_8),
+                    Init.turnstileBypassToken.getBytes(StandardCharsets.UTF_8))) {
+                return ApiResponse.error("Token无效、已过期或系统未开启Turnstile验证，禁用失败！");
+            }
+            Init.turnstileBypassToken = "";
+        }
         systemConfigService.disTurnstile();
-        Init.turnstileBypassToken = UUID.randomUUID().toString();
-
         return ApiResponse.success();
+    }
+
+    private static boolean isDirectLoopback(HttpServletRequest request) {
+        if (request == null) {
+            return false;
+        }
+        if (request.getHeader("X-Forwarded-For") != null
+                || request.getHeader("Forwarded") != null
+                || request.getHeader("X-Real-IP") != null) {
+            return false;
+        }
+        return IpWhitelistService.isLoopbackIp(request.getRemoteAddr());
     }
 
 
@@ -90,6 +119,8 @@ public class LoginUserController  extends BaseController {
 
             Map<String, Object> userInfo = new HashMap<>();
             userInfo.put("username", username);
+            userInfo.put("nickname", loginUserService.getNickname(username));
+            userInfo.put("displayName", loginUserService.resolveLogDisplayName(username));
 
             return ApiResponse.success(userInfo);
         } catch (Exception e) {

@@ -11,6 +11,9 @@ import { useRedwoodScopeStore } from '../stores/useRedwoodScope'
 const RedwoodRunCommandPanel = defineAsyncComponent(
   () => import('../components/RedwoodRunCommandPanel.vue'),
 )
+const RedwoodInstanceAgentPanel = defineAsyncComponent(
+  () => import('../components/RedwoodInstanceAgentPanel.vue'),
+)
 const InstanceOperationDialog = defineAsyncComponent(
   () => import('@/views/instances/components/InstanceOperationDialog.vue'),
 )
@@ -22,7 +25,7 @@ const InstanceReinstallDialog = defineAsyncComponent(
 )
 
 type Operation = 'start' | 'stop' | 'terminate' | 'remark' | 'name' | 'config' | 'volume' | 'vpu' | 'delete'
-type DetailTab = 'overview' | 'network' | 'storage' | 'runCommand' | 'tools'
+type DetailTab = 'overview' | 'network' | 'storage' | 'monitoring' | 'runCommand' | 'tools'
 
 const { t, locale } = useI18n()
 const route = useRoute()
@@ -32,9 +35,14 @@ const scope = useRedwoodScopeStore()
 const instanceId = computed(() => String(route.params.id || ''))
 const row = ref<InstanceRow | null>(null)
 const loading = ref(false)
-const activeTab = ref<DetailTab>('overview')
+const VALID_TABS: DetailTab[] = ['overview', 'network', 'storage', 'monitoring', 'runCommand', 'tools']
+function normalizeTab(value: unknown): DetailTab {
+  return typeof value === 'string' && VALID_TABS.includes(value as DetailTab) ? (value as DetailTab) : 'overview'
+}
+const activeTab = ref<DetailTab>(normalizeTab(route.query.tab))
 
 const operation = ref<Operation | ''>('')
+const operationDefaultPolling = ref(false)
 const networkAction = ref<'ip' | 'ipv6' | ''>('')
 const reinstallOpen = ref(false)
 
@@ -73,6 +81,7 @@ const tabs = computed<{ id: DetailTab; label: string }[]>(() => [
   { id: 'overview', label: t('redwood.instanceDetail.tabOverview') },
   { id: 'network', label: t('redwood.instanceDetail.tabNetwork') },
   { id: 'storage', label: t('redwood.instanceDetail.tabStorage') },
+  { id: 'monitoring', label: '监控与云代理' },
   { id: 'runCommand', label: t('redwood.instanceDetail.tabRunCommand') },
   { id: 'tools', label: t('redwood.instanceDetail.tabTools') },
 ])
@@ -105,7 +114,27 @@ async function loadInstance(force = false) {
 }
 
 function selectTab(tab: DetailTab) {
+  if (tab === activeTab.value) return
+  const prevTab = activeTab.value
   activeTab.value = tab
+  const baseQuery: Record<string, string | null | (string | null)[]> = { ...route.query }
+  if (tab === 'overview') {
+    delete baseQuery.tab
+    const historyBack = typeof window.history.state?.back === 'string' ? window.history.state.back : ''
+    const expectedOverview = router.resolve({ path: route.path, query: baseQuery }).fullPath
+    if (historyBack === expectedOverview) {
+      router.back()
+    } else {
+      void router.replace({ path: route.path, query: baseQuery })
+    }
+    return
+  }
+  const nextLocation = { path: route.path, query: { ...baseQuery, tab } }
+  if (prevTab === 'overview') {
+    void router.push(nextLocation)
+  } else {
+    void router.replace(nextLocation)
+  }
 }
 
 function backToList() {
@@ -113,8 +142,9 @@ function backToList() {
   void router.push({ path: '/oci/list', query: tid ? { tenantId: tid, cloudType: '1' } : undefined })
 }
 
-function openOp(op: Operation) {
+function openOp(op: Operation, defaultPolling = false) {
   if (!canDo(op)) return
+  operationDefaultPolling.value = defaultPolling
   operation.value = op
 }
 
@@ -130,26 +160,50 @@ function openReinstall() {
 
 function openSsh() {
   if (!row.value) return
-  void router.push({ path: '/oci/terminal', query: { instanceId: row.value.id } })
+  void router.push({
+    path: '/oci/terminal',
+    query: { instanceId: row.value.id, fromInstanceId: row.value.id, ...(row.value.tenantId ? { tenantId: String(row.value.tenantId) } : {}) },
+  })
 }
 
 function openConsole() {
   if (!row.value) return
-  void router.push(`/oci/console/terminal/${encodeURIComponent(row.value.id)}`)
+  void router.push({
+    path: `/oci/console/terminal/${encodeURIComponent(row.value.id)}`,
+    query: { fromInstanceId: row.value.id, ...(row.value.tenantId ? { tenantId: String(row.value.tenantId) } : {}) },
+  })
 }
 
 function openVnicManager() {
   if (!row.value?.instanceId) return
-  void router.push({ path: '/oci/vnic/manage', query: { instanceId: row.value.instanceId } })
+  void router.push({
+    path: '/oci/vnic/manage',
+    query: {
+      instanceId: row.value.instanceId,
+      fromInstanceId: row.value.id,
+      ...(row.value.tenantId ? { tenantId: String(row.value.tenantId) } : {}),
+    },
+  })
 }
 
 function openMetrics() {
-  void router.push('/oci/metricsPage')
+  void router.push({
+    path: '/oci/metricsPage',
+    query: row.value ? { fromInstanceId: row.value.id, ...(row.value.tenantId ? { tenantId: String(row.value.tenantId) } : {}) } : undefined,
+  })
 }
 
 function openAccountWorkspace() {
   if (!row.value?.tenantId) return
   void router.push({ path: `/redwood/tenant/${encodeURIComponent(row.value.tenantId)}`, query: { tab: 'info' } })
+}
+
+function openCloudMonitoring() {
+  const tid = row.value?.tenantId || (typeof route.query.tenantId === 'string' ? route.query.tenantId : scope.effectiveTenantId)
+  void router.push({
+    path: '/redwood/monitoring',
+    query: tid ? { tenantId: String(tid), cloudType: '1' } : { cloudType: '1' },
+  })
 }
 
 function openBlockStorage() {
@@ -160,6 +214,7 @@ function openBlockStorage() {
 
 function closeDialogs() {
   operation.value = ''
+  operationDefaultPolling.value = false
   networkAction.value = ''
   reinstallOpen.value = false
 }
@@ -168,8 +223,15 @@ function handleChanged() {
   void loadInstance(true)
 }
 
+watch(
+  () => route.query.tab,
+  next => {
+    activeTab.value = normalizeTab(next)
+  },
+)
+
 watch(instanceId, () => {
-  activeTab.value = 'overview'
+  activeTab.value = normalizeTab(route.query.tab)
   void loadInstance()
 }, { immediate: true })
 
@@ -227,6 +289,16 @@ onBeforeUnmount(() => {
                 @click="openOp('start')"
               >
                 {{ t('instances.start') }}
+              </button>
+              <button
+                v-if="stateCode === 'STOPPED' && canDo('start')"
+                type="button"
+                class="rw-btn rw-btn-sm"
+                title="容量紧张时交由后台定时重试启动"
+                @click="openOp('start', true)"
+              >
+                <i class="i-mdi-autorenew" aria-hidden="true" />
+                <span>轮询启动</span>
               </button>
               <button
                 v-if="stateCode === 'RUNNING' && canDo('stop')"
@@ -491,6 +563,14 @@ onBeforeUnmount(() => {
             </div>
           </section>
         </div>
+
+        <!-- Row 3: Quick Instance Monitoring Switch -->
+        <RedwoodInstanceAgentPanel
+          :instance-id="String(row.id)"
+          :instance-state="row.state"
+          compact
+          @open-monitoring="openCloudMonitoring"
+        />
       </template>
 
       <!-- TAB 2: Network VNIC & IP -->
@@ -540,7 +620,15 @@ onBeforeUnmount(() => {
         </div>
       </section>
 
-      <!-- TAB 4: Cloud Run Command (No SSH) -->
+      <!-- TAB 4: Instance Monitoring & Cloud Agent Plugins -->
+      <RedwoodInstanceAgentPanel
+        v-else-if="activeTab === 'monitoring'"
+        :instance-id="String(row.id)"
+        :instance-state="row.state"
+        @open-monitoring="openCloudMonitoring"
+      />
+
+      <!-- TAB 5: Cloud Run Command (No SSH) -->
       <RedwoodRunCommandPanel
         v-else-if="activeTab === 'runCommand'"
         :instance-id="String(row.id)"
@@ -578,9 +666,10 @@ onBeforeUnmount(() => {
       <!-- Real Existing Instance Dialogs -->
       <InstanceOperationDialog
         v-if="operation"
-        :key="`${row.id}-${operation}`"
+        :key="`${row.id}-${operation}-${operationDefaultPolling}`"
         :row="row"
         :action="operation"
+        :default-polling="operationDefaultPolling"
         @close="closeDialogs"
         @changed="handleChanged"
       />

@@ -360,3 +360,15 @@ test('tenancy gate stays hidden by default and enforces two-step verification on
   assert.ok(container.querySelector('#tenancyForm'))
   assert.equal(container.querySelector('#loginForm'), null)
 })
+
+test('initial bootstrap loading renders the dedicated track splash without showing config-loading copy', async t => {
+  const { vm, container } = await view(t)
+  vm.configLoading = true
+  await settle()
+  const splash = flatten(container).find(element => element.props.class === 'auth-boot-splash')
+  assert.ok(splash)
+  assert.equal(splash.props['aria-busy'], 'true')
+  assert.doesNotMatch(textContent(container), /正在加载登录配置|Loading sign-in settings/)
+  assert.equal(container.querySelector('#loginForm'), null)
+  assert.equal(container.querySelector('#tenancyForm'), null)
+})

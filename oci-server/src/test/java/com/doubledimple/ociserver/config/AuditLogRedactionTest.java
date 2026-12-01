@@ -50,13 +50,13 @@ class AuditLogRedactionTest {
                 request, joinPoint(new Object[]{body}, new String[]{"request"}));
 
         assertNotNull(result);
-        for (String secret : new String[]{"query-secret", "784329", "164982", "private-key-secret",
+        for (String secret : new String[]{"alice", "query-secret", "784329", "164982", "private-key-secret",
                 "old-password-secret", "new-password-secret", "token-secret", "api-secret", "625891"}) {
             assertFalse(result.contains(secret), result);
         }
         JSONObject parsed = JSON.parseObject(result);
-        assertTrue(result.contains("alice"));
         assertTrue(result.contains("ap-singapore-1"));
+        assertEquals("******", parsed.getJSONObject("_parameters").getString("username"));
         assertEquals("******", parsed.getJSONObject("_parameters").getString("password"));
         assertEquals("******", parsed.getJSONObject("request").getJSONObject("account").getString("currentPassword"));
     }

@@ -23,6 +23,7 @@ import { copyCredentialText, generateInitialCredentials, isReservedRegistrationU
 import JSEncrypt from './vendor/jsencrypt'
 import { authMessages } from './messages'
 import { authCopy } from './copy'
+import CloudTrackLoader from '@/components/CloudTrackLoader.vue'
 import TurnstileChallenge from './TurnstileChallenge.vue'
 
 const { locale } = useI18n()
@@ -406,8 +407,13 @@ onBeforeUnmount(() => {
 <template>
   <main ref="root" class="auth-page" :class="{ 'is-tenancy-split': !configLoading && !configError && !!config && tenancyGateRequired }" :data-theme="theme">
     <div class="stage">
+      <!-- Initial Bootstrap Splash: Minimalist OCI-START Hexagonal Cloud-Track Loader -->
+      <section v-if="configLoading" class="auth-boot-splash" aria-busy="true">
+        <CloudTrackLoader size="lg" :label="copy.loading" />
+      </section>
+
       <!-- Step 1 Split Layout: Left Cloud Account Sign-In + Right Architectural Open-Source Showcase -->
-      <div v-if="!configLoading && !configError && config && tenancyGateRequired" class="tenancy-split-shell">
+      <div v-else-if="!configError && config && tenancyGateRequired" class="tenancy-split-shell">
         <div class="split-top-stripe" aria-hidden="true" />
         <div class="tenancy-split-grid">
           <section class="split-form-pane">
@@ -494,7 +500,7 @@ onBeforeUnmount(() => {
                     :disabled="configRefreshing || busy || tenancyBusy || sending || !!oauthBusy"
                     @click="refreshLoginStatus"
                   >
-                    {{ configRefreshing ? copy.loading : t('login.blocked.refresh') }}
+                    {{ configRefreshing ? copy.refreshing : t('login.blocked.refresh') }}
                   </button>
                 </section>
 
@@ -709,9 +715,7 @@ onBeforeUnmount(() => {
               {{ noticeText(notice) }}
             </div>
 
-            <p v-if="configLoading" class="loading-status" role="status">{{ copy.loading }}</p>
-
-            <div v-else-if="configError" class="config-error">
+            <div v-if="configError" class="config-error">
               <p class="message error-message" role="alert">{{ errorText(configError) }}</p>
               <button type="button" class="submit" @click="loadConfig()">{{ copy.retry }}</button>
             </div>
@@ -738,7 +742,7 @@ onBeforeUnmount(() => {
                   :disabled="configRefreshing || busy || tenancyBusy || sending || !!oauthBusy"
                   @click="refreshLoginStatus"
                 >
-                  {{ configRefreshing ? copy.loading : t('login.blocked.refresh') }}
+                  {{ configRefreshing ? copy.refreshing : t('login.blocked.refresh') }}
                 </button>
               </section>
 

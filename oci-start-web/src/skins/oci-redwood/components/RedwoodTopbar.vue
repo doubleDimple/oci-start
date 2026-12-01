@@ -74,7 +74,7 @@ const currentPath = computed(() =>
   typeof route.meta.canonicalPath === 'string' ? route.meta.canonicalPath : route.path,
 )
 const isPlatform = computed(() => isPlatformPath(currentPath.value))
-const userLabel = computed(() => user.username || t(user.loading ? 'header.loading' : 'header.user'))
+const userLabel = computed(() => user.displayName || t(user.loading ? 'header.loading' : 'header.user'))
 const themeIcon = computed(() =>
   themeMode.value === 'system'
     ? 'i-mdi-monitor'
@@ -671,7 +671,7 @@ onBeforeUnmount(() => {
           :title="t(user.loadFailed ? 'header.userFailed' : 'header.userMenu')"
           :aria-label="`${userLabel} · ${t('header.userMenu')}`"
         >
-          <UserAvatar :name="user.username" />
+          <UserAvatar :name="user.displayName" />
           <span v-if="!props.compactViewport" class="rw-avatar-name">{{ userLabel }}</span>
           <i class="i-mdi-chevron-down rw-chevron" aria-hidden="true" />
         </button>

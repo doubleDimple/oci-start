@@ -24,26 +24,28 @@ import org.springframework.web.client.RestTemplate;
 import javax.annotation.Resource;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
+import javax.servlet.http.HttpSession;
 import java.io.IOException;
+import java.io.Serializable;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.util.Base64;
 import java.util.HashMap;
 import java.util.Map;
-import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 
 import static com.doubledimple.ociserver.utils.DesktopUtils.isMobileRequest;
 
 /**
- * @version 1.0.0
- * @ClassName GithubLoginController
- * @Description GitHub登录控制器
- * @Author doubleDimple
- * @Date 2024-11-21 11:09
+ * GitHub OAuth2 登录控制器（使用绑定 HttpSession 的一次性 State 防止 OAuth Login CSRF）
  */
 @Controller
 @Slf4j
 public class GithubLoginController extends BaseController {
+
+    private static final String SESSION_OAUTH_STATE = "oauth.github.state";
+    private static final long STATE_TTL_MS = 5 * 60 * 1000L;
 
     @Resource
     private SystemConfigService systemConfigService;
@@ -59,13 +61,17 @@ public class GithubLoginController extends BaseController {
     private LoginTenancyGateService loginTenancyGateService;
     @Resource
     private RestTemplate restTemplate;
-    private static final Map<String, StateInfo> STATE_CACHE = new ConcurrentHashMap<>();
 
-    private static class StateInfo {
+    private final SecureRandom secureRandom = new SecureRandom();
+
+    private static final class StateInfo implements Serializable {
+        private static final long serialVersionUID = 1L;
+        final String state;
         final long expireTime;
         final boolean rememberMe;
 
-        StateInfo(long expireTime, boolean rememberMe) {
+        StateInfo(String state, long expireTime, boolean rememberMe) {
+            this.state = state;
             this.expireTime = expireTime;
             this.rememberMe = rememberMe;
         }
@@ -89,8 +95,8 @@ public class GithubLoginController extends BaseController {
             HttpServletRequest request) {
         try {
             globalLoginGuard.assertAllowed();
-            if (!loginTenancyGateService.isSessionVerified(request)) {
-                String clientIp = loginFailureGuard.assertAllowed(request);
+            String clientIp = loginFailureGuard.assertAllowed(request);
+            if (loginTenancyGateService != null && !loginTenancyGateService.isSessionVerified(request)) {
                 loginFailureGuard.failed(clientIp, "tenancy-gate", true);
                 return ResponseEntity.status(HttpStatus.FORBIDDEN)
                         .cacheControl(CacheControl.noStore()).body("请先完成云账户（租户）名称校验");
@@ -100,13 +106,14 @@ public class GithubLoginController extends BaseController {
                 return ResponseEntity.badRequest().body("GitHub登录未启用");
             }
             boolean isRememberMe = parseRememberMe(rememberMe);
-            String state = UUID.randomUUID().toString();
-            STATE_CACHE.put(state, new StateInfo(System.currentTimeMillis() + 5 * 60 * 1000, isRememberMe));
-            cleanExpiredStates();
+            String state = generateStateToken();
+            HttpSession session = request.getSession(true);
+            session.setAttribute(SESSION_OAUTH_STATE,
+                    new StateInfo(state, System.currentTimeMillis() + STATE_TTL_MS, isRememberMe));
             log.info("Generated GitHub login state, rememberMe={}", isRememberMe);
             String url = String.format(
                     "https://github.com/login/oauth/authorize?client_id=%s&redirect_uri=%s&scope=read:user&state=%s",
-                    config.getClientId(),
+                    URLEncoder.encode(config.getClientId(), StandardCharsets.UTF_8.name()),
                     URLEncoder.encode(config.getRedirectUri(), StandardCharsets.UTF_8.name()),
                     URLEncoder.encode(state, StandardCharsets.UTF_8.name())
             );
@@ -114,10 +121,12 @@ public class GithubLoginController extends BaseController {
         } catch (GlobalLoginGuard.LoginGuardException e) {
             return ResponseEntity.status(e.isBlocked() ? HttpStatus.FORBIDDEN : HttpStatus.SERVICE_UNAVAILABLE)
                     .cacheControl(CacheControl.noStore()).body(e.getMessage());
+        } catch (IpBannedException e) {
+            throw e;
         } catch (Exception e) {
             log.error("获取GitHub登录URL失败", e);
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                    .body("获取GitHub登录URL失败: " + e.getMessage());
+                    .body("获取GitHub登录URL失败");
         }
     }
 
@@ -133,10 +142,10 @@ public class GithubLoginController extends BaseController {
         try {
             globalLoginGuard.assertAllowed();
             String clientIp = loginFailureGuard.assertAllowed(request);
-            log.info("Receiving GitHub callback. Code len: {}, State: {}", code.length(), state);
-            StateInfo stateInfo = STATE_CACHE.remove(state);
+            HttpSession session = request.getSession(false);
+            StateInfo stateInfo = consumeSessionState(session, state);
             if (stateInfo == null) {
-                log.warn("非法登录请求：State 不存在或已被使用. State: {}", state);
+                log.warn("非法 GitHub 登录回调：会话 State 缺失或不匹配");
                 throw new RuntimeException("请求无效或页面已过期，请刷新后重试");
             }
             if (System.currentTimeMillis() > stateInfo.expireTime) {
@@ -149,7 +158,9 @@ public class GithubLoginController extends BaseController {
             }
             String accessToken = getGithubAccessToken(code, config);
             GithubUser githubUser = getGithubUser(accessToken);
-            if (!config.getGithubId().equals(String.valueOf(githubUser.getId()))) {
+            if (githubUser == null || githubUser.getId() == null
+                    || StringUtils.isBlank(config.getGithubId())
+                    || !config.getGithubId().trim().equals(String.valueOf(githubUser.getId()))) {
                 throw new RuntimeException("未授权的GitHub账号 (ID不匹配)");
             }
 
@@ -165,7 +176,10 @@ public class GithubLoginController extends BaseController {
                 sessionAttempted[0] = true;
                 StpUtil.login(localUser.getUsername(), stateInfo.rememberMe);
             }, () -> { if (sessionAttempted[0]) StpUtil.logout(); }));
-            log.info("GitHub login success, user={}, rememberMe={}", localUser.getUsername(), stateInfo.rememberMe);
+            if (loginTenancyGateService != null) {
+                loginTenancyGateService.clearSession(request);
+            }
+            log.info("GitHub login success, user={}, rememberMe={}", loginUserService.resolveLogDisplayName(localUser), stateInfo.rememberMe);
 
             String redirectUrl = isMobileRequest(request) ? "/m/tenants" : "/index";
             response.sendRedirect(redirectUrl);
@@ -182,12 +196,29 @@ public class GithubLoginController extends BaseController {
         }
     }
 
-    /**
-     * 清理过期的 State
-     */
-    private void cleanExpiredStates() {
-        long now = System.currentTimeMillis();
-        STATE_CACHE.entrySet().removeIf(entry -> now > entry.getValue().expireTime);
+    private String generateStateToken() {
+        byte[] bytes = new byte[24];
+        secureRandom.nextBytes(bytes);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+    }
+
+    private static StateInfo consumeSessionState(HttpSession session, String providedState) {
+        if (session == null || StringUtils.isBlank(providedState)) {
+            return null;
+        }
+        Object storedObj = session.getAttribute(SESSION_OAUTH_STATE);
+        session.removeAttribute(SESSION_OAUTH_STATE);
+        if (!(storedObj instanceof StateInfo)) {
+            return null;
+        }
+        StateInfo info = (StateInfo) storedObj;
+        if (StringUtils.isBlank(info.state)
+                || !MessageDigest.isEqual(
+                        info.state.getBytes(StandardCharsets.UTF_8),
+                        providedState.getBytes(StandardCharsets.UTF_8))) {
+            return null;
+        }
+        return info;
     }
 
     private String getGithubAccessToken(String code, GithubConfig config) {
@@ -227,16 +258,4 @@ public class GithubLoginController extends BaseController {
 
         return response.getBody();
     }
-
-    /*private Authentication createAuthentication(GithubUser githubUser) {
-        List<GrantedAuthority> authorities = Collections.singletonList(
-                new SimpleGrantedAuthority("ROLE_USER")
-        );
-        return new UsernamePasswordAuthenticationToken(
-                githubUser.getLogin(),
-                "",
-                authorities
-        );
-    }*/
-
 }

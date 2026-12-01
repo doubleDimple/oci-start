@@ -177,6 +177,10 @@ public class SshWebSocketHandler extends TextWebSocketHandler {
                 int carry = 0;
                 while (isActive(connection)) {
                     int length = reader.read(buffer, carry, buffer.length - carry);
+                    if (sessionGuard != null && !sessionGuard.verifyActive(connection.webSocket)) {
+                        closeConnection(connection, WebSocketSessionGuard.UNAUTHORIZED_CLOSE, false);
+                        return;
+                    }
                     if (length == -1) {
                         if (carry != 0) sendRaw(connection, "\uFFFD");
                         closeConnection(connection, CloseStatus.NORMAL, true);

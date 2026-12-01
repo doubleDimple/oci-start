@@ -5,6 +5,7 @@ import com.doubledimple.dao.entity.InstanceDetails;
 import com.doubledimple.dao.entity.Tenant;
 import com.doubledimple.dao.repository.ConsoleConnectionRepository;
 import com.doubledimple.dao.repository.TenantRepository;
+import com.doubledimple.ociserver.config.socket.WebSocketAuthHandshakeInterceptor;
 import com.doubledimple.ociserver.config.socket.WebSocketSessionGuard;
 import com.doubledimple.ociserver.config.socket.WebsockifyConfig;
 import com.doubledimple.ociserver.config.TenantProxyBinder;
@@ -93,6 +94,9 @@ public class ConsoleWebSocketHandler extends TextWebSocketHandler {
 
     @Autowired(required = false)
     private WebSocketSessionGuard sessionGuard;
+
+    @Autowired(required = false)
+    private VncProxyWebSocketHandler vncProxyHandler;
 
     private final Map<String, Session> sshSessions = new ConcurrentHashMap<>();
     private final Map<String, OutputStream> outputStreams = new ConcurrentHashMap<>();
@@ -925,7 +929,17 @@ public class ConsoleWebSocketHandler extends TextWebSocketHandler {
             response.put("connectionId", connectionId);
             response.put("command", vncCommand);
 
-            // 启动 websockify：0.0.0.0:wsPort → 127.0.0.1:vncPort
+            // 优先注册经 Sa-Token 鉴权的内置 VNC 二进制 WebSocket 代理（/ws/vnc/{vncId}）
+            String vncPath = null;
+            Object ownerLoginObj = webSocketSession.getAttributes() != null
+                    ? webSocketSession.getAttributes().get(WebSocketAuthHandshakeInterceptor.ATTR_LOGIN_ID)
+                    : null;
+            if (vncProxyHandler != null && ownerLoginObj instanceof String && !((String) ownerLoginObj).trim().isEmpty()) {
+                vncPath = vncProxyHandler.registerRoute(sessionId, ((String) ownerLoginObj).trim(), vncPort);
+                response.put("vncPath", vncPath);
+            }
+
+            // 兼容旧桌面端回退：仅按默认 127.0.0.1 尝试启动 websockify（不强制依赖）
             int websockifyPort = websockifyService.startWebsockifyProxy(sessionId, tunnel.portReservation,
                     () -> tunnel.listenerReady.get() && isVncTunnelActive(webSocketSession, preparation, tunnel));
             requireConsoleActive(webSocketSession);
@@ -933,22 +947,26 @@ public class ConsoleWebSocketHandler extends TextWebSocketHandler {
             // survived proxy startup. Never publish a port for an exited tunnel.
             if (tunnel.destroyed.get() || !tunnel.process.isAlive()) throw new IOException(tunnel.failureMessage());
 
-            if (websockifyPort > 0) {
+            if (vncPath != null) {
+                if (websockifyPort > 0) {
+                    response.put("websockifyPort", websockifyPort);
+                }
+                response.put("vncUrl", vncPath);
+                response.put("message", "受鉴权的 VNC 代理通道已就绪，等待浏览器完成 VNC 握手");
+                sendMessage(webSocketSession, "内置鉴权 VNC 代理已就绪: " + vncPath + " → 127.0.0.1:" + vncPort + "\r\n");
+            } else if (websockifyPort > 0) {
                 response.put("websockifyPort", websockifyPort);
-                // 客户端用公网 IP + websockify 端口（HTTP 直连）；HTTPS 走 /websockify/{port}
                 response.put("vncUrl", String.format("ws://%s:%d/", serverIp, websockifyPort));
                 response.put("message", String.format("转发代理已就绪（端口 %d），等待浏览器完成 VNC 握手", websockifyPort));
 
                 sendMessage(webSocketSession, String.format(
                         "websockify 已监听: %s:%d → 127.0.0.1:%d，尚未确认画面连接\r\n",
                         serverIp, websockifyPort, vncPort));
-                sendMessage(webSocketSession, "   HTTP: ws://" + serverIp + ":" + websockifyPort + "/\r\n");
-                sendMessage(webSocketSession, "   HTTPS 反代: wss://host/websockify/" + websockifyPort + "\r\n");
             } else {
                 // 本地转发仅绑 127.0.0.1，外网 VNC 客户端无法直连；明确告知
-                sendMessage(webSocketSession, "⚠️ websockify 启动失败，浏览器/Mac 无法显示画面\r\n");
-                sendMessage(webSocketSession, "   请检查: 1) 是否安装 websockify  2) 本机 127.0.0.1:"
-                        + vncPort + " 是否已绑定  3) 服务端日志 Websockify 错误\r\n");
+                sendMessage(webSocketSession, "⚠️ VNC 代理通道启动失败，浏览器/Mac 无法显示画面\r\n");
+                sendMessage(webSocketSession, "   请检查: 1) 本机 127.0.0.1:"
+                        + vncPort + " 是否已绑定  2) 服务端日志错误\r\n");
                 websockifyService.stopWebsockifyProxy(sessionId);
                 return false;
             }
@@ -963,6 +981,9 @@ public class ConsoleWebSocketHandler extends TextWebSocketHandler {
 
         } catch (IOException | RuntimeException e) {
             // Startup can complete after a close callback has already cleaned up.
+            if (vncProxyHandler != null) {
+                vncProxyHandler.revokeRoutesForConsoleSession(sessionId);
+            }
             websockifyService.stopWebsockifyProxy(sessionId);
             throw e;
         }
@@ -1258,7 +1279,10 @@ public class ConsoleWebSocketHandler extends TextWebSocketHandler {
         String sessionId = webSocketSession.getId();
         cancelConsolePreparation(sessionId);
 
-        // 停止websockify代理
+        // 停止鉴权 VNC 代理与 websockify 代理
+        if (vncProxyHandler != null) {
+            vncProxyHandler.revokeRoutesForConsoleSession(sessionId);
+        }
         websockifyService.stopWebsockifyProxy(sessionId);
 
         // 停止SSH隧道进程（含 reader 线程）
@@ -1359,6 +1383,9 @@ public class ConsoleWebSocketHandler extends TextWebSocketHandler {
 
     /** One stable lock for output, errors, readiness and heartbeat responses. */
     private void sendJson(WebSocketSession session, Map<String, Object> response) throws IOException {
+        if (sessionGuard != null && !sessionGuard.verifyActive(session)) {
+            throw new IOException("Console WebSocket session expired");
+        }
         Object lock = sessionLocks.get(session.getId());
         if (lock == null) throw new IOException("Console WebSocket is closed");
         synchronized (lock) {
@@ -1395,7 +1422,10 @@ public class ConsoleWebSocketHandler extends TextWebSocketHandler {
         String sessionId = session.getId();
         cancelConsolePreparation(sessionId);
 
-        // 停止websockify代理
+        // 停止鉴权 VNC 代理与 websockify 代理
+        if (vncProxyHandler != null) {
+            vncProxyHandler.revokeRoutesForConsoleSession(sessionId);
+        }
         websockifyService.stopWebsockifyProxy(sessionId);
 
         // 停止SSH隧道进程（含 reader 线程）

@@ -407,6 +407,9 @@ public class AiChatWebSocketHandler extends TextWebSocketHandler {
      * 提取重复的推送逻辑
      */
     private void pushChunkToFrontend(WebSocketSession session, String chunk, StringBuilder accumulator) {
+        if (sessionGuard != null && !sessionGuard.verifyActive(session)) {
+            throw new IllegalStateException("AI chat session unauthorized or expired");
+        }
         if (sessions.get(session.getId()) != session || !session.isOpen()) {
             throw new IllegalStateException("AI chat session is closed");
         }
@@ -515,6 +518,10 @@ public class AiChatWebSocketHandler extends TextWebSocketHandler {
         // 使用延时任务线程池进行心跳检测
         ScheduledFuture<?> heartbeatTask = delayedTaskExecutor.scheduleAtFixedRate(() -> {
             try {
+                if (sessionGuard != null && !sessionGuard.verifyActive(session)) {
+                    cancelHeartbeat(sessionId);
+                    return;
+                }
                 if (session.isOpen()) {
                     sendMessage(session, createMessage("heartbeat", "heartbeat", "heartbeat"));
                 } else {

@@ -35,6 +35,28 @@ const mobileListId = computed(() => `boot-task-details-${props.group.id}-${props
 const mobileRows = computed(() => typeof route.query.mobileRecord === 'string' && route.query.mobileRecord.startsWith(`${mobileListId.value}:`) ? rows.value : pageRows.value)
 const error = computed(() => problem.value ? problem.value.detail || t(`bootTasks.errors.${problem.value.key}`) : '')
 const hasOverlay = computed(() => operation.value !== null || !!logTask.value)
+const groupTaskType = computed(() => props.group.taskType || 'CREATE')
+function taskTypeLabel(type?: string): string {
+  if (type === 'RESIZE') return '扩容轮询'
+  if (type === 'START') return '停机启动'
+  return '新建抢机'
+}
+function taskTypeTagType(type?: string): 'primary' | 'warning' | 'success' {
+  if (type === 'RESIZE') return 'warning'
+  if (type === 'START') return 'success'
+  return 'primary'
+}
+function rowTargetSummary(row: BootTaskDetail): string {
+  if (row.taskType === 'RESIZE' || row.taskType === 'START') {
+    return row.targetInstanceName || row.targetInstanceId || '—'
+  }
+  return [row.operatingSystem, row.operatingSystemVersion].filter(Boolean).join(' ') || '—'
+}
+function rowSpecSummary(row: BootTaskDetail): string {
+  if (row.taskType === 'RESIZE') return `扩容目标 ${row.ocpu}C / ${row.memory}GB`
+  if (row.taskType === 'START') return `停机启动 (${row.ocpu}C / ${row.memory}GB)`
+  return `${row.ocpu}C / ${row.memory}GB · ${row.disk}GB`
+}
 
 function number(value: string | number) {
   return new Intl.NumberFormat(locale.value === 'zh' ? 'zh-CN' : 'en-US').format(typeof value === 'string' ? BigInt(value) : value)
@@ -150,6 +172,9 @@ const ElTableColumn = BaseTableColumn<BootTaskDetail>
               <span class="overview-title" :title="group.defName || group.tenancyName || group.id">
                 {{ group.defName || group.tenancyName || group.id }}
               </span>
+              <el-tag :type="taskTypeTagType(groupTaskType)" size="small" effect="light" class="overview-tag">
+                {{ taskTypeLabel(groupTaskType) }}
+              </el-tag>
               <el-tag :type="group.openBootFlag ? 'success' : 'info'" size="small" effect="light" class="overview-tag">
                 <i :class="group.openBootFlag ? 'i-mdi-play-circle-outline' : 'i-mdi-stop-circle-outline'" />
                 {{ t(group.openBootFlag ? 'bootTasks.statuses.active' : 'bootTasks.statuses.idle') }}
@@ -157,6 +182,10 @@ const ElTableColumn = BaseTableColumn<BootTaskDetail>
               <el-tag size="small" effect="plain" class="overview-tag arch-tag">{{ group.architecture }}</el-tag>
             </div>
             <div class="overview-meta">
+              <span v-if="group.targetInstanceName || group.targetInstanceId" class="meta-item" :title="group.targetInstanceId">
+                <i class="i-mdi-server-outline" aria-hidden="true" />
+                {{ group.targetInstanceName || group.targetInstanceId }}
+              </span>
               <span v-if="group.regionName" class="meta-item" :title="group.regionName">
                 <i class="i-mdi-earth" aria-hidden="true" />
                 {{ group.regionName }}
@@ -249,18 +278,18 @@ const ElTableColumn = BaseTableColumn<BootTaskDetail>
             <span class="id-badge">#{{ row.id }}</span>
           </template>
         </el-table-column>
-        <el-table-column :label="t('bootTasks.columns.system')" width="200" show-overflow-tooltip>
+        <el-table-column :label="groupTaskType === 'CREATE' ? t('bootTasks.columns.system') : '目标实例'" width="220" show-overflow-tooltip>
           <template #default="{ row }">
-            <div class="system-cell" :title="[row.operatingSystem, row.operatingSystemVersion].filter(Boolean).join(' ') || '—'">
-              <i class="i-mdi-linux" aria-hidden="true" />
-              <span>{{ [row.operatingSystem, row.operatingSystemVersion].filter(Boolean).join(' ') || '—' }}</span>
+            <div class="system-cell" :title="rowTargetSummary(row)">
+              <i :class="row.taskType === 'CREATE' ? 'i-mdi-linux' : 'i-mdi-server-outline'" aria-hidden="true" />
+              <span>{{ rowTargetSummary(row) }}</span>
             </div>
           </template>
         </el-table-column>
-        <el-table-column :label="t('bootTasks.columns.config')" width="320" show-overflow-tooltip>
+        <el-table-column :label="t('bootTasks.columns.config')" width="300" show-overflow-tooltip>
           <template #default="{ row }">
             <div class="spec-cell">
-              <span class="spec-primary">{{ row.ocpu }}C / {{ row.memory }}GB · {{ row.disk }}GB</span>
+              <span class="spec-primary">{{ rowSpecSummary(row) }}</span>
               <span class="spec-arch">{{ row.architecture }}</span>
             </div>
           </template>

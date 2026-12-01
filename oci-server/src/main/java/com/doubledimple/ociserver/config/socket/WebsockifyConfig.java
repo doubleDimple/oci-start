@@ -21,21 +21,14 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 
 /**
- * Websockify 进程管理：把本机 VNC(TCP) 转成 WebSocket，供 noVNC 使用。
+ * Websockify 进程管理：把本机 VNC(TCP) 转成 WebSocket（仅作兼容回退）。
  * <p>
- * VNC 就绪由本次 SSH 自身的监听确认消息提供，不再绑定或连接其转发端口。
- * websockify 自身的 WebSocket 监听端口可使用 TCP 检查。
+ * 浏览器 VNC 画面现优先经由 Spring 内部受 Sa-Token 鉴权与同源校验的 {@code /ws/vnc/{vncId}}
+ * 代理直连本机回环 VNC 转发端口，无需额外对外暴露端口。
  * <p>
- * 若配置了反代，需类似：
- * <pre>
- * location ~ ^/websockify/(\d+)$ {
- *     proxy_pass http://127.0.0.1:$1;
- *     proxy_http_version 1.1;
- *     proxy_set_header Upgrade $http_upgrade;
- *     proxy_set_header Connection "upgrade";
- *     proxy_read_timeout 86400;
- * }
- * </pre>
+ * <strong>安全警告：</strong>严禁在 Nginx 中配置无鉴权的 {@code location ~ ^/websockify/(\d+)$}
+ * 将任意端口反代到 {@code 127.0.0.1:$1}，否则会造成未登录 VNC 劫持与本机任意端口暴露（SSRF）。
+ * 只需正常反代主应用的 {@code /ws/} WebSocket 升级路径即可。
  */
 @Slf4j
 @Service

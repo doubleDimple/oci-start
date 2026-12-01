@@ -11,7 +11,7 @@ export interface GoogleSecurityConfig {
 export interface MfaSecurityConfig { enabled: boolean; issuer: string; hasSecretKey: boolean }
 export interface TurnstileSecurityConfig { enabled: boolean; siteKey: string; hasSecretKey: boolean }
 export interface SecuritySettings {
-  currentUsername: string; siteLogoName: string; loginTenancyName: string
+  currentUsername: string; currentNickname: string; siteLogoName: string; loginTenancyName: string
   github: GithubSecurityConfig; google: GoogleSecurityConfig; mfa: MfaSecurityConfig
   turnstile: TurnstileSecurityConfig
 }
@@ -24,7 +24,7 @@ export interface GithubIdentity { id: string; login: string }
 export interface MfaEnrollment { secretKey: string | null; qrCode: string | null }
 export type SecuritySettingsErrorKey = 'invalidInput' | 'invalidResponse' | 'requestFailed' | 'timeout'
   | 'cancelled' | 'unauthorized' | 'forbidden' | 'notFound' | 'verifyFailed' | 'githubLookupFailed' | 'saveMismatch'
-  | 'currentPasswordIncorrect' | 'usernameExists' | 'usernameSameAsTenancy'
+  | 'currentPasswordIncorrect' | 'usernameExists' | 'usernameSameAsTenancy' | 'nicknameSameAsUsername'
 export class SecuritySettingsApiError extends Error {
   constructor(public key: SecuritySettingsErrorKey, public detail = '', public writeAttempted = false) {
     super(key)
@@ -50,7 +50,7 @@ function configs(value: Record<string, unknown>): SecuritySettings {
   if (githubId && !validGithubId(githubId)) return invalid()
   // Explicit projection: never retain legacy secret fields even if an older server sends them.
   return {
-    currentUsername: text(value.currentUsername), siteLogoName: text(value.siteLogoName),
+    currentUsername: text(value.currentUsername), currentNickname: text(value.currentNickname), siteLogoName: text(value.siteLogoName),
     loginTenancyName: text(value.loginTenancyName),
     github: { enabled: boolean(github.enabled), userName: text(github.userName), githubId,
       clientId: text(github.clientId), redirectUri: text(github.redirectUri), hasClientSecret: boolean(github.hasClientSecret) },
@@ -123,6 +123,11 @@ export function normalizeLoginTenancyName(value: string): string {
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{1,31}$/.test(name)) return badInput()
   return name
 }
+export function normalizeNickname(value: string): string {
+  const name = stringInput(value).trim()
+  if (name.length > 32 || /[\u0000-\u001f\u007f]/.test(name)) return badInput()
+  return name
+}
 export function normalizeAccountSecurity(input: AccountSecurityInput): AccountSecurityInput {
   const currentPassword = stringInput(input.currentPassword)
   const newUsername = input.newUsername === undefined ? '' : stringInput(input.newUsername).trim()
@@ -168,6 +173,22 @@ export function updateSecurityLogo(logoName: string): Promise<void> {
   return mutation(() => tenantPost(`${BASE}/settings/logo`, new URLSearchParams({ logoName: name }), {
     ...writeOptions, headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
   }), body => { if (!object(body) || body.code !== 200 || body.msg !== 'success') return invalid() })
+}
+export async function updateSecurityNickname(nickname: string): Promise<{ nickname: string }> {
+  const normalized = normalizeNickname(nickname)
+  try {
+    const body = await tenantPost(`${BASE}/settings/nickname`, { nickname: normalized }, writeOptions)
+    return { nickname: text(unwrap(body).nickname) }
+  } catch (cause) {
+    const rejection: unknown = isAxiosError(cause) ? cause.response?.data : null
+    if (isAxiosError(cause) && cause.response?.status === 400 && object(rejection)
+      && rejection.success === false && rejection.writeAttempted === false
+      && (rejection.errorKey === 'nicknameSameAsUsername' || rejection.errorKey === 'invalidInput')) {
+      throw new SecuritySettingsApiError(rejection.errorKey, safeDetail(rejection.message, []), false)
+    }
+    const problem = securitySettingsError(cause)
+    throw new SecuritySettingsApiError(problem.key, problem.detail, true)
+  }
 }
 export function updateSecurityLoginTenancy(tenancyName: string): Promise<{ loginTenancyName: string }> {
   const normalized = normalizeLoginTenancyName(tenancyName)

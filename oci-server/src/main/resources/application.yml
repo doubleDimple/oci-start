@@ -83,6 +83,13 @@ server:
   forward-headers-strategy: none
   max-http-header-size: 81920
   port: 9856
+  servlet:
+    session:
+      cookie:
+        http-only: true
+        same-site: lax
+        # 公网 HTTPS 部署建议设置环境变量 SA_TOKEN_COOKIE_SECURE=true
+        secure: ${SA_TOKEN_COOKIE_SECURE:false}
 
 client-ip:
   # 默认不信任代理。与本机 Nginx 并用时配置 127.0.0.1/32,::1/128，详见 README。
@@ -147,3 +154,5 @@ sa-token:
   cookie:
     http-only: true
     same-site: Lax
+    # 公网 HTTPS 部署建议设置环境变量 SA_TOKEN_COOKIE_SECURE=true
+    secure: ${SA_TOKEN_COOKIE_SECURE:false}
