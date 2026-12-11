@@ -202,7 +202,7 @@ location ~ ^/websockify/(\d+)$ {
 | [DartNode](https://dartnode.com) | 为开源项目提供 VPS |
 | [<img src="https://edgeone.ai/media/34fe3a45-492d-4ea4-ae5d-ea1087ca7b4b.png" width="140" alt="Tencent EdgeOne" />](https://edgeone.ai/zh?from=github) | CDN 加速与安全防护 |
 
-### ChatGPT Pro 订阅申请
+### 感谢 OpenAI
 
 <a href="https://openai.com/brand/">
   <picture>
@@ -211,7 +211,7 @@ location ~ ^/websockify/(\d+)$ {
   </picture>
 </a>
 
-OCI-Start 维护者已向 OpenAI 申请免费的 ChatGPT Pro 订阅，用于项目开发和维护。
+感谢 OpenAI 为 OCI-Start 维护者提供免费的 ChatGPT Pro 订阅，支持项目的开发与日常维护。
 
 <sub>OpenAI 标识归 OpenAI 所有。</sub>
 

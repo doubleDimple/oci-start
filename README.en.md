@@ -203,7 +203,7 @@ Thank you to the organizations that support OCI-Start.
 | [DartNode](https://dartnode.com) | Free VPS hosting for open source |
 | [<img src="https://edgeone.ai/media/34fe3a45-492d-4ea4-ae5d-ea1087ca7b4b.png" width="140" alt="Tencent EdgeOne">](https://edgeone.ai/?from=github) | CDN acceleration and security |
 
-### ChatGPT Pro subscription application
+### Thanks to OpenAI
 
 <a href="https://openai.com/brand/">
   <picture>
@@ -212,7 +212,7 @@ Thank you to the organizations that support OCI-Start.
   </picture>
 </a>
 
-The OCI-Start maintainer has applied to OpenAI for a complimentary ChatGPT Pro subscription to help develop and maintain the project.
+Thank you to OpenAI for providing the OCI-Start maintainer with a complimentary ChatGPT Pro subscription to support development and day-to-day maintenance.
 
 <sub>The OpenAI logo is a trademark of OpenAI.</sub>
 
