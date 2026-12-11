@@ -2,7 +2,7 @@
 
 # OCI-Start
 
-**基于 API 集成的 Oracle Cloud 实例创建与管理系统**
+**通过 Web 面板调用 Oracle Cloud API，创建、管理和监控云实例。**
 
 [![Stars](https://img.shields.io/github/stars/doubleDimple/oci-start?style=flat-square&logo=github&color=yellow)](https://github.com/doubleDimple/oci-start/stargazers)
 [![License](https://img.shields.io/github/license/doubleDimple/oci-start?style=flat-square&color=blue)](LICENSE)
@@ -10,125 +10,98 @@
 [![Java](https://img.shields.io/badge/Java-8+-ED8B00?style=flat-square&logo=java&logoColor=white)](https://www.java.com)
 [![Docker](https://img.shields.io/badge/Docker-Ready-2496ED?style=flat-square&logo=docker&logoColor=white)](https://www.docker.com)
 
-[English](./README.en.md) · [快速开始](#快速开始) · [部署](#部署) · [配置](#配置) · [截图](#截图)
+**简体中文** · [English](./README.en.md)
+
+[功能特性](#功能特性) · [快速开始](#快速开始) · [配置](#配置) · [截图](#截图) · [赞助商](#赞助商)
 
 </div>
 
----
-
-> ⚠️ **使用须知**
-> 本项目完全开源,请各位开发者遵守基本操守。**严禁** 修改功能后引导他人部署以盗取账号信息。勿以恶小而为之,勿以善小而不为。
-
----
+> [!IMPORTANT]
+> 本项目开源供学习与研究使用。严禁修改代码后诱导他人部署，以窃取账号凭据。
 
 ## 功能特性
 
-OCI-Start 提供完整的 Oracle Cloud 实例生命周期管理能力,涵盖创建、配置、监控到回收的全流程。
-
-### 实例管理
-- 多 API 多实例并发开机
-- 实例启动 / 停止 / 同步 / 终止
-- 实例流量实时监控
-- 系统救援模式一键触发
-
-### 网络与存储
-- 一键创建附属 VNIC
-- 引导卷名称及 VPU 修改
-- IPv4 / IPv6 一键切换
-- IP 质量自动检测与切换
-
-### 账户与安全
-- 多租户 API 管理
-- 区域订阅与切换
-- 安全规则可视化管理
-- Admin 用户查询与添加
-
-### 系统特性
-- 私钥本地 H2 数据库存储,**不上传任何远端**
-- Telegram 机器人仅推送抢机通知,不留存账号数据
-- Web 可视化面板,直观操作
-
----
+| 模块 | 支持的操作 |
+| --- | --- |
+| 实例管理 | 通过多个 API 并发创建实例，启动、停止、同步或终止实例，实时查看流量，一键进入救援模式 |
+| 网络与存储 | 创建附属 VNIC，修改引导卷名称及 VPU，切换 IPv4 / IPv6，自动检测 IP 质量并切换 IP |
+| 账户与安全 | 管理多租户 API，订阅和切换区域，可视化管理安全规则，查询和添加管理员 |
+| 面板与通知 | 通过 Web 面板操作。API 私钥仅保存在本地 H2 数据库。Telegram 机器人仅推送抢机通知，不留存账号数据 |
 
 ## 快速开始
 
 ### 环境要求
 
-| 组件 | 版本 |
-|------|------|
-| Java | 8 或更高 |
-| 系统 | Linux (推荐 Debian / Ubuntu) |
-| Docker | 可选,用于容器化部署 |
+| 组件 | 要求 |
+| --- | --- |
+| 操作系统 | Linux，推荐 Debian 或 Ubuntu |
+| Java | 脚本部署需要 JDK 8 或更高版本 |
+| Docker | 使用容器部署时需要 |
 
-Debian / Ubuntu 安装 JDK:
+在 Debian 或 Ubuntu 上可用以下命令安装 JDK。
 
 ```bash
 sudo apt update
 sudo apt install default-jdk
 ```
 
----
+### 部署
 
-## 部署
+在服务器的 root Shell 中选择一种方式部署。以下示例统一使用端口 `9856`。
 
-提供两种部署方式,任选其一。
+#### 脚本部署（推荐）
 
-### 方式一:脚本部署(推荐)
-
-> 新版本会自动检测并安装 Redis,如本机已部署 Redis 请先评估冲突。
+脚本启动时会检查 Java 和 websockify，并在首次部署时下载应用。
 
 ```bash
-# 创建工作目录
 mkdir -p oci-start && cd oci-start
-
-# 下载安装脚本
 wget -O oci-start.sh https://raw.githubusercontent.com/doubleDimple/shell-tools/master/oci-start.sh
 chmod +x oci-start.sh
-
-# 一键安装
-./oci-start.sh start
+./oci-start.sh start -p 9856
 ```
 
-常用命令:
+<details>
+<summary>服务管理命令</summary>
 
-```bash
-./oci-start.sh start       # 启动
-./oci-start.sh stop        # 停止
-./oci-start.sh restart     # 重启
-./oci-start.sh status      # 查看状态
-./oci-start.sh update      # 升级
-./oci-start.sh uninstall   # 卸载
-```
+| 操作 | 命令 |
+| --- | --- |
+| 在示例端口启动 | `./oci-start.sh start -p 9856` |
+| 停止 | `./oci-start.sh stop` |
+| 重启 | `./oci-start.sh restart` |
+| 查看状态 | `./oci-start.sh status` |
+| 升级 | `./oci-start.sh update` |
+| 卸载 | `./oci-start.sh uninstall` |
 
-### 方式二:Docker 部署
+</details>
+
+#### Docker 部署
 
 ```bash
 mkdir -p oci-start-docker && cd oci-start-docker
-
 wget -O docker.sh https://raw.githubusercontent.com/doubleDimple/shell-tools/master/docker.sh
 chmod +x docker.sh
-
-./docker.sh install        # 安装
-./docker.sh uninstall      # 卸载
+./docker.sh install -p 9856
 ```
 
-容器运维:
+<details>
+<summary>容器管理命令</summary>
 
-```bash
-docker ps -a               # 查看容器状态
-docker logs oci-start      # 查看日志
-docker logs -f oci-start   # 实时跟踪日志
-```
+| 操作 | 命令 |
+| --- | --- |
+| 查看容器状态 | `docker ps -a` |
+| 查看日志 | `docker logs oci-start` |
+| 实时跟踪日志 | `docker logs -f oci-start` |
+| 卸载 | `./docker.sh uninstall` |
 
-部署完成后,浏览器访问 `http://your-ip:9856`,使用配置的用户名密码登录即可。
+</details>
 
----
+部署完成后，在浏览器中打开 `http://<服务器 IP>:9856`，使用配置的用户名和密码登录。
 
 ## 配置
 
 ### 基础配置
 
-默认端口为 `9856`,如需修改:
+应用默认端口为 `9856`。使用部署脚本时可通过 `-p` 指定端口，直接运行应用时可设置 `server.port`。
 
 ```yaml
 server:
@@ -137,9 +110,11 @@ server:
 
 ### Nginx 反向代理
 
-客户端 IP 默认取实际连接来源,忽略所有代理请求头。仅使用公网 `IP:9856` 直连时,保持 `client-ip.trusted-proxies` 为空即可。
+公网直连时，应用使用实际连接来源识别客户端 IP。只通过公网 `IP:9856` 访问时，保留 `client-ip.trusted-proxies` 的默认空值，应用就会忽略代理请求头。
 
-如果同时使用公网端口直连和同机 Nginx / 宝塔反向代理,在应用配置中加入以下内容并重启应用:
+#### 同机 Nginx 或宝塔
+
+如果还需通过同一台主机上的 Nginx 或宝塔转发请求，请将本机回环地址加入可信代理，然后重启应用。
 
 ```yaml
 server:
@@ -149,9 +124,9 @@ client-ip:
   trusted-proxies: "127.0.0.1/32,::1/128"
 ```
 
-也可用环境变量 `CLIENT_IP_TRUSTED_PROXIES` 设置逗号分隔的可信代理 IP / CIDR,默认值为空。`server.forward-headers-strategy` 必须为 `none`,同时不能设置 `server.tomcat.remoteip.remote-ip-header` 或 `server.tomcat.remoteip.protocol-header`;冲突配置会阻止应用启动,以免容器提前改写连接来源。
+也可以用环境变量 `CLIENT_IP_TRUSTED_PROXIES` 指定可信代理 IP 或 CIDR，多个条目用逗号分隔。保持 `server.forward-headers-strategy: none`，并让 `server.tomcat.remoteip.remote-ip-header` 和 `server.tomcat.remoteip.protocol-header` 保持未设置状态。配置冲突时，应用会拒绝启动，以免容器提前改写连接来源。
 
-在 Nginx / 宝塔站点的 `server` 块内配置应用转发,确保 `/perform_login` 等登录路径也使用这些请求头,检查配置后重载 Nginx:
+在站点的 Nginx `server` 块中加入以下配置，确保登录路径（含 `/perform_login`）也经过此处。检查配置后重载 Nginx。
 
 ```nginx
 location / {
@@ -163,13 +138,17 @@ location / {
 }
 ```
 
-此示例适用于 Nginx 直接接收公网请求的单层代理,会覆盖客户端自行填写的 IP 头。公网端口直连请求仍使用真实连接 IP,只有来自已配置代理的请求才读取 `X-Forwarded-For`;应用从右向左剥离可信代理,取第一个不受信任的地址。其他 IP 头不用于登录封禁。可信代理请求缺少 `X-Forwarded-For`、可信链路段包含非法地址或无法确定客户端地址时,受 IP 保护的接口会拒绝访问。若前面还有 CDN / 负载均衡,应按实际链路配置可信代理和入口头部清洗,不要直接套用单层代理示例。
+#### 客户端 IP 与登录封禁
 
-Docker 部署中,应用看到的代理连接来源可能是网桥地址而非 `127.0.0.1`,应只配置实际代理的单个 IP 或必要的最小 CIDR。先确认公网直连和反代请求的连接来源能够区分;如果两者都被 NAT 成同一个地址,需调整网络或隔离入口后再信任该地址。不要信任整个内网,也不要配置 `0.0.0.0/0` 或 `::/0`。
+- **单层代理。** 上例适用于 Nginx 直接接收公网流量的场景。Nginx 会覆盖客户端传入的 IP 请求头。应用仅对来自可信代理的请求读取 `X-Forwarded-For`，从右向左跳过可信代理，取第一个不受信任的地址。公网直连请求仍使用实际连接 IP。
+- **封禁判定。** 其他 IP 请求头不参与登录封禁判定。若可信代理请求缺少 `X-Forwarded-For`、可信链路段包含非法地址，或无法确定客户端地址，受 IP 保护的接口将拒绝该请求。
+- **CDN 和负载均衡。** 如果 Nginx 前面还有代理，请按实际链路配置可信地址和入口处的请求头清洗规则。
+- **Docker 网桥。** 应用看到的代理来源可能是网桥地址。先确认公网直连和反向代理的连接来源可以区分，再信任实际代理的单个 IP 或必要的最小 CIDR。若 NAT 将两者映射为同一地址，请先调整网络或隔离入口。不要信任整个内网、`0.0.0.0/0` 或 `::/0`。
+- **历史误封。** 升级前产生的误封（例如 `127.0.0.1`）需要手动处理。请核对日志，在封禁管理中逐条解除已确认的误封。
 
-修复前产生的 `127.0.0.1` 等误封记录不会自动解除。核对历史日志后,按需在封禁管理中手动解封,不要批量解除所有封禁。
+#### VNC 控制台
 
-VNC 控制台还需要以下 WebSocket 转发配置:
+使用 VNC 控制台时，在 Nginx 中另行配置 WebSocket 转发。
 
 ```nginx
 location ~ ^/websockify/(\d+)$ {
@@ -184,99 +163,72 @@ location ~ ^/websockify/(\d+)$ {
 }
 ```
 
-> 旧版本升级时,删除旧 `security` 配置,并按上述要求检查可信代理及 `server.forward-headers-strategy` 配置。
+> 从旧版本升级时，请删除旧的 `security` 配置，并按上述说明检查可信代理和 `server.forward-headers-strategy`。
 
 ## 截图
 
-<div align="center">
+以下截图来自 OCI-Start 的 Redwood 界面，账号、实例、IP 地址和费用均为虚构的演示数据。
 
-### 主控面板
-<img width="900" alt="主界面" src="https://github.com/user-attachments/assets/23b9ab72-6212-42c3-a02c-3efa795ca9ea" />
+**业务概览**
 
-### 实例管理
-<img width="900" alt="实例管理" src="https://github.com/user-attachments/assets/af1ef632-84b9-4f08-a7d3-39480d518384" />
-
-### 系统配置
-<img width="900" alt="系统配置" src="https://github.com/user-attachments/assets/306f307b-61b7-4e7c-b786-3d9e39471c91" />
+<img width="960" alt="业务概览中的账号数、实例数与资源分布" src="./.github/assets/screenshots/dashboard-zh.png" />
 
 <details>
-<summary><b>查看更多截图</b></summary>
+<summary>查看实例、网络与预算管理界面</summary>
 
-<br>
+**实例列表**
 
-<img width="900" alt="高级设置" src="https://github.com/user-attachments/assets/15994398-0bc9-4bef-aa81-7b44c75021fb" />
-<img width="900" alt="功能页面" src="https://github.com/user-attachments/assets/bf98973a-d3f6-4f2a-836f-3698647b8f3f" />
-<img width="900" alt="监控界面" src="https://github.com/user-attachments/assets/3e8c0ce8-6077-4748-bc39-fc1fa70da08e" />
-<img width="900" alt="数据统计" src="https://github.com/user-attachments/assets/0794298d-702f-4af7-ad5b-6cb5c206fa54" />
+<img width="960" alt="实例列表中的运行状态、规格和示例 IP 地址" src="./.github/assets/screenshots/instances-zh.png" />
+
+**虚拟云网络**
+
+<img width="960" alt="虚拟云网络列表中的网段、子网与网关" src="./.github/assets/screenshots/network-zh.png" />
+
+**预算管理**
+
+<img width="960" alt="月度预算、实际支出与预警状态" src="./.github/assets/screenshots/budgets-zh.png" />
 
 </details>
 
-</div>
+## 赞助商
 
----
+感谢以下组织对 OCI-Start 的支持。
+
+| 赞助方 | 支持内容 |
+| --- | --- |
+| [ForZTN](https://sponsorship.forztn.com/github/doubleDimple/oci-start) | 项目赞助 |
+| [YxVM](https://yxvm.com/aff.php?aff=762) | 服务器资源 |
+| [NodeSeek](https://github.com/NodeSeekDev/NodeSupport) | 社区与基础设施支持 |
+| [DartNode](https://dartnode.com) | 为开源项目提供 VPS |
+| [<img src="https://edgeone.ai/media/34fe3a45-492d-4ea4-ae5d-ea1087ca7b4b.png" width="140" alt="Tencent EdgeOne" />](https://edgeone.ai/zh?from=github) | CDN 加速与安全防护 |
+
+### ChatGPT Pro 订阅申请
+
+<a href="https://openai.com/brand/">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./.github/assets/openai-blossom-white.svg" />
+    <img src="./.github/assets/openai-blossom-black.svg" width="48" height="48" alt="OpenAI" />
+  </picture>
+</a>
+
+OCI-Start 维护者已向 OpenAI 申请免费的 ChatGPT Pro 订阅，用于项目开发和维护。
+
+<sub>OpenAI 标识归 OpenAI 所有。</sub>
 
 ## 贡献
 
-欢迎提交 Issue 与 Pull Request。提交前请阅读 [CONTRIBUTING.md](./CONTRIBUTING.md) 了解开发流程、分支规范与 Commit 约定。
+欢迎提交 Issue 和 Pull Request。开发流程、分支命名和提交约定请参阅[贡献指南](./CONTRIBUTING.md)。
 
 <a href="https://github.com/doubleDimple/oci-start/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=doubleDimple/oci-start" />
+  <img src="https://contrib.rocks/image?repo=doubleDimple/oci-start" alt="OCI-Start 贡献者" />
 </a>
-
----
-
-## 赞助商
-
-感谢以下机构对本项目的持续支持:
-
-<table>
-  <tr>
-    <td align="center" width="25%">
-      <a href="https://sponsorship.forztn.com/github/doubleDimple/oci-start ">
-        <b>ForZTN</b><br>
-        <sub>赞助商-ForZTN</sub>
-      </a>
-    </td>
-    <td align="center" width="25%">
-      <a href="https://yxvm.com/aff.php?aff=762">
-        <b>YxVM</b><br>
-        <sub>服务器资源</sub>
-      </a>
-    </td>
-    <td align="center" width="25%">
-      <a href="https://github.com/NodeSeekDev/NodeSupport">
-        <b>NodeSeek</b><br>
-        <sub>社区论坛</sub>
-      </a>
-    </td>
-    <td align="center" width="25%">
-      <a href="https://dartnode.com">
-        <b>DartNode</b><br>
-        <sub>VPS提供商</sub>
-      </a>
-    </td>
-  </tr>
-  <tr>
-    <td align="center" colspan="4">
-      <a href="https://edgeone.ai/zh?from=github">
-        <img src="https://edgeone.ai/media/34fe3a45-492d-4ea4-ae5d-ea1087ca7b4b.png" width="280" alt="Tencent EdgeOne"/>
-      </a>
-      <br>
-      <sub>CDN 加速与安全防护由 <b>Tencent EdgeOne</b> 提供</sub>
-    </td>
-  </tr>
-</table>
-
----
 
 ## 捐赠
 
-感谢每一位支持本项目的捐赠者。捐赠二维码可在程序"关于"页面查看,捐赠后如需上榜请联系维护者。
+感谢每一位捐赠者。捐赠二维码在应用的「关于」页面。如希望在下表中署名，捐赠后可联系维护者。
 
 <details>
-<summary><b>捐赠记录(展开查看)</b></summary>
-
-<br>
+<summary>查看捐赠记录</summary>
 
 | 捐赠者 | 金额 / 物品 | 日期 |
 |:------|:-----------|:-----|
@@ -294,15 +246,13 @@ location ~ ^/websockify/(\d+)$ {
 | 匿名用户 | ¥10 | 2025-04-01 |
 | 匿名用户 | 云账号 | 2025-03-25 |
 | 柯南 | 云账号 | 2025-03-15 |
-| 匿名用户 | 云账号(升级) | 2025-03-08 |
+| 匿名用户 | 云账号（升级） | 2025-03-08 |
 | 匿名用户 | ¥9.9 | 2025-03-06 |
 | 柯南 | ¥100 | 2025-03-01 |
 | 匿名用户 | ¥200 | 2025-02-15 |
 | 匿名用户 | ¥50 | 2024-11-05 |
 
 </details>
-
----
 
 ## Star 趋势
 
@@ -312,23 +262,22 @@ location ~ ^/websockify/(\d+)$ {
 
 </div>
 
----
-
 ## 免责声明
 
 - 本项目及相关脚本**仅用于测试、学习与研究**。
-- 不保证内容的合法性、准确性、完整性与有效性,使用前请自行判断。
-- 使用者需先遵守所在地区法律法规,一切使用后果由使用者自行承担。
-- 维护者对脚本可能引发的任何问题(包括但不限于数据损失)**概不负责**。
-- 如任何单位或个人认为本项目侵犯其权利,请提供身份与权属证明,核实后将及时删除相关内容。
-- 任何方式查看本项目或使用相关脚本的行为,均视为已仔细阅读并接受本声明。
+- 不保证内容的合法性、准确性、完整性与有效性，使用前请自行判断。
+- 使用者需先遵守所在地区法律法规，一切使用后果由使用者自行承担。
+- 维护者对脚本可能引发的任何问题（包括但不限于数据损失）**概不负责**。
+- 如任何单位或个人认为本项目侵犯其权利，请提供身份与权属证明，核实后将及时删除相关内容。
+- 任何方式查看本项目或使用相关脚本的行为，均视为已仔细阅读并接受本声明。
 - 维护者保留随时变更或补充本声明的权利。
+
 ---
 
 <div align="center">
 
 **Made with care by [@doubleDimple](https://github.com/doubleDimple)**
 
-如果这个项目对你有帮助,欢迎点一个 Star ⭐
+如果这个项目对你有帮助，欢迎点一个 Star ⭐
 
 </div>

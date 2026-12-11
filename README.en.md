@@ -2,7 +2,7 @@
 
 # OCI-Start
 
-**A powerful system for creating and managing Oracle Cloud instances via API integration**
+**Create, manage, and monitor instances from a web dashboard using the Oracle Cloud API.**
 
 [![Stars](https://img.shields.io/github/stars/doubleDimple/oci-start?style=flat-square&logo=github&color=yellow)](https://github.com/doubleDimple/oci-start/stargazers)
 [![License](https://img.shields.io/github/license/doubleDimple/oci-start?style=flat-square&color=blue)](LICENSE)
@@ -10,125 +10,98 @@
 [![Java](https://img.shields.io/badge/Java-8+-ED8B00?style=flat-square&logo=java&logoColor=white)](https://www.java.com)
 [![Docker](https://img.shields.io/badge/Docker-Ready-2496ED?style=flat-square&logo=docker&logoColor=white)](https://www.docker.com)
 
-[简体中文](./README.md) · [Quick Start](#quick-start) · [Deployment](#deployment) · [Configuration](#configuration) · [Screenshots](#screenshots)
+[简体中文](./README.md) · **English**
+
+[Features](#features) · [Quick Start](#quick-start) · [Configuration](#configuration) · [Screenshots](#screenshots) · [Sponsors](#sponsors)
 
 </div>
 
----
-
-> ⚠️ **Important Notice**
-> This project is fully open source. Please respect basic developer ethics — **do not** fork this repository to modify its functionality and trick others into deploying it for the purpose of stealing their account credentials. Do no harm, however small.
-
----
+> [!IMPORTANT]
+> OCI-Start is open source. Never distribute a modified version that tricks users into deploying it to steal their cloud credentials.
 
 ## Features
 
-OCI-Start provides end-to-end lifecycle management for Oracle Cloud instances, covering creation, configuration, monitoring, and termination.
-
-### Instance Management
-- Concurrent boot across multiple APIs and instances
-- Start / stop / sync / terminate operations
-- Real-time traffic monitoring
-- One-click rescue mode
-
-### Network & Storage
-- Create secondary VNICs with a single click
-- Boot volume rename and VPU adjustment
-- Toggle between IPv4 and IPv6
-- Automatic IP quality detection and switching
-
-### Account & Security
-- Multi-tenant API management
-- Region subscription and switching
-- Visual security rule management
-- Admin user lookup and creation
-
-### System
-- API private keys stored locally in H2 database — **never uploaded**
-- Telegram bot used only for snatch notifications; no account data retained
-- Clean web-based dashboard for all operations
-
----
+| Area | Capabilities |
+| --- | --- |
+| Instances | Launch multiple instances concurrently across API accounts. Start, stop, sync, or terminate instances, monitor real-time traffic, and enter rescue mode. |
+| Network and storage | Create secondary VNICs, rename boot volumes, adjust volume performance (VPU), switch between IPv4 and IPv6, and automate IP quality checks and switching. |
+| Accounts and security | Manage API credentials for multiple tenancies, subscribe to and switch regions, edit security rules visually, and find or create admin users. |
+| System | Manage resources through the web dashboard. API private keys stay in the local H2 database. The Telegram bot sends instance provisioning notifications and retains no account data. |
 
 ## Quick Start
 
 ### Requirements
 
-| Component | Version |
-|-----------|---------|
-| Java | 8 or higher |
-| OS | Linux (Debian / Ubuntu recommended) |
-| Docker | Optional, for containerized deployment |
+| Component | Requirement |
+| --- | --- |
+| OS | Linux (Debian or Ubuntu recommended) |
+| Java | JDK 8 or later for script installation |
+| Docker | Required for container deployment |
 
-Install JDK on Debian / Ubuntu:
+On Debian or Ubuntu, install the JDK with the following commands.
 
 ```bash
 sudo apt update
 sudo apt install default-jdk
 ```
 
----
+### Deployment
 
-## Deployment
+Choose one of the two methods below and run its commands in a root shell. Both examples use port `9856`.
 
-Two deployment methods are available — pick whichever suits your environment.
+#### Script installation (recommended)
 
-### Option 1: Script Installation (Recommended)
-
-> The new version auto-detects and installs Redis. If you already run Redis on this host, review for conflicts before proceeding.
+The script checks for Java and websockify during setup.
 
 ```bash
-# Create working directory
 mkdir -p oci-start && cd oci-start
-
-# Download installer
 wget -O oci-start.sh https://raw.githubusercontent.com/doubleDimple/shell-tools/master/oci-start.sh
 chmod +x oci-start.sh
-
-# Install
-./oci-start.sh install
+./oci-start.sh start -p 9856
 ```
 
-Common commands:
+<details>
+<summary>Script management commands</summary>
 
-```bash
-./oci-start.sh start       # Start
-./oci-start.sh stop        # Stop
-./oci-start.sh restart     # Restart
-./oci-start.sh status      # Check status
-./oci-start.sh update      # Upgrade
-./oci-start.sh uninstall   # Uninstall
-```
+| Action | Command |
+| --- | --- |
+| Start on the example port | `./oci-start.sh start -p 9856` |
+| Stop | `./oci-start.sh stop` |
+| Restart | `./oci-start.sh restart` |
+| Check status | `./oci-start.sh status` |
+| Update | `./oci-start.sh update` |
+| Uninstall | `./oci-start.sh uninstall` |
 
-### Option 2: Docker
+</details>
+
+#### Docker
 
 ```bash
 mkdir -p oci-start-docker && cd oci-start-docker
-
 wget -O docker.sh https://raw.githubusercontent.com/doubleDimple/shell-tools/master/docker.sh
 chmod +x docker.sh
-
-./docker.sh install        # Install
-./docker.sh uninstall      # Uninstall
+./docker.sh install -p 9856
 ```
 
-Container operations:
+<details>
+<summary>Container management commands</summary>
 
-```bash
-docker ps -a               # Container status
-docker logs oci-start      # View logs
-docker logs -f oci-start   # Follow logs
-```
+| Action | Command |
+| --- | --- |
+| Check container status | `docker ps -a` |
+| View logs | `docker logs oci-start` |
+| Follow logs | `docker logs -f oci-start` |
+| Uninstall | `./docker.sh uninstall` |
 
-Once deployed, open `http://your-ip:9856` in your browser and sign in with your configured credentials.
+</details>
 
----
+Open `http://your-ip:9856` in your browser and sign in with your configured credentials.
 
 ## Configuration
 
-### Basic
+### Application port
 
-The default port is `9856`. To change it:
+The application defaults to port `9856`. Use `-p` to set the port with either deployment script, or set `server.port` when running the application directly.
 
 ```yaml
 server:
@@ -137,9 +110,11 @@ server:
 
 ### Nginx Reverse Proxy
 
-By default, client IP detection uses the connection peer and ignores all proxy headers. For direct access through a public `IP:9856` only, leave `client-ip.trusted-proxies` empty.
+#### Trusted proxies
 
-To support both direct public access and Nginx / BaoTa on the same host, add the following application configuration and restart the application:
+By default, the application uses the IP address of the connection peer and ignores proxy headers. For direct access through a public `IP:9856`, leave `client-ip.trusted-proxies` empty.
+
+To support both direct public access and an Nginx or BaoTa proxy on the same host, add these settings and restart the application.
 
 ```yaml
 server:
@@ -149,9 +124,12 @@ client-ip:
   trusted-proxies: "127.0.0.1/32,::1/128"
 ```
 
-You can also set the comma-separated list of trusted proxy IPs / CIDRs with `CLIENT_IP_TRUSTED_PROXIES`; its default is empty. `server.forward-headers-strategy` must be `none`, and neither `server.tomcat.remoteip.remote-ip-header` nor `server.tomcat.remoteip.protocol-header` may be configured. Conflicting settings prevent startup so the servlet container cannot rewrite the connection peer before validation.
+- You can also set `CLIENT_IP_TRUSTED_PROXIES` to a comma-separated list of trusted proxy IPs or CIDRs. It defaults to an empty list.
+- Keep `server.forward-headers-strategy` set to `none`. Leave `server.tomcat.remoteip.remote-ip-header` and `server.tomcat.remoteip.protocol-header` unset. The application refuses to start with conflicting settings because they allow the servlet container to rewrite the connection peer before validation.
 
-Add the following application proxy to the site's Nginx / BaoTa `server` block. Ensure login paths, including `/perform_login`, use these headers, then check the configuration and reload Nginx:
+#### Forwarding client requests
+
+Add the following location to the site's Nginx or BaoTa `server` block. Ensure that login paths, including `/perform_login`, use the same headers, then check the configuration and reload Nginx.
 
 ```nginx
 location / {
@@ -163,13 +141,15 @@ location / {
 }
 ```
 
-This example assumes a single Nginx proxy receiving public traffic directly and overwrites client-supplied IP headers. Direct public requests still use the connection IP. Only requests from a configured proxy may use `X-Forwarded-For`: the application walks it from right to left, removing trusted proxies and selecting the first untrusted address. Other IP headers do not determine login bans. IP-protected endpoints reject requests from trusted proxies when `X-Forwarded-For` is missing, an address in the trusted chain is malformed, or no client address can be determined. If a CDN or load balancer sits in front of Nginx, configure trust and header sanitization for that actual chain instead of applying this single-proxy example unchanged.
+- **Single proxy.** This configuration assumes Nginx receives public traffic directly and overwrites client-supplied IP headers. Direct public requests still use the connection IP.
+- **Client IP selection.** For a request from a configured proxy, the application reads `X-Forwarded-For` from right to left, skips trusted proxies, and uses the first untrusted address. Other IP headers do not determine login bans. IP-protected endpoints reject requests from trusted proxies if the header is missing, an address in the trusted chain is malformed, or the client IP cannot be determined.
+- **CDNs and load balancers.** If another service sits in front of Nginx, configure trusted proxies and sanitize incoming headers for that chain.
+- **Docker.** The application may see a bridge address as the proxy's IP. Verify that proxied and direct requests have distinguishable peers. If NAT gives both the same peer, adjust the network or isolate the entry points before trusting that IP. Trust only the actual proxy's IP or the smallest necessary CIDR. Avoid trusting entire private networks, `0.0.0.0/0`, or `::/0`.
+- **Existing bans.** Historical bans, including mistaken bans on `127.0.0.1`, remain in place. Check the logs and use ban management to lift only confirmed mistaken bans.
 
-With Docker, the application may see a bridge address instead of `127.0.0.1`. Trust only the actual proxy's individual IP or the smallest necessary CIDR. First verify that direct public requests and proxied requests have distinguishable connection peers. If NAT makes both appear from the same address, adjust networking or isolate the entry points before trusting that address. Do not trust an entire private network, `0.0.0.0/0`, or `::/0`.
+#### VNC console
 
-Historical mistaken bans, including `127.0.0.1`, are not removed automatically. Review the logs and manually lift confirmed mistaken bans through ban management; do not clear all bans in bulk.
-
-The VNC console also requires this WebSocket proxy configuration:
+The VNC console also needs WebSocket forwarding.
 
 ```nginx
 location ~ ^/websockify/(\d+)$ {
@@ -184,95 +164,72 @@ location ~ ^/websockify/(\d+)$ {
 }
 ```
 
-> When upgrading from older versions, remove the old `security` block and review trusted proxies and `server.forward-headers-strategy` as described above.
-
----
+> When upgrading from an older version, remove the old `security` block and review the trusted proxies and `server.forward-headers-strategy` settings above.
 
 ## Screenshots
 
-<div align="center">
+These screenshots show the OCI-Start Redwood interface. All accounts, instances, IP addresses, and costs shown are fictional examples.
 
-### Dashboard
-<img width="900" alt="Dashboard" src="https://github.com/user-attachments/assets/23b9ab72-6212-42c3-a02c-3efa795ca9ea" />
+**Business overview**
 
-### Instance Management
-<img width="900" alt="Instance Management" src="https://github.com/user-attachments/assets/af1ef632-84b9-4f08-a7d3-39480d518384" />
-
-### System Configuration
-<img width="900" alt="System Configuration" src="https://github.com/user-attachments/assets/306f307b-61b7-4e7c-b786-3d9e39471c91" />
+<img width="960" alt="Business overview showing account totals, instance counts, and resource distribution" src="./.github/assets/screenshots/dashboard-en.png" />
 
 <details>
-<summary><b>More screenshots</b></summary>
+<summary>View instances, networking, and budgets</summary>
 
-<br>
+**Instances**
 
-<img width="900" alt="Advanced Settings" src="https://github.com/user-attachments/assets/15994398-0bc9-4bef-aa81-7b44c75021fb" />
-<img width="900" alt="Feature Page" src="https://github.com/user-attachments/assets/bf98973a-d3f6-4f2a-836f-3698647b8f3f" />
-<img width="900" alt="Monitoring" src="https://github.com/user-attachments/assets/3e8c0ce8-6077-4748-bc39-fc1fa70da08e" />
-<img width="900" alt="Analytics" src="https://github.com/user-attachments/assets/0794298d-702f-4af7-ad5b-6cb5c206fa54" />
+<img width="960" alt="Instance list with lifecycle states, shapes, and example IP addresses" src="./.github/assets/screenshots/instances-en.png" />
+
+**Virtual cloud networks**
+
+<img width="960" alt="Virtual cloud networks with CIDR blocks, subnets, and gateways" src="./.github/assets/screenshots/network-en.png" />
+
+**Budgets and alerts**
+
+<img width="960" alt="Monthly budgets with actual spend and alert status" src="./.github/assets/screenshots/budgets-en.png" />
 
 </details>
 
-</div>
+## Sponsors
 
----
+Thank you to the organizations that support OCI-Start.
+
+| Organization | Support |
+| --- | --- |
+| [ForZTN](https://sponsorship.forztn.com/github/doubleDimple/oci-start) | Project sponsorship |
+| [YxVM](https://yxvm.com/aff.php?aff=762) | Server resources |
+| [NodeSeek](https://github.com/NodeSeekDev/NodeSupport) | Community and infrastructure support |
+| [DartNode](https://dartnode.com) | Free VPS hosting for open source |
+| [<img src="https://edgeone.ai/media/34fe3a45-492d-4ea4-ae5d-ea1087ca7b4b.png" width="140" alt="Tencent EdgeOne">](https://edgeone.ai/?from=github) | CDN acceleration and security |
+
+### ChatGPT Pro subscription application
+
+<a href="https://openai.com/brand/">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./.github/assets/openai-blossom-white.svg" />
+    <img src="./.github/assets/openai-blossom-black.svg" width="48" height="48" alt="OpenAI" />
+  </picture>
+</a>
+
+The OCI-Start maintainer has applied to OpenAI for a complimentary ChatGPT Pro subscription to help develop and maintain the project.
+
+<sub>The OpenAI logo is a trademark of OpenAI.</sub>
 
 ## Contributing
 
-Issues and pull requests are welcome. Please read [CONTRIBUTING.md](./CONTRIBUTING.md) for development workflow, branch naming, and commit conventions before submitting.
+Issues and pull requests are welcome. For the development workflow, branch names, and commit conventions, see the [contribution guide](./Contributing.en.md).
 
 <a href="https://github.com/doubleDimple/oci-start/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=doubleDimple/oci-start" />
+  <img src="https://contrib.rocks/image?repo=doubleDimple/oci-start" alt="OCI-Start contributors">
 </a>
-
----
-
-## Sponsors
-
-Special thanks to the following organizations for their ongoing support:
-
-<table>
-  <tr>
-    <td align="center" width="33%">
-      <a href="https://yxvm.com/aff.php?aff=762">
-        <b>YxVM</b><br>
-        <sub>Server resources</sub>
-      </a>
-    </td>
-    <td align="center" width="33%">
-      <a href="https://github.com/NodeSeekDev/NodeSupport">
-        <b>NodeSeek</b><br>
-        <sub>Community & infrastructure</sub>
-      </a>
-    </td>
-    <td align="center" width="33%">
-      <a href="https://dartnode.com">
-        <b>DartNode</b><br>
-        <sub>Free VPS for open source</sub>
-      </a>
-    </td>
-  </tr>
-  <tr>
-    <td align="center" colspan="3">
-      <a href="https://edgeone.ai/?from=github">
-        <img src="https://edgeone.ai/media/34fe3a45-492d-4ea4-ae5d-ea1087ca7b4b.png" width="280" alt="Tencent EdgeOne"/>
-      </a>
-      <br>
-      <sub>CDN acceleration and security provided by <b>Tencent EdgeOne</b></sub>
-    </td>
-  </tr>
-</table>
-
----
 
 ## Donations
 
 Thanks to everyone who has supported this project. The donation QR code is available in the **About** page inside the app. If you'd like your name added to the list below, reach out to the maintainer after donating.
 
 <details>
-<summary><b>Donation history (click to expand)</b></summary>
-
-<br>
+<summary>Donation history</summary>
 
 | Donor | Amount / Item | Date |
 |:------|:--------------|:-----|
@@ -298,8 +255,6 @@ Thanks to everyone who has supported this project. The donation QR code is avail
 
 </details>
 
----
-
 ## Star History
 
 <div align="center">
@@ -307,8 +262,6 @@ Thanks to everyone who has supported this project. The donation QR code is avail
 [![Star History Chart](https://star-history.dera.page/svg?repos=doubleDimple/oci-start&type=Date)](https://star-history.dera.page/#doubleDimple/oci-start&type=Date)
 
 </div>
-
----
 
 ## Disclaimer
 
@@ -319,6 +272,7 @@ Thanks to everyone who has supported this project. The donation QR code is avail
 - If any party believes this project infringes on their rights, please provide proof of identity and ownership. Relevant content will be removed upon verification.
 - Viewing this project, in any way, or using any of its scripts — directly or indirectly — constitutes acceptance of this disclaimer.
 - The maintainer reserves the right to modify or supplement this disclaimer at any time.
+
 ---
 
 <div align="center">
