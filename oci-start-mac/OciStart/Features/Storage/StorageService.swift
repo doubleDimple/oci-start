@@ -181,7 +181,17 @@ struct StorageService {
 
     // MARK: - Multipart (large files)
 
-    static let multipartThreshold: Int64 = 50 * 1024 * 1024
+    func resumableUploads(_ scope: StorageBucketScope) async throws -> [ResumableUpload] {
+        let url = try client.makeURL(baseURL, path: "/oci/storage/object/multipart/resumeable",
+                                     query: ["tenantId": scope.tenantID, "bucketName": scope.name])
+        let data = try await client.getJSON(url)
+        let rows = try decodedPayload([ResumableUpload].self, raw: data)
+        guard rows.allSatisfy({ $0.namespace == scope.namespace && $0.bucketName == scope.name && !$0.id.isEmpty && !$0.objectName.isEmpty }),
+              Set(rows.map(\.id)).count == rows.count else { throw APIError.invalidResponse }
+        return rows
+    }
+
+    static let multipartThreshold: Int64 = chunkSize
     static let chunkSize: Int64 = 10 * 1024 * 1024
 
     func initiateMultipart(
@@ -209,7 +219,8 @@ struct StorageService {
         let data = try StorageJSON.envelopeData(raw)
         if let dict = data as? [String: Any] {
             let id = StorageJSON.string(dict["uploadId"])
-            if !id.isEmpty { return id }
+            if !id.isEmpty, StorageJSON.string(dict["namespace"]) == namespace, StorageJSON.string(dict["bucketName"]) == bucketName,
+               StorageJSON.string(dict["objectName"]) == objectName { return id }
         }
         throw APIError.serverMessage("初始化分片上传失败")
     }
@@ -243,8 +254,8 @@ struct StorageService {
         }
         let partNum = Int(StorageJSON.int64(dict["partNum"]))
         let etag = StorageJSON.string(dict["etag"])
-        if etag.isEmpty { throw APIError.serverMessage("分片上传失败") }
-        return (partNum > 0 ? partNum : partNumber, etag)
+        guard !etag.isEmpty, partNum == partNumber else { throw APIError.invalidResponse }
+        return (partNum, etag)
     }
 
     func commitMultipart(
@@ -284,5 +295,52 @@ struct StorageService {
             "uploadId": uploadId
         ])
         try StorageJSON.ensureSuccess(raw, fallback: "取消上传失败")
+    }
+}
+
+extension StorageService {
+    private func decodedPayload<T: Decodable>(_ type: T.Type, raw: Data) throws -> T {
+        guard let object = try StorageJSON.envelopeData(raw), JSONSerialization.isValidJSONObject(object) else {
+            throw APIError.invalidResponse
+        }
+        return try JSONDecoder().decode(type, from: JSONSerialization.data(withJSONObject: object))
+    }
+
+    func bucketDetails(_ scope: StorageBucketScope, update: [String: String]? = nil) async throws -> StorageBucketDetails {
+        let raw: Data
+        if let changes = update {
+            let url = try client.makeURL(baseURL, path: "/oci/storage/bucket/update")
+            raw = try await client.postJSON(url, body: scope.query.merging(changes) { existing, _ in existing })
+        } else {
+            let url = try client.makeURL(baseURL, path: "/oci/storage/bucket/details", query: scope.query)
+            raw = try await client.getJSON(url)
+        }
+        let item = try decodedPayload(StorageBucketDetails.self, raw: raw)
+        guard item.namespace == scope.namespace, item.name == scope.name else { throw APIError.invalidResponse }
+        return item
+    }
+
+    func parList(_ scope: StorageBucketScope) async throws -> [StorageParItem] {
+        let url = try client.makeURL(baseURL, path: "/oci/storage/par/list", query: scope.query)
+        let list = try decodedPayload(StorageParList.self, raw: try await client.getJSON(url))
+        guard list.namespace == scope.namespace, list.bucketName == scope.name,
+              list.items.allSatisfy({ !$0.id.isEmpty }), Set(list.items.map(\.id)).count == list.items.count else { throw APIError.invalidResponse }
+        return list.items
+    }
+
+    func createPar(_ scope: StorageBucketScope, options: [String: Any]) async throws -> StorageParReceipt {
+        let url = try client.makeURL(baseURL, path: "/oci/storage/par/create")
+        let fields: [String: Any] = scope.query
+        let raw = try await client.postJSON(url, body: fields.merging(options) { existing, _ in existing })
+        let result = try decodedPayload(StorageParReceipt.self, raw: raw)
+        guard !result.id.isEmpty, let parsed = URL(string: result.fullUrl), ["http", "https"].contains(parsed.scheme?.lowercased() ?? ""),
+              parsed.host != nil, parsed.user == nil, parsed.password == nil, parsed.fragment == nil else { throw APIError.invalidResponse }
+        return result
+    }
+
+    func revokePar(_ scope: StorageBucketScope, id: String) async throws {
+        let url = try client.makeURL(baseURL, path: "/oci/storage/par/delete")
+        let raw = try await client.postJSON(url, body: scope.query.merging(["parId": id]) { existing, _ in existing })
+        try StorageJSON.ensureSuccess(raw, fallback: "吊销外链失败")
     }
 }

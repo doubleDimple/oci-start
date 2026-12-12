@@ -11,17 +11,31 @@ export interface AuthBootstrap {
   messageEnabled: boolean
   mfaEnabled: boolean
   locale: string
+  authenticated?: boolean
   loginBlocked?: boolean
   loginBlockedUntil?: string | null
   loginBlockedMessage?: string | null
   tenancyGateEnabled?: boolean
   tenancyVerified?: boolean
   verifiedTenancyName?: string
+  securityQuestionRequired?: boolean
+  securityQuestion?: string
+  securityQuestionRemainingAttempts?: number
+  securityQuestionMaxAttempts?: number
 }
 
 export class AuthError extends Error {
-  constructor(public readonly key: 'network' | 'invalidResponse' | 'failed' | 'encryption', public readonly detail = '',
-    public readonly status?: number, public readonly loginBlocked = false, public readonly loginBlockedUntil: string | null = null) {
+  constructor(
+    public readonly key: 'network' | 'invalidResponse' | 'failed' | 'encryption',
+    public readonly detail = '',
+    public readonly status?: number,
+    public readonly loginBlocked = false,
+    public readonly loginBlockedUntil: string | null = null,
+    public readonly securityQuestionRequired = false,
+    public readonly securityQuestion = '',
+    public readonly remainingAttempts = 0,
+    public readonly maxAttempts = 0,
+  ) {
     super(detail || key)
   }
 }
@@ -58,8 +72,17 @@ async function authRequest(path: string, init: RequestInit = {}, allowEmpty = fa
   if (!response.ok || (record(body) && (body.success === false || (body.code != null && !['0', '200'].includes(String(body.code)))))) {
     const detail = record(body) && typeof body.message === 'string' ? body.message
       : !text.trimStart().startsWith('<') && text.length < 2000 ? text : ''
-    throw new AuthError('failed', detail, response.status, record(body) && body.loginBlocked === true,
-      record(body) && typeof body.loginBlockedUntil === 'string' ? body.loginBlockedUntil : null)
+    throw new AuthError(
+      'failed',
+      detail,
+      response.status,
+      record(body) && body.loginBlocked === true,
+      record(body) && typeof body.loginBlockedUntil === 'string' ? body.loginBlockedUntil : null,
+      record(body) && body.securityQuestionRequired === true,
+      record(body) && typeof body.securityQuestion === 'string' ? body.securityQuestion : '',
+      record(body) && typeof body.remainingAttempts === 'number' ? body.remainingAttempts : 0,
+      record(body) && typeof body.maxAttempts === 'number' ? body.maxAttempts : 0,
+    )
   }
   if (record(body)) return body
   if (allowEmpty && !text.trim()) return {}
@@ -72,12 +95,17 @@ export async function fetchAuthBootstrap(locale: string, signal?: AbortSignal): 
   const flags = ['allowRegister', 'githubEnabled', 'googleEnabled', 'turnstileEnabled', 'messageEnabled', 'mfaEnabled']
   if (typeof body.publicKey !== 'string' || !body.publicKey || flags.some(key => typeof body[key] !== 'boolean')
     || typeof body.turnstileSiteKey !== 'string' || (body.turnstileEnabled && !body.turnstileSiteKey)) throw new AuthError('invalidResponse')
-  if ((body.loginBlocked !== undefined && typeof body.loginBlocked !== 'boolean')
+  if ((body.authenticated !== undefined && typeof body.authenticated !== 'boolean')
+    || (body.loginBlocked !== undefined && typeof body.loginBlocked !== 'boolean')
     || (body.loginBlockedUntil != null && typeof body.loginBlockedUntil !== 'string')
     || (body.loginBlockedMessage != null && typeof body.loginBlockedMessage !== 'string')
     || (body.tenancyGateEnabled !== undefined && typeof body.tenancyGateEnabled !== 'boolean')
     || (body.tenancyVerified !== undefined && typeof body.tenancyVerified !== 'boolean')
-    || (body.verifiedTenancyName != null && typeof body.verifiedTenancyName !== 'string')) throw new AuthError('invalidResponse')
+    || (body.verifiedTenancyName != null && typeof body.verifiedTenancyName !== 'string')
+    || (body.securityQuestionRequired !== undefined && typeof body.securityQuestionRequired !== 'boolean')
+    || (body.securityQuestion != null && typeof body.securityQuestion !== 'string')
+    || (body.securityQuestionRemainingAttempts != null && typeof body.securityQuestionRemainingAttempts !== 'number')
+    || (body.securityQuestionMaxAttempts != null && typeof body.securityQuestionMaxAttempts !== 'number')) throw new AuthError('invalidResponse')
   return body as unknown as AuthBootstrap
 }
 
@@ -142,6 +170,12 @@ export async function verifyLoginTenancy(tenancyName: string, signal?: AbortSign
 }
 export async function resetLoginTenancy(signal?: AbortSignal): Promise<void> {
   await post('/api/auth/reset-tenancy', {}, signal, true)
+}
+export async function verifyLoginSecurityQuestion(answer: string, signal?: AbortSignal): Promise<{ unlocked: boolean }> {
+  const normalized = answer.trim()
+  const result = await post('/api/auth/verify-security-question', { answer: normalized }, signal)
+  if (result.success !== true || result.unlocked !== true) throw new AuthError('invalidResponse')
+  return { unlocked: true }
 }
 /* 忘记密码 API 已停用，与后台路由同步保留为注释。
 async function resetRequest(path: string, body: object, signal?: AbortSignal) {

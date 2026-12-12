@@ -60,9 +60,17 @@ import { mobileShellMessages } from './mobileShell'
 import { mobileRecordsMessages } from './mobileRecords'
 import { pageLayoutMessages } from './pageLayout'
 import { redwoodMessages } from './redwood'
+import healthGuard from './healthGuard'
+import securityEvents from './securityEvents'
+import opsTools from './opsTools'
+import cloudServices from './cloudServices'
 
 export default {
   redwood: redwoodMessages.zh,
+  healthGuard: healthGuard.zh,
+  securityEvents: securityEvents.zh,
+  opsTools: opsTools.zh,
+  cloudServices: cloudServices.zh,
   dashboardMonitor: dashboardMonitor.zh,
   dashboardBusiness: dashboardBusiness.zh,
   pageLayout: pageLayoutMessages.zh,
@@ -229,6 +237,10 @@ export default {
     storage: 'OCI 对象存储',
     boot: 'OCI 开机管理',
     ai: 'OCI AI 管理',
+    healthGuard: 'OCI 体检与预算',
+    securityEvents: 'OCI 安全与事件',
+    opsTools: 'OCI 运维工具',
+    cloudServices: 'OCI 云服务扩展',
     speed: 'OCI延迟测试',
     openLog: 'OCI 开机日志',
     gcpAccounts: 'GCP 账号管理',

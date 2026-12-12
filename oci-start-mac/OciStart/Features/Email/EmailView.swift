@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 /// 原生邮件管理（对齐 Web `/email/management` · `email.ftl`）。
 /// 列表类页面：主分区 Tab + FilterBar + 卡片/DataList + PaginationBar（对齐质量管理视觉体系）。
@@ -7,6 +8,7 @@ struct EmailView: View {
     @EnvironmentObject private var appearance: AppearanceController
     @StateObject private var model = EmailViewModel()
 
+    @ObservedObject private var language = LanguageManager.shared
     private var dark: Bool { appearance.isDarkEffective }
 
     var body: some View {
@@ -22,6 +24,8 @@ struct EmailView: View {
                             .padding(.horizontal, 16)
                             .padding(.top, 12)
                     }
+                    if model.hasWorkspace { workspaceService.padding(.horizontal, 16).padding(.top, 10) }
+                    metrics.padding(.horizontal, 16).padding(.top, 8)
                     mainSectionBar
                         .padding(.horizontal, 16)
                         .padding(.top, 12)
@@ -50,12 +54,69 @@ struct EmailView: View {
         switch model.mainSection {
         case .tenants: return model.tenantsLoading && currentTenantEmpty
         case .contacts: return model.contactsLoading && model.contacts.isEmpty
-        case .records: return model.recordsLoading && model.records.isEmpty
+        case .records: return model.recordsLoading && model.visibleRecords.isEmpty
         }
     }
 
+    private var metrics: some View {
+        let lang = LanguageManager.shared
+        let scoped = model.hasWorkspace && model.useWorkspaceFilter
+        let quota = scoped ? model.workspaceConfigs?.first : nil
+        return HStack(spacing: 10) {
+            ConsoleMetric(title: lang.text("发送记录", "Deliveries"), value: model.recordsLoading ? "—" :
+                            (scoped ? String(model.visibleRecords.count) : String(model.recordPage.totalElements)),
+                          detail: scoped ? lang.text("当前页匹配所选租户", "Current page matches") : lang.text("历史发送记录总计", "All deliveries"), tone: .info)
+            ConsoleMetric(title: lang.text("已开通", "Enabled"), value: scoped ? model.workspaceConfigs.map { String($0.count) } ?? "—" : String(model.enabledTotal),
+                          detail: lang.text("发信域名配置", "Sending configurations"), tone: .success)
+            ConsoleMetric(title: lang.text("收件人", "Recipients"), value: model.contactsLoading ? "—" : String(model.contactPage.totalElements),
+                          detail: lang.text("全局共享通讯录", "Shared address book"), tone: .neutral)
+            ConsoleMetric(title: lang.text("今日配额", "Daily quota"), value: quota.map { "\($0.todaySentCount) / \($0.dailyEmailLimit)" } ?? "—",
+                          detail: quota?.displaySender ?? lang.text("选择已开通租户", "Select an enabled account"), tone: .warning)
+        }
+    }
+
+    private var workspaceService: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "envelope").foregroundColor(AppTheme.sidebarActive)
+            if let config = model.workspaceConfigs?.first {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(config.tenantName.isEmpty ? "#\(config.tenantId)" : config.tenantName).fontWeight(.semibold)
+                    HStack {
+                        Text(config.domainName.isEmpty ? "—" : config.domainName)
+                        if !config.senderEmail.isEmpty {
+                            Button(action: { copyEmail(config.senderEmail) }) {
+                                Label(config.senderEmail, systemImage: "doc.on.doc")
+                            }.buttonStyle(PlainButtonStyle())
+                        }
+                    }.foregroundColor(AppTheme.textSecondary(dark)).lineLimit(1)
+                }
+                StatusBadge(text: language.text("已开通", "Enabled"), tone: .success)
+                Spacer()
+                AppButton(title: language.text("禁用", "Disable"), kind: .danger) { model.disableConfig(config) }
+            } else if let tenant = model.workspaceTenant, model.workspaceConfigs != nil {
+                Text(tenant.name)
+                StatusBadge(text: language.text("尚未开通", "Not enabled"), tone: .neutral)
+                Spacer()
+                AppButton(title: language.text("为当前租户开通", "Enable for this tenant"), kind: .primary) { model.openEnableTenant(tenant) }
+            } else {
+                Text(model.isLoading ? language.text("正在读取邮件服务…", "Loading email service…") : language.text("无法读取当前账号服务", "Account service unavailable"))
+                Spacer()
+                AppButton(title: language.text("刷新", "Refresh"), kind: .secondary, enabled: !model.isLoading) {
+                    Task { await model.reloadAll() }
+                }
+            }
+        }.font(.system(size: 13)).padding(12).background(AppTheme.cardBg(dark))
+            .overlay(RoundedRectangle(cornerRadius: AppTheme.cardRadius).stroke(AppTheme.border(dark)))
+    }
+
+    private func copyEmail(_ value: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(value, forType: .string)
+        ToastCenter.shared.success(language.text("已复制邮箱", "Email address copied"))
+    }
+
     private var currentTenantEmpty: Bool {
-        model.tenantTab == .enabled ? model.enabledConfigs.isEmpty : model.disabledTenants.isEmpty
+        model.tenantTab == .enabled ? model.visibleConfigs.isEmpty : model.visibleTenants.isEmpty
     }
 
     // MARK: - Toolbar
@@ -90,6 +151,11 @@ struct EmailView: View {
         HStack(spacing: 8) {
             ForEach(EmailMainSection.allCases) { section in
                 sectionTab(section)
+            }
+            if model.hasWorkspace && model.mainSection != .contacts {
+                Spacer()
+                Toggle(LanguageManager.shared.text("仅显示当前账号", "Current account only"), isOn: $model.useWorkspaceFilter)
+                    .toggleStyle(CheckboxToggleStyle()).font(.system(size: 12))
             }
         }
     }
@@ -297,208 +363,84 @@ struct EmailView: View {
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if model.tenantTab == .enabled {
-                ScrollView {
-                    LazyVStack(spacing: 12) {
-                        ForEach(model.enabledConfigs) { item in
-                            enabledCard(item)
+                DataList(minimumWidth: 710) {
+                    DataListColumnHeader(title: language.text("租户", "Tenant"), width: nil)
+                    DataListColumnHeader(title: language.text("发件人", "Sender"), width: 175)
+                    DataListColumnHeader(title: language.text("域名", "Domain"), width: 150)
+                    DataListColumnHeader(title: language.text("今日配额", "Daily quota"), width: 100)
+                    DataListColumnHeader(title: language.text("操作", "Actions"), width: 75, alignment: .trailing)
+                } content: {
+                    ForEach(model.visibleConfigs) { item in
+                        DataListRow {
+                            cell(item.tenantName.isEmpty ? "#\(item.tenantId)" : item.tenantName)
+                            cell(item.senderEmail, width: 175)
+                            cell(item.domainName, width: 150)
+                            cell("\(item.todaySentCount) / \(item.dailyEmailLimit)", width: 100)
+                            AppButton(title: language.text("禁用", "Disable"), kind: .danger) { model.disableConfig(item) }
+                                .frame(width: 75, alignment: .trailing)
                         }
                     }
-                    .padding(16)
                 }
             } else {
-                ScrollView {
-                    LazyVStack(spacing: 12) {
-                        ForEach(model.disabledTenants) { item in
-                            disabledCard(item)
+                DataList(minimumWidth: 490) {
+                    DataListColumnHeader(title: language.text("租户", "Tenant"), width: nil)
+                    DataListColumnHeader(title: language.text("区域", "Region"), width: 190)
+                    DataListColumnHeader(title: language.text("操作", "Actions"), width: 90, alignment: .trailing)
+                } content: {
+                    ForEach(model.visibleTenants) { item in
+                        DataListRow {
+                            cell(item.name.isEmpty ? "#\(item.id)" : item.name)
+                            cell(item.region, width: 190)
+                            AppButton(title: language.text("开通", "Enable"), kind: .secondary) { model.openEnableTenant(item) }
+                                .frame(width: 90, alignment: .trailing)
                         }
                     }
-                    .padding(16)
                 }
             }
         }
     }
-
-    private func enabledCard(_ item: TenantEmailConfigItem) -> some View {
-        HStack(alignment: .center, spacing: 14) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 10)
-                    .fill(Color(hex: "4a9eff").opacity(0.14))
-                    .frame(width: 40, height: 40)
-                Image(systemName: "envelope.fill")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundColor(Color(hex: "4a9eff"))
-            }
-
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    Text(item.displaySender)
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundColor(AppTheme.textPrimary(dark))
-                        .lineLimit(1)
-                    StatusBadge(text: "运行中", tone: .success)
-                }
-                if !item.tenantName.isEmpty {
-                    Text(item.tenantName)
-                        .font(.system(size: 13))
-                        .foregroundColor(AppTheme.textSecondary(dark))
-                        .lineLimit(1)
-                }
-                usageBar(item)
-            }
-
-            Spacer(minLength: 8)
-
-            AppButton(title: "禁用", systemImage: "trash", kind: .danger) {
-                model.disableConfig(item)
-            }
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(cardBackground)
-        .overlay(cardStroke(accent: Color(hex: "4a9eff"), active: true))
-        .shadow(color: Color.black.opacity(dark ? 0.18 : 0.05), radius: 8, y: 2)
+    private func cell(_ value: String, width: CGFloat? = nil) -> some View {
+        Text(value.isEmpty ? "—" : value).lineLimit(1).help(value)
+            .frame(minWidth: width, maxWidth: width ?? .infinity, alignment: .leading)
     }
-
-    private func usageBar(_ item: TenantEmailConfigItem) -> some View {
-        HStack(spacing: 10) {
-            Text("今日 \(item.todaySentCount)/\(item.dailyEmailLimit)")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundColor(AppTheme.textSecondary(dark))
-                .frame(width: 96, alignment: .leading)
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    Capsule()
-                        .fill(AppTheme.border(dark).opacity(0.45))
-                    Capsule()
-                        .fill(item.usageTone.color(dark: dark))
-                        .frame(width: max(6, geo.size.width * CGFloat(item.usagePercent)))
-                }
-            }
-            .frame(height: 6)
-            .frame(maxWidth: 220)
-            Text("\(Int(item.usagePercent * 100))%")
-                .font(.system(size: 11, weight: .medium, design: .monospaced))
-                .foregroundColor(item.usageTone.color(dark: dark))
-                .frame(width: 36, alignment: .trailing)
-        }
-    }
-
-    private func disabledCard(_ item: DisabledTenantItem) -> some View {
-        HStack(alignment: .center, spacing: 14) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 10)
-                    .fill(Color(hex: "9b59b6").opacity(0.14))
-                    .frame(width: 40, height: 40)
-                Image(systemName: "plus.circle")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundColor(Color(hex: "9b59b6"))
-            }
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(item.name)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundColor(AppTheme.textPrimary(dark))
-                    .lineLimit(1)
-                Text(item.region.isEmpty ? "未开启邮件服务" : item.region)
-                    .font(.system(size: 13))
-                    .foregroundColor(AppTheme.textSecondary(dark))
-                    .lineLimit(1)
-            }
-
-            Spacer(minLength: 8)
-
-            AppButton(title: "开启服务", systemImage: "plus", kind: .primary) {
-                model.openEnableTenant(item)
-            }
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(cardBackground)
-        .overlay(cardStroke(accent: Color(hex: "9b59b6"), active: false))
-        .shadow(color: Color.black.opacity(dark ? 0.18 : 0.05), radius: 8, y: 2)
-    }
-
-    // MARK: Contacts
 
     private var contactsBody: some View {
         Group {
-            if model.contactsLoading && model.contacts.isEmpty {
-                loadingBox
-            } else if model.contacts.isEmpty {
-                EmptyStateView(
-                    icon: "person.crop.circle.badge.plus",
-                    title: "暂无收件人",
-                    subtitle: "添加收件人后即可发送邮件",
-                    actionTitle: "添加收件人",
-                    action: { model.openAddContact() }
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if model.contactsLoading && model.contacts.isEmpty { loadingBox }
+            else if model.contacts.isEmpty {
+                EmptyStateView(icon: "person.2", title: language.text("暂无收件人", "No contacts"),
+                               subtitle: language.text("添加可复用的收件地址", "Add an address to the shared address book"),
+                               actionTitle: language.text("添加", "Add"), action: { model.openAddContact() })
             } else {
-                ScrollView {
-                    LazyVStack(spacing: 12) {
-                        ForEach(model.contacts) { c in
-                            contactCard(c)
+                DataList(minimumWidth: 590) {
+                    DataListColumnHeader(title: language.text("姓名", "Name"), width: nil)
+                    DataListColumnHeader(title: language.text("邮箱", "Email"), width: 205)
+                    DataListColumnHeader(title: language.text("创建时间", "Created"), width: 150)
+                    DataListColumnHeader(title: language.text("操作", "Actions"), width: 80, alignment: .trailing)
+                } content: {
+                    ForEach(model.contacts) { item in
+                        DataListRow {
+                            cell(item.name)
+                            Button(action: { copyEmail(item.email) }) {
+                                Label(item.email, systemImage: "doc.on.doc").lineLimit(1)
+                            }.buttonStyle(PlainButtonStyle()).frame(width: 205, alignment: .leading)
+                            cell(item.createTime, width: 150)
+                            AppButton(title: language.text("删除", "Delete"), kind: .danger) { model.deleteContact(item) }
+                                .frame(width: 80, alignment: .trailing)
                         }
                     }
-                    .padding(16)
                 }
             }
         }
-    }
-
-    private func contactCard(_ c: EmailContactItem) -> some View {
-        HStack(spacing: 14) {
-            ZStack {
-                Circle()
-                    .fill(Color(hex: "3fb950").opacity(0.15))
-                    .frame(width: 40, height: 40)
-                Text(avatarLetter(c))
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundColor(Color(hex: "3fb950"))
-            }
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(c.name.isEmpty ? "—" : c.name)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundColor(AppTheme.textPrimary(dark))
-                    .lineLimit(1)
-                Text(c.email)
-                    .font(.system(size: 13))
-                    .foregroundColor(AppTheme.textSecondary(dark))
-                    .lineLimit(1)
-            }
-
-            Spacer(minLength: 8)
-
-            if !c.createTime.isEmpty {
-                Text(c.createTime)
-                    .font(.system(size: 13))
-                    .foregroundColor(AppTheme.textSecondary(dark))
-            }
-
-            AppButton(title: "删除", systemImage: "trash", kind: .danger) {
-                model.deleteContact(c)
-            }
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(cardBackground)
-        .overlay(cardStroke(accent: Color(hex: "3fb950"), active: false))
-        .shadow(color: Color.black.opacity(dark ? 0.18 : 0.05), radius: 8, y: 2)
-    }
-
-    private func avatarLetter(_ c: EmailContactItem) -> String {
-        let base = c.name.isEmpty ? c.email : c.name
-        return String(base.prefix(1)).uppercased()
     }
 
     // MARK: Records
 
     private var recordsBody: some View {
         Group {
-            if model.recordsLoading && model.records.isEmpty {
+            if model.recordsLoading && model.visibleRecords.isEmpty {
                 loadingBox
-            } else if model.records.isEmpty {
+            } else if model.visibleRecords.isEmpty {
                 EmptyStateView(
                     icon: "envelope",
                     title: "暂无发送记录",
@@ -517,7 +459,7 @@ struct EmailView: View {
                     DataListColumnHeader(title: "失败", width: 56)
                     DataListColumnHeader(title: "操作", width: 120, alignment: .trailing)
                 } content: {
-                    ForEach(model.records) { r in
+                    ForEach(model.visibleRecords) { r in
                         DataListRow(action: { model.openRecordDetail(r) }) {
                             recordRow(r)
                         }
@@ -612,21 +554,6 @@ struct EmailView: View {
     }
 
     // MARK: - Shared chrome
-
-    private var cardBackground: some View {
-        RoundedRectangle(cornerRadius: 14)
-            .fill(AppTheme.cardBg(dark))
-    }
-
-    private func cardStroke(accent: Color, active: Bool) -> some View {
-        RoundedRectangle(cornerRadius: 14)
-            .stroke(
-                active
-                    ? accent.opacity(dark ? 0.35 : 0.28)
-                    : AppTheme.border(dark).opacity(0.7),
-                lineWidth: 1
-            )
-    }
 
     private var loadingBox: some View {
         HStack {

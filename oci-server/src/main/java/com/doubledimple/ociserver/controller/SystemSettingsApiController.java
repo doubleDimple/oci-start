@@ -334,6 +334,7 @@ public class SystemSettingsApiController  extends BaseController{
             data.put("currentNickname", loginUserService.getNickname(currentUsername));
             data.put("siteLogoName", systemConfigService.getSiteLogoName());
             data.put("loginTenancyName", systemConfigService.getLoginTenancyName());
+            data.put("loginSecurity", toSafeLoginSecurityMap(systemConfigService.getLoginSecurityConfig()));
             if (redacted) {
                 GithubConfig github = systemConfigService.getGithubConfig();
                 Map<String, Object> safeGithub = new HashMap<>();
@@ -785,6 +786,41 @@ public class SystemSettingsApiController  extends BaseController{
                     .header("Cache-Control", "no-store")
                     .body("登录租户门禁配置保存失败，请重新读取确认");
         }
+    }
+
+    @PostMapping("/settings/login-security")
+    public ResponseEntity<?> updateLoginSecurity(
+            @RequestBody(required = false) com.doubledimple.ociserver.pojo.request.LoginSecurityConfig request,
+            HttpServletRequest httpRequest) {
+        guardSecurityWrite(httpRequest);
+        try {
+            com.doubledimple.ociserver.pojo.request.LoginSecurityConfig saved =
+                    systemConfigService.updateLoginSecurityConfig(request);
+            return ResponseEntity.ok()
+                    .header("Cache-Control", "no-store")
+                    .body(successBody(toSafeLoginSecurityMap(saved)));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest()
+                    .header("Cache-Control", "no-store")
+                    .body(e.getMessage());
+        } catch (Exception e) {
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                    .header("Cache-Control", "no-store")
+                    .body("登录安全策略保存失败，请重新读取确认");
+        }
+    }
+
+    private static Map<String, Object> toSafeLoginSecurityMap(
+            com.doubledimple.ociserver.pojo.request.LoginSecurityConfig config) {
+        Map<String, Object> map = new HashMap<>();
+        map.put("tenancyMaxFailures", config.getTenancyMaxFailures());
+        map.put("credentialMaxFailures", config.getCredentialMaxFailures());
+        map.put("securityQuestionMaxFailures", config.getSecurityQuestionMaxFailures());
+        map.put("globalLockEnabled", config.isGlobalLockEnabled());
+        map.put("globalLockMaxFailures", config.getGlobalLockMaxFailures());
+        map.put("securityQuestion", config.getSecurityQuestion() == null ? "" : config.getSecurityQuestion());
+        map.put("hasSecurityAnswer", config.isHasSecurityAnswer());
+        return map;
     }
 
     private static boolean hasSecret(String value) {

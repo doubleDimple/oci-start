@@ -13,7 +13,7 @@ final class AuthService {
         password: String,
         verificationCode: String? = nil,
         mfaCode: String? = nil,
-        rememberMe: Bool = true
+        rememberMe: Bool
     ) async throws {
         let config = try await client.fetchLoginPageMeta(baseURL: baseURL)
         if config.turnstileEnabled {
@@ -40,7 +40,7 @@ final class AuthService {
             rememberMe: rememberMe
         )
 
-        if result.success == false {
+        guard result.success == true else {
             throw APIError.serverMessage(result.message ?? "登录失败")
         }
     }
@@ -63,10 +63,6 @@ final class AuthService {
 
     func logout(baseURL: String) async {
         await client.performLogout(baseURL: baseURL)
-    }
-
-    func validateSession(baseURL: String) async -> Bool {
-        await client.validateSession(baseURL: baseURL)
     }
 
     func loginFactorConfig(baseURL: String) async -> APIClient.LoginFactorConfig {

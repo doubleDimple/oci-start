@@ -38,6 +38,7 @@ final class AppSession: ObservableObject {
     /// True only after the user has explicitly tapped a deployment option at least once.
     private let deploymentChosenKey = "deploymentModeChosen"
     private let userKey = "lastUsername"
+    private let rememberedLoginKey = "rememberedLogin"
     private let cloudKey = "cloudProvider"
 
     /// First install / never tapped → false. After user picks once → true (auto-apply next launch).
@@ -52,6 +53,16 @@ final class AppSession: ObservableObject {
         }
         set {
             let normalized = Self.normalize(newValue)
+            let previous = self.serverURL
+            if previous != normalized {
+                authenticationGeneration &+= 1
+                UserDefaults.standard.removeObject(forKey: rememberedLoginKey)
+                APIClient.shared.clearCookies(for: previous)
+                if isLoggedIn {
+                    sessionChecks.removeAll()
+                    isLoggedIn = false
+                }
+            }
             UserDefaults.standard.set(normalized, forKey: defaultsKey)
             if !Self.isLocalServerURL(normalized) {
                 UserDefaults.standard.set(normalized, forKey: remoteURLKey)
@@ -82,6 +93,15 @@ final class AppSession: ObservableObject {
         case 3: return "Azure"
         case 4: return "AWS"
         default: return "Oracle Cloud"
+        }
+    }
+
+    var cloudLandingPage: NavID {
+        switch cloudProvider {
+        case 2: return .gcpAccounts
+        case 3: return .azureVms
+        case 4: return .awsEc2
+        default: return .tenants
         }
     }
 
@@ -146,29 +166,47 @@ final class AppSession: ObservableObject {
             if !Self.isLocalServerURL(serverURL) {
                 lastRemoteServerURL = serverURL
             }
-            UserDefaults.standard.set(Self.localDefaultURL, forKey: defaultsKey)
+            serverURL = Self.localDefaultURL
         case .remote:
             if Self.isLocalServerURL(serverURL) {
-                let restored = lastRemoteServerURL
-                UserDefaults.standard.set(
-                    restored == "https://" ? restored : Self.normalize(restored),
-                    forKey: defaultsKey
-                )
+                serverURL = lastRemoteServerURL
             }
         }
         objectWillChange.send()
     }
 
     @MainActor
-    func bootstrap() async {
-        isBusy = true
-        defer { isBusy = false }
-        // Always require explicit login on launch.
-        // Auto-restore was causing “open → skip login into main” while the shell
-        // was still unstable; re-enable only after remember-me UX is intentional.
-        isLoggedIn = false
-        APIClient.shared.clearCookies(for: serverURL)
-        AppDelegate.log("bootstrap: forced login (session restore disabled)")
+    func restoreRememberedLogin() async -> Bool {
+        let base = serverURL
+        let generation = authenticationGeneration
+        guard !isLoggedIn, !isBusy,
+              let remembered = UserDefaults.standard.dictionary(forKey: rememberedLoginKey),
+              remembered["server"] as? String == base,
+              let expectedUser = remembered["username"] as? String else { return false }
+        do {
+            let user = try await APIClient.shared.authenticatedUsername(baseURL: base)
+            guard generation == authenticationGeneration, base == serverURL else { return false }
+            guard user == expectedUser else {
+                forceLogout()
+                return false
+            }
+            completeLogin(username: user)
+            return true
+        } catch APIError.unauthorized {
+            if generation == authenticationGeneration, base == serverURL { forceLogout() }
+        } catch {
+            // A temporarily unavailable server cannot confirm or revoke the saved session.
+        }
+        return false
+    }
+
+    @MainActor
+    private func completeLogin(username: String) {
+        self.username = username
+        UserDefaults.standard.set(username, forKey: userKey)
+        authenticationGeneration &+= 1
+        isLoggedIn = true
+        startSessionMonitoring()
     }
 
     @MainActor
@@ -177,25 +215,29 @@ final class AppSession: ObservableObject {
         password: String,
         verificationCode: String? = nil,
         mfaCode: String? = nil,
-        rememberMe: Bool = true
+        rememberMe: Bool
     ) async throws {
+        let base = serverURL
+        authenticationGeneration &+= 1
+        let generation = authenticationGeneration
+        UserDefaults.standard.removeObject(forKey: rememberedLoginKey)
         isBusy = true
         lastError = nil
         defer { isBusy = false }
         do {
             try await auth.login(
-                baseURL: serverURL,
+                baseURL: base,
                 username: username,
                 password: password,
                 verificationCode: verificationCode,
                 mfaCode: mfaCode,
                 rememberMe: rememberMe
             )
-            self.username = username
-            UserDefaults.standard.set(username, forKey: userKey)
-            authenticationGeneration &+= 1
-            isLoggedIn = true
-            startSessionMonitoring()
+            guard generation == authenticationGeneration, base == serverURL else { throw CancellationError() }
+            if rememberMe {
+                UserDefaults.standard.set(["server": base, "username": username], forKey: rememberedLoginKey)
+            }
+            completeLogin(username: username)
         } catch {
             lastError = error.localizedDescription
             throw error
@@ -207,9 +249,12 @@ final class AppSession: ObservableObject {
         isBusy = true
         lastError = nil
         defer { isBusy = false }
-        try await auth.registerFirstUser(baseURL: serverURL, username: username, password: password)
+        let base = serverURL
+        let generation = authenticationGeneration
+        try await auth.registerFirstUser(baseURL: base, username: username, password: password)
+        guard base == serverURL, generation == authenticationGeneration else { throw CancellationError() }
         // After first register, login immediately
-        try await login(username: username, password: password)
+        try await login(username: username, password: password, rememberMe: false)
     }
 
     func sendLoginCode(username: String) async throws {
@@ -227,15 +272,16 @@ final class AppSession: ObservableObject {
         defer { isBusy = false }
         // Close main shell first, then hit logout API / clear cookies.
         let base = serverURL
+        UserDefaults.standard.removeObject(forKey: rememberedLoginKey)
         authenticationGeneration &+= 1
         sessionChecks.removeAll()
         isLoggedIn = false
         await auth.logout(baseURL: base)
-        APIClient.shared.clearCookies(for: base)
     }
 
     @MainActor
     func forceLogout() {
+        UserDefaults.standard.removeObject(forKey: rememberedLoginKey)
         authenticationGeneration &+= 1
         sessionChecks.removeAll()
         isLoggedIn = false
@@ -293,22 +339,12 @@ final class AppSession: ObservableObject {
 
     @MainActor
     func setCloudProvider(_ type: Int) {
+        guard (1...4).contains(type), type != cloudProvider, NavigationState.shared.canLeaveCurrentPage() else { return }
         cloudProvider = type
         UserDefaults.standard.set(type, forKey: cloudKey)
         MenuBuilder.rebuildNavigationMenu()
         // Web header: if current page not available for this cloud, go to default landing
-        let landing: NavID
-        switch type {
-        case 2: landing = .gcpAccounts
-        case 3: landing = .azureVms
-        case 4: landing = .awsEc2
-        default: landing = .tenants
-        }
-        if let item = NavigationCatalog.item(for: NavigationState.shared.selected),
-           let allowed = item.cloudTypes,
-           !allowed.contains(type) {
-            NavigationState.shared.select(landing)
-        }
+        NavigationState.shared.resetProvider(to: cloudLandingPage)
     }
 
     /// Update username from `/api/userInfo` without re-login.

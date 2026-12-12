@@ -11,15 +11,58 @@ struct TopNavView: View {
     @EnvironmentObject private var chrome: TopNavChromeState
     @Environment(\.colorScheme) private var colorScheme
     @State private var hoveredTool: String?
+    @StateObject private var securityChecklist = SecurityChecklistModel()
+    @State private var showServices = false
     @State private var showThemePreferences = false
     @ObservedObject private var language = LanguageManager.shared
 
     private var dark: Bool { appearance.isDarkEffective }
 
+    static let brandWidth: CGFloat = 132
+
     var body: some View {
         HStack(spacing: 0) {
             HStack(spacing: 12) {
-                sidebarToggle
+                Button(action: { chrome.close(); showServices = true }) {
+                    Image(systemName: "square.grid.2x2").foregroundColor(AppTheme.topNavInk).frame(width: 36, height: 36)
+                }.buttonStyle(PlainButtonStyle())
+                .help(language.text("所有服务", "All services"))
+                .accessibilityLabel(language.text("所有服务", "All services"))
+                Button(action: {
+                    chrome.close()
+                    let landing: NavID = session.cloudProvider == 1 ? .dashboard : session.cloudLandingPage
+                    navigation.select(navigation.workspaceScope == nil ? landing : .tenantDetail)
+                }) {
+                    HStack(spacing: 8) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 5).fill(Color(hex: "423d39"))
+                            Path { path in
+                                path.move(to: CGPoint(x: 7.5, y: 11.2)); path.addLine(to: CGPoint(x: 14, y: 7.5))
+                                path.addLine(to: CGPoint(x: 20.5, y: 11.2)); path.addLine(to: CGPoint(x: 14, y: 14.9))
+                                path.closeSubpath()
+                            }.fill(Color(hex: "6ac3e0"))
+                            ForEach([15.2, 18.8], id: \.self) { y in
+                                Path { path in
+                                    path.move(to: CGPoint(x: 7.5, y: y))
+                                    path.addLine(to: CGPoint(x: 14, y: y + 3.7))
+                                    path.addLine(to: CGPoint(x: 20.5, y: y))
+                                }.stroke(Color(hex: y < 16 ? "e8dfd6" : "e07b53"), style: StrokeStyle(lineWidth: 1.9, lineCap: .round, lineJoin: .round))
+                            }
+                        }
+                        .frame(width: 28, height: 28)
+                        .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(session.siteName).font(.system(size: 14, weight: .bold))
+                            Text(language.text("多账号控制台", "Multi-Account Console"))
+                                .font(.system(size: 10)).foregroundColor(AppTheme.topNavMuted)
+                        }
+                        .lineLimit(1)
+                        .foregroundColor(AppTheme.topNavInk)
+                    }
+                }
+                .buttonStyle(PlainButtonStyle())
+                .frame(width: Self.brandWidth, alignment: .leading)
+                .help(language.text("返回首页", "Back to home"))
                 SearchField(
                     text: $navigation.searchText,
                     placeholder: language.text("搜索并打开页面…", "Find and open a page…"),
@@ -37,9 +80,10 @@ struct TopNavView: View {
                     onClear: { chrome.focusSearch() },
                     focusRequest: chrome.searchFocusRequest,
                     blurRequest: chrome.searchBlurRequest,
-                    shortcutHint: "⌘K"
+                    shortcutHint: "⌘K", inTopBar: true
                 )
                 .accessibilityLabel(language.text("搜索菜单", "Search menu"))
+                if session.cloudProvider == 1 { WorkspaceScopePicker() }
             }
 
             Spacer(minLength: 12)
@@ -49,15 +93,15 @@ struct TopNavView: View {
         .padding(.horizontal, AppTheme.pagePadding)
         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         .frame(height: AppTheme.topBarHeight)
-        .background(AppTheme.cardBg(dark))
+        .background(AppTheme.topNavBg(appearance.isShellDark))
         .overlay(
             Rectangle()
                 .frame(height: 1)
                 .foregroundColor(AppTheme.border(dark).opacity(0.8)),
             alignment: .bottom
         )
-        .onAppear { header.start() }
-        .onDisappear { header.stop() }
+        .onAppear { header.start(); securityChecklist.checkAfterLogin(session, navigation: navigation) }
+        .onDisappear { header.stop(); securityChecklist.stop() }
         .onChange(of: navigation.searchText) { query in
             chrome.searchActiveIndex = 0
             if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -67,6 +111,14 @@ struct TopNavView: View {
         }
         .onChange(of: language.locale) { _ in chrome.searchActiveIndex = 0 }
         // 消息中心改为右侧滑出抽屉（见 TopNavDropdownOverlay），不再用居中 sheet
+        .sheet(isPresented: $navigation.securityOnboardingVisible) {
+            SecurityChecklistView(model: securityChecklist)
+                .environmentObject(session).environmentObject(navigation).environmentObject(appearance)
+        }
+        .sheet(isPresented: $showServices) {
+            ConsoleServicesView(onClose: { showServices = false })
+                .environmentObject(session).environmentObject(navigation).environmentObject(appearance)
+        }
         .sheet(isPresented: $showThemePreferences) {
             ThemePreferencesView(onClose: { showThemePreferences = false })
                 .environmentObject(appearance)
@@ -151,7 +203,7 @@ struct TopNavView: View {
                      : "Mac 新版本")
                     .font(.system(size: AppTheme.secondarySize, weight: .semibold))
             }
-            .foregroundColor(AppTheme.brand(dark))
+            .foregroundColor(Color(hex: "93d7ed"))
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
             .background(
@@ -226,21 +278,21 @@ struct TopNavView: View {
                     Text(session.username.isEmpty ? language.text("当前用户", "Current user") : session.username)
                         .font(.system(size: AppTheme.bodySize, weight: .semibold))
                         .lineLimit(1)
-                    Text("Oracle Cloud")
+                    Text(session.cloudProviderName)
                         .font(.system(size: AppTheme.secondarySize))
                 }
-                .foregroundColor(AppTheme.textPrimary(dark))
+                .foregroundColor(AppTheme.topNavInk)
                 .frame(maxWidth: 140, alignment: .leading)
                 Image(systemName: "chevron.down")
                     .font(.system(size: 9, weight: .bold))
-                    .foregroundColor(AppTheme.textSecondary(dark))
+                    .foregroundColor(AppTheme.topNavMuted)
                     .rotationEffect(.degrees(chrome.open == .user ? 180 : 0))
             }
             .padding(.horizontal, 8)
             .frame(height: 40)
             .background(
                 Capsule()
-                    .fill(chrome.open == .user || hoveredTool == "user" ? AppTheme.hover(dark) : .clear)
+                    .fill(chrome.open == .user || hoveredTool == "user" ? AppTheme.topNavInk.opacity(0.1) : .clear)
             )
         }
         .buttonStyle(PlainButtonStyle())
@@ -259,7 +311,7 @@ struct TopNavView: View {
 
     private var searchResults: [NavigationItem] {
         guard !navigation.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
-        return NavigationCatalog.filtered(search: navigation.searchText, cloudType: 1).flatMap { $0.1 }
+        return NavigationCatalog.filtered(search: navigation.searchText, cloudType: session.cloudProvider).flatMap { $0.1 }
     }
 
     private func openSelectedSearchResult() {
@@ -287,12 +339,171 @@ struct TopNavView: View {
     }
 
     private func circleBg(highlight: Bool, tool: String) -> some View {
-        Circle()
-            .fill(
-                highlight
-                    ? AppTheme.brand(dark).opacity(0.12)
-                    : (hoveredTool == tool ? AppTheme.hover(dark) : Color.clear)
-            )
+        RoundedRectangle(cornerRadius: 4)
+            .fill(highlight || hoveredTool == tool ? AppTheme.topNavInk.opacity(0.13) : .clear)
+    }
+}
+
+private struct WorkspaceScopePicker: View {
+    @EnvironmentObject private var navigation: NavigationState
+    @EnvironmentObject private var session: AppSession
+    @EnvironmentObject private var chrome: TopNavChromeState
+    @ObservedObject private var language = LanguageManager.shared
+    @State private var accounts: [TenantRegionOption] = []
+    @State private var regions: [TenantRegionOption] = []
+    @State private var picker: Picker?
+    @State private var query = ""
+    @State private var loading = false
+    @State private var error = ""
+    @State private var request: Task<Void, Never>?
+    private enum Picker { case account, region }
+
+    private var accountID: String { navigation.workspaceScope?.parentTenantId ?? "" }
+    private var regionID: String { navigation.workspaceScope?.regionTenantId ?? "" }
+    private var platform: Bool {
+        ConsoleNavigation.platformIDs.contains(navigation.selected)
+    }
+    private func accountName(_ item: TenantRegionOption) -> String {
+        if !item.userName.isEmpty { return item.userName }
+        return item.tenancyName.isEmpty ? "#" + item.id : item.tenancyName
+    }
+    private var accountTitle: String {
+        if platform { return language.text("平台全局", "Platform") }
+        if accountID.isEmpty { return language.text("所有账号", "All accounts") }
+        return accounts.first(where: { $0.id == accountID }).map(accountName) ?? "#" + accountID
+    }
+    private var regionTitle: String {
+        if regionID.isEmpty { return language.text("所有区域", "All regions") }
+        let home = accounts.first(where: { $0.id == regionID })
+        let region = (regions.first(where: { $0.id == regionID }) ?? home)?.region ?? ""
+        return region.isEmpty ? "#" + regionID : region
+    }
+    var body: some View {
+        HStack(spacing: 6) {
+            control(.account, title: accountTitle, symbol: "person.2")
+            if !platform && !accountID.isEmpty {
+                control(.region, title: regionTitle, symbol: "globe")
+            }
+        }
+        .onAppear { fetch() }
+        .onDisappear { request?.cancel() }
+        .onChange(of: accountID) { _ in fetch() }
+    }
+    private func control(_ kind: Picker, title: String, symbol: String) -> some View {
+        Button(action: {
+            chrome.close()
+            query = ""
+            picker = kind
+            fetch()
+        }) {
+            HStack(spacing: 5) {
+                Image(systemName: symbol)
+                Text(title).lineLimit(1).truncationMode(.middle)
+                Image(systemName: "chevron.down").font(.system(size: 9))
+            }
+            .font(.system(size: 12, weight: .medium))
+            .padding(.horizontal, 8).frame(height: 30)
+            .foregroundColor(AppTheme.topNavInk)
+            .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(AppTheme.topNavMuted.opacity(0.48)))
+        }
+        .buttonStyle(PlainButtonStyle())
+        .frame(maxWidth: kind == .account ? 140 : 122, alignment: .leading)
+        .help(kind == .account ? language.text("切换云账户", "Switch cloud account") : language.text("切换区域", "Switch region"))
+        .popover(isPresented: Binding(get: { picker == kind }, set: { if !$0 && picker == kind { picker = nil } }),
+                 arrowEdge: .bottom) { panel(kind) }
+    }
+    private func panel(_ kind: Picker) -> some View {
+        let isAccount = kind == .account
+        let rows = (isAccount ? accounts : regions).filter {
+            query.isEmpty || [$0.id, $0.userName, $0.tenancyName, $0.region].contains { $0.localizedCaseInsensitiveContains(query) }
+        }
+        return VStack(alignment: .leading, spacing: 10) {
+            TextField(isAccount ? language.text("搜索账号…", "Search accounts…") : language.text("搜索区域…", "Search regions…"), text: $query)
+            if query.isEmpty {
+                row(title: isAccount ? language.text("所有账号", "All accounts") : language.text("所有区域", "All regions"),
+                    detail: "", checked: isAccount ? accountID.isEmpty : regionID.isEmpty) {
+                    choose(isAccount ? nil : PendingTenantListFilter(parentTenantId: accountID, regionTenantId: ""))
+                }
+            }
+            Divider()
+            if loading {
+                ProgressView().controlSize(.small)
+            } else if !error.isEmpty {
+                Text(error).font(.caption)
+                Button(language.text("重试", "Retry")) { fetch() }
+            } else if rows.isEmpty {
+                Text(language.text("没有匹配项", "No matches")).font(.caption).foregroundColor(.secondary)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 1) {
+                        ForEach(rows) { item in
+                            row(title: isAccount ? accountName(item) : item.region,
+                                detail: isAccount ? item.region : accountName(item),
+                                checked: (isAccount ? accountID : regionID) == item.id) {
+                                choose(PendingTenantListFilter(parentTenantId: isAccount ? item.id : accountID, regionTenantId: item.id))
+                            }
+                        }
+                    }
+                }
+                .frame(height: CGFloat(min(6, rows.count)) * 39)
+            }
+        }.padding(14).frame(width: 274)
+    }
+    private func row(title: String, detail: String, checked: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.system(size: 13, weight: .medium)).lineLimit(1)
+                    if !detail.isEmpty { Text(detail).font(.caption).foregroundColor(.secondary).lineLimit(1) }
+                }
+                Spacer()
+                if checked { Image(systemName: "checkmark").font(.caption) }
+            }.padding(.horizontal, 4).frame(height: 38).contentShape(Rectangle())
+        }.buttonStyle(PlainButtonStyle())
+    }
+    private func fetch() {
+        request?.cancel()
+        let service = InstancesService(baseURL: session.serverURL)
+        let id = accountID
+        let loadRegions = !id.isEmpty
+        loading = true
+        error = ""
+        request = Task { @MainActor in
+            do {
+                let parents = try await service.listParentTenants()
+                try Task.checkCancellation()
+                accounts = parents
+                regions = []
+                if loadRegions {
+                    var options = try await service.listRegions(parentId: id)
+                    try Task.checkCancellation()
+                    if !options.contains(where: { $0.id == id }), let home = parents.first(where: { $0.id == id }) {
+                        options.insert(home, at: 0)
+                    }
+                    regions = options
+                }
+            } catch {
+                if Task.isCancelled { return }
+                self.error = error.localizedDescription
+            }
+            loading = false
+        }
+    }
+    private func choose(_ scope: PendingTenantListFilter?) {
+        picker = nil
+        let current = navigation.selected
+        let destination: NavID
+        if current == .instanceDetail {
+            destination = .instances
+        } else if scope == nil && [.tenantDetail, .invoices, .credits, .healthGuard, .securityEvents, .opsTools,
+                                   .cloudServices, .network, .nlb, .blockStorage, .registry, .monitoring, .announcements].contains(current) {
+            destination = .tenants
+        } else if scope != nil && (platform || [.dashboard, .tenants, .regions].contains(current)) {
+            destination = .tenantDetail
+        } else {
+            destination = current
+        }
+        navigation.openWorkspace(scope, destination: destination)
     }
 }
 
@@ -304,9 +515,11 @@ struct UserDropdownPanel: View {
     var levelTitle: String
     var level: Int
     var cloudProvider: Int
+    var onProvider: (Int) -> Void
     var onAsset: () -> Void
     var onAuditLogs: () -> Void
     var onAbout: () -> Void
+    var onVersion: () -> Void
     var onLogout: () -> Void
     @State private var hoveredRow: String?
     @ObservedObject private var language = LanguageManager.shared
@@ -330,6 +543,12 @@ struct UserDropdownPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             topPart
+            sectionLabel(language.text("云服务商", "Cloud provider"))
+            ForEach(1...4, id: \.self) { type in
+                menuRow(icon: "cloud", color: checkColor(type), title: cloudLabel(type, providerNames[type - 1])) {
+                    onProvider(type)
+                }
+            }
             bottomPart
         }
         .padding(.bottom, 6)
@@ -355,6 +574,7 @@ struct UserDropdownPanel: View {
     private var bottomPart: some View {
         VStack(alignment: .leading, spacing: 0) {
             thinLine
+            menuRow(icon: "arrow.triangle.2.circlepath", color: textMuted, title: language.text("版本与更新", "Version and updates"), action: onVersion)
             menuRow(icon: "info.circle", color: textMuted, title: language.text("关于 OCI Start", "About OCI Start"), action: onAbout)
             menuRow(icon: "arrow.right.square", color: AppTheme.danger, title: language.text("退出登录", "Sign out"), action: onLogout)
         }
@@ -365,7 +585,7 @@ struct UserDropdownPanel: View {
             Text(welcome)
                 .font(.system(size: AppTheme.bodySize, weight: .semibold))
                 .foregroundColor(textPrimary)
-            Text("Oracle Cloud")
+            Text(providerNames.indices.contains(cloudProvider - 1) ? providerNames[cloudProvider - 1] : "Oracle Cloud")
                 .font(.system(size: AppTheme.secondarySize, weight: .medium))
                 .foregroundColor(AppTheme.brand(dark))
                 .padding(.horizontal, 8)
@@ -391,6 +611,8 @@ struct UserDropdownPanel: View {
             .padding(.top, 6)
             .padding(.bottom, 2)
     }
+
+    private let providerNames = ["Oracle Cloud", "Google Cloud", "Azure", "AWS"]
 
     private func cloudLabel(_ type: Int, _ name: String) -> String {
         cloudProvider == type ? "✓  \(name)" : name
@@ -538,7 +760,6 @@ private struct AboutSheet: View {
 
     private let trc20 = "TMHTdWVm6ThvhihWqM1ViSDKMMsGcCBHtT"
     private let githubURL = "https://github.com/doubleDimple/oci-start"
-    private let telegramURL = "https://t.me/+M7XhteVCMMU5ZDhh"
     private let releasesURL = "https://github.com/doubleDimple/oci-start/releases"
 
     private var currentVersion: String {
@@ -723,7 +944,6 @@ private struct AboutSheet: View {
     private var linksRow: some View {
         HStack(spacing: 12) {
             linkButton(icon: "chevron.left.slash.chevron.right", title: "开源仓库", url: githubURL)
-            linkButton(icon: "paperplane", title: "Telegram", url: telegramURL)
             linkButton(icon: "doc.text", title: "更新日志", url: releasesURL)
         }
         .padding(.horizontal, 36)
@@ -758,7 +978,7 @@ private struct AboutSheet: View {
     // MARK: Donate
 
     private var donateSection: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 14) {
             HStack {
                 HStack(spacing: 6) {
                     Text("请作者喝杯咖啡")
@@ -774,24 +994,76 @@ private struct AboutSheet: View {
                     .foregroundColor(textMuted)
             }
 
-            HStack(spacing: 16) {
-                donateCard(
-                    path: "/images/weixin.JPG",
-                    title: "微信支付",
-                    titleIcon: "message.fill",
-                    titleColor: Color(hex: "07C160"),
-                    subtitle: "扫码赞赏支持",
-                    showCopy: false
-                )
-                donateCard(
-                    path: "/images/binance_qr.jpg",
-                    title: "币安/USDT",
-                    titleIcon: "dollarsign.circle.fill",
-                    titleColor: Color(hex: "F3BA2F"),
-                    subtitle: nil,
-                    showCopy: true
-                )
+            HStack(spacing: 20) {
+                AboutRemoteQR(url: imageURL("/images/binance_qr.jpg"), dark: dark) { img in
+                    zoomImage = img
+                }
+                .frame(width: 100, height: 128)
+
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "dollarsign.circle.fill")
+                            .font(.system(size: 16))
+                            .foregroundColor(Color(hex: "F3BA2F"))
+                        Text("币安 / USDT")
+                            .font(.system(size: AppTheme.bodySize, weight: .semibold))
+                            .foregroundColor(textPrimary)
+                        Text("TRC20 · TRX")
+                            .font(.system(size: AppTheme.captionSize, weight: .semibold, design: .monospaced))
+                            .foregroundColor(Color(hex: "B7791F"))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 2)
+                            .background(
+                                Capsule()
+                                    .fill(Color(hex: "F3BA2F").opacity(dark ? 0.22 : 0.16))
+                            )
+                    }
+
+                    Text("扫码或复制下方 TRC20 地址即可打赏支持开源项目")
+                        .font(.system(size: AppTheme.secondarySize))
+                        .foregroundColor(textMuted)
+
+                    HStack(spacing: 8) {
+                        Text(trc20)
+                            .font(.system(size: AppTheme.captionSize, design: .monospaced))
+                            .foregroundColor(textPrimary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8)
+                                    .fill(AppTheme.inputBg(dark))
+                            )
+
+                        Button(action: copyTRC20) {
+                            HStack(spacing: 5) {
+                                Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                                    .font(.system(size: AppTheme.captionSize, weight: .semibold))
+                                Text(copied ? "已复制" : "复制地址")
+                                    .font(.system(size: AppTheme.secondarySize, weight: .medium))
+                            }
+                            .foregroundColor(copied ? AppTheme.brand(dark) : textSecondary)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8)
+                                    .fill(pillBg)
+                            )
+                        }
+                        .buttonStyle(PlainButtonStyle())
+                        .help(trc20)
+                    }
+                }
             }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 16)
+                    .fill(cardBg)
+                    .shadow(color: Color.black.opacity(dark ? 0.25 : 0.06), radius: 6, x: 0, y: 2)
+            )
         }
         .padding(.horizontal, 36)
         .padding(.top, 22)
@@ -806,64 +1078,6 @@ private struct AboutSheet: View {
                 startPoint: .top,
                 endPoint: .bottom
             )
-        )
-    }
-
-    private func donateCard(
-        path: String,
-        title: String,
-        titleIcon: String,
-        titleColor: Color,
-        subtitle: String?,
-        showCopy: Bool
-    ) -> some View {
-        HStack(spacing: 16) {
-            AboutRemoteQR(url: imageURL(path), dark: dark) { img in
-                zoomImage = img
-            }
-            .frame(width: 96, height: 96)
-
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 6) {
-                    Image(systemName: titleIcon)
-                        .foregroundColor(titleColor)
-                    Text(title)
-                        .font(.system(size: AppTheme.bodySize, weight: .semibold))
-                        .foregroundColor(textPrimary)
-                }
-                if let subtitle = subtitle {
-                    Text(subtitle)
-                        .font(.system(size: AppTheme.secondarySize))
-                        .foregroundColor(textMuted)
-                }
-                if showCopy {
-                    Button(action: copyTRC20) {
-                        HStack(spacing: 5) {
-                            Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                                .font(.system(size: AppTheme.captionSize, weight: .semibold))
-                            Text(copied ? "已复制" : "TRC20 复制地址")
-                                .font(.system(size: AppTheme.secondarySize, weight: .medium))
-                        }
-                        .foregroundColor(copied ? AppTheme.brand(dark) : textSecondary)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(
-                            RoundedRectangle(cornerRadius: 7)
-                                .fill(pillBg)
-                        )
-                    }
-                    .buttonStyle(PlainButtonStyle())
-                    .help(trc20)
-                }
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 16)
-                .fill(cardBg)
-                .shadow(color: Color.black.opacity(dark ? 0.25 : 0.06), radius: 6, x: 0, y: 2)
         )
     }
 
@@ -1024,5 +1238,75 @@ private struct VersionUpdateProgressSheet: View {
         .padding(28)
         .frame(width: 400, height: 300)
         .background(AppTheme.cardBg(dark))
+    }
+}
+
+private struct ConsoleServicesView: View {
+    @EnvironmentObject private var navigation: NavigationState
+    @EnvironmentObject private var session: AppSession
+    @EnvironmentObject private var appearance: AppearanceController
+    @ObservedObject private var language = LanguageManager.shared
+    @State private var category = 0
+    @State private var query = ""
+    var onClose: () -> Void
+    private var groups: [ConsoleNavigation.Group] {
+        (session.cloudProvider == 1 ? [ConsoleNavigation.fleet] + ConsoleNavigation.account : ConsoleNavigation.provider(session.cloudProvider)) + ConsoleNavigation.platform
+    }
+    var body: some View {
+        let dark = appearance.isDarkEffective
+        let current = groups[min(category, groups.count - 1)]
+        let matches = current.pages.compactMap { NavigationCatalog.item(for: $0) }.filter {
+            query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) || $0.webPath.localizedCaseInsensitiveContains(query)
+        }
+        return VStack(spacing: 0) {
+            HStack {
+                Text(language.text("所有服务", "All services")).font(.system(size: 20, weight: .semibold))
+                Spacer()
+                Button(action: onClose) { Image(systemName: "xmark").frame(width: 26, height: 26) }
+                    .buttonStyle(PlainButtonStyle()).accessibilityLabel(language.text("关闭", "Close"))
+                    .keyboardShortcut(.cancelAction)
+            }.padding(18)
+            Divider()
+            HStack(alignment: .top, spacing: 0) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(Array(groups.enumerated()), id: \.offset) { index, group in
+                            Button(action: { category = index; query = "" }) {
+                                Text(group.title).font(.system(size: 13, weight: index == category ? .semibold : .regular))
+                                    .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(index == category ? AppTheme.brand(dark).opacity(0.12) : .clear)
+                                    .cornerRadius(4)
+                            }.buttonStyle(PlainButtonStyle())
+                        }
+                    }.padding(8)
+                }.frame(width: 192)
+                Divider()
+                VStack(alignment: .leading, spacing: 12) {
+                    SearchField(text: $query, placeholder: language.text("搜索当前分类…", "Search this category…"), fillsWidth: true)
+                    ScrollView {
+                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 8) {
+                            ForEach(matches) { item in
+                                Button(action: {
+                                    onClose()
+                                    if item.nav == .securityOnboarding {
+                                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { navigation.select(item.nav) }
+                                    } else { navigation.select(item.nav) }
+                                }) {
+                                    HStack(spacing: 8) {
+                                        Image(systemName: item.systemImage).foregroundColor(AppTheme.brand(dark))
+                                        Text(item.title).font(.system(size: 13)).lineLimit(2)
+                                        Spacer(minLength: 0)
+                                    }.padding(10).frame(height: 46)
+                                    .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(AppTheme.border(dark)))
+                                    .contentShape(Rectangle())
+                                }.buttonStyle(PlainButtonStyle())
+                            }
+                        }
+                        if matches.isEmpty { Text(language.text("无匹配菜单", "No matching pages")).foregroundColor(.secondary) }
+                    }
+                }.padding(14)
+            }
+        }.frame(width: 660, height: 476)
+        .foregroundColor(AppTheme.textPrimary(dark)).background(AppTheme.cardBg(dark))
     }
 }

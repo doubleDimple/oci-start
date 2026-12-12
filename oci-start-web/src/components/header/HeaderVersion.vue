@@ -22,10 +22,8 @@ const targetVersion = ref<string | null>(null)
 const supportExpanded = ref(false)
 const copyState = ref<'idle' | 'copying' | 'copied' | 'failed'>('idle')
 const supportAddress = 'TMHTdWVm6ThvhihWqM1ViSDKMMsGcCBHtT'
-const supportMethods = [
-  { name: 'wechat', alt: 'wechatQr', src: '/images/weixin.JPG' },
-  { name: 'binance', alt: 'binanceQr', src: '/images/binance_qr.jpg' },
-]
+const supportQrSrc = '/images/binance_qr.jpg'
+let copyResetTimer: ReturnType<typeof setTimeout> | undefined
 
 let disposed = false
 let readGeneration = 0
@@ -123,9 +121,18 @@ function onQrKeydown(event: KeyboardEvent) {
 async function copyAddress() {
   if (copyState.value === 'copying') return
   copyState.value = 'copying'
+  if (copyResetTimer) {
+    clearTimeout(copyResetTimer)
+    copyResetTimer = undefined
+  }
   try {
     await navigator.clipboard.writeText(supportAddress)
-    if (!disposed) copyState.value = 'copied'
+    if (!disposed) {
+      copyState.value = 'copied'
+      copyResetTimer = setTimeout(() => {
+        if (!disposed && copyState.value === 'copied') copyState.value = 'idle'
+      }, 2200)
+    }
   } catch {
     if (!disposed) copyState.value = 'failed'
   }
@@ -145,6 +152,7 @@ onBeforeUnmount(() => {
   disposed = true
   ++readGeneration
   readController?.abort()
+  if (copyResetTimer) clearTimeout(copyResetTimer)
   // The bounded update request is owned by the shared API state and survives route changes.
 })
 </script>
@@ -191,30 +199,60 @@ onBeforeUnmount(() => {
       <nav class="version-links" :aria-label="t('headerVersion.projectLinks')">
         <a href="https://github.com/doubleDimple/oci-start" target="_blank" rel="noopener noreferrer"><i class="i-mdi-github" aria-hidden="true" />{{ t('headerVersion.repository') }}</a>
         <a href="https://github.com/doubleDimple/oci-start/releases" target="_blank" rel="noopener noreferrer"><i class="i-mdi-source-branch" aria-hidden="true" />{{ t('headerVersion.releases') }}</a>
-        <a href="https://t.me/+M7XhteVCMMU5ZDhh" target="_blank" rel="noopener noreferrer"><i class="i-mdi-telegram" aria-hidden="true" />{{ t('headerVersion.community') }}</a>
       </nav>
 
       <details class="version-support" @toggle="onSupportToggle">
         <summary><i class="i-mdi-chevron-right" aria-hidden="true" /><span>{{ t('headerVersion.support') }}</span><span class="version-byline">{{ t('headerVersion.author') }}</span></summary>
         <div v-if="supportExpanded" class="version-support-body">
-          <p class="support-hint">{{ t('headerVersion.supportHint') }}</p>
-          <div class="support-methods">
-            <div v-for="method in supportMethods" :key="method.name" class="support-method">
-              <el-image class="support-qr" :src="method.src" :alt="t(`headerVersion.${method.alt}`)" :preview-src-list="[method.src]" preview-teleported fit="contain" role="button" tabindex="0" :aria-label="t(`headerVersion.${method.alt}`)" @keydown="onQrKeydown">
-                <template #error><PageErrorNotice :title="t(`headerVersion.${method.alt}`)">{{ t('headerVersion.imageUnavailable') }}</PageErrorNotice></template>
+          <div class="support-card">
+            <div class="support-qr-col">
+              <el-image
+                class="support-qr"
+                :src="supportQrSrc"
+                :alt="t('headerVersion.binanceQr')"
+                :preview-src-list="[supportQrSrc]"
+                preview-teleported
+                fit="contain"
+                role="button"
+                tabindex="0"
+                :aria-label="t('headerVersion.binanceQr')"
+                @keydown="onQrKeydown"
+              >
+                <template #error><PageErrorNotice :title="t('headerVersion.binanceQr')">{{ t('headerVersion.imageUnavailable') }}</PageErrorNotice></template>
               </el-image>
-              <strong>{{ t(`headerVersion.${method.name}`) }}</strong>
+              <span class="support-qr-caption">
+                <i class="i-mdi-magnify-plus-outline" aria-hidden="true" />
+                {{ t('headerVersion.zoomQr') }}
+              </span>
             </div>
-          </div>
-          <div class="support-address">
-            <label for="header-version-support-address">{{ t('headerVersion.address') }}</label>
-            <input id="header-version-support-address" :value="supportAddress" readonly spellcheck="false" />
-            <button type="button" class="version-text-button" :disabled="copyState === 'copying'" @click="copyAddress">
-              <i class="i-mdi-content-copy" aria-hidden="true" />
-              {{ copyState === 'copied' ? t('headerVersion.copied') : t('headerVersion.copyAddress') }}
-            </button>
-            <PageErrorNotice v-if="copyState === 'failed'">{{ t('headerVersion.copyFailed') }}</PageErrorNotice>
-            <span v-else-if="copyState === 'copied'" class="version-sr-only" role="status">{{ t('headerVersion.copied') }}</span>
+
+            <div class="support-meta">
+              <div class="support-head">
+                <span class="support-brand-icon" aria-hidden="true"><i class="i-mdi-currency-usd" /></span>
+                <strong class="support-title">{{ t('headerVersion.binance') }}</strong>
+                <span class="support-network-pill">{{ t('headerVersion.supportNetwork') }}</span>
+              </div>
+              <p class="support-hint">{{ t('headerVersion.supportHint') }}</p>
+
+              <div class="support-address">
+                <label for="header-version-support-address">{{ t('headerVersion.address') }}</label>
+                <div class="support-address-bar">
+                  <input id="header-version-support-address" :value="supportAddress" readonly spellcheck="false" />
+                  <button
+                    type="button"
+                    class="support-copy-btn"
+                    :class="{ 'is-copied': copyState === 'copied' }"
+                    :disabled="copyState === 'copying'"
+                    @click="copyAddress"
+                  >
+                    <i :class="copyState === 'copied' ? 'i-mdi-check' : 'i-mdi-content-copy'" aria-hidden="true" />
+                    <span>{{ copyState === 'copied' ? t('headerVersion.copied') : t('headerVersion.copyAddress') }}</span>
+                  </button>
+                </div>
+                <PageErrorNotice v-if="copyState === 'failed'">{{ t('headerVersion.copyFailed') }}</PageErrorNotice>
+                <span v-else-if="copyState === 'copied'" class="version-sr-only" role="status">{{ t('headerVersion.copied') }}</span>
+              </div>
+            </div>
           </div>
         </div>
       </details>
@@ -317,26 +355,136 @@ onBeforeUnmount(() => {
   summary { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 30px; cursor: pointer; font-weight: 500; font-size: var(--font-size-secondary); list-style: none; &::-webkit-details-marker { display: none; } > i { color: var(--text-secondary); transition: transform 180ms ease; } }
   &[open] summary > i { transform: rotate(90deg); }
 }
-.version-support-body { padding-top: 8px; }
-.support-hint { margin: 0 0 14px; }
-.support-methods { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-.support-method { min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 8px; strong { font-weight: 600; } }
-.support-qr { width: min(144px, 100%); height: 144px; border: 1px solid var(--border); border-radius: var(--r-sm); }
+.version-support-body { padding-top: 12px; }
+.support-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 20px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-card-subtle);
+}
+.support-qr-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.support-qr {
+  width: 112px;
+  height: 146px;
+  padding: 4px;
+  box-sizing: border-box;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: var(--shadow-card);
+  cursor: zoom-in;
+  transition: border-color 160ms ease, transform 160ms ease;
+  &:hover { border-color: var(--brand); transform: translateY(-1px); }
+}
+.support-qr-caption {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-muted);
+  font-size: var(--font-size-caption);
+}
+.support-meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.support-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.support-brand-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  background: var(--status-warn-bg);
+  color: var(--status-warn);
+  font-size: 16px;
+}
+.support-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.support-network-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--r-pill);
+  border: 1px solid color-mix(in srgb, var(--status-warn) 35%, transparent);
+  background: var(--status-warn-bg);
+  color: var(--status-warn);
+  font-family: var(--mono);
+  font-size: var(--font-size-caption);
+  font-weight: 600;
+}
+.support-hint { margin: 0; line-height: 1.55; }
 .support-address {
   display: grid;
-  gap: 7px;
-  margin-top: 18px;
-  label { color: var(--text-secondary); }
-  input { box-sizing: border-box; width: 100%; min-width: 0; padding: 9px 11px; border: 1px solid var(--border); border-radius: var(--r-sm); color: var(--text-primary); background: var(--bg-search); font: var(--font-size-body)/1.5 var(--mono); }
-  .version-text-button { justify-self: start; }
+  gap: 6px;
+  margin-top: 2px;
+  label { color: var(--text-secondary); font-size: var(--font-size-caption); font-weight: 500; }
 }
-.version-text-button { display: inline-flex; align-items: center; gap: 6px; border: 0; padding: 5px 0; background: transparent; color: var(--brand); font: inherit; cursor: pointer; &:disabled { cursor: default; opacity: .6; } }
+.support-address-bar {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  min-width: 0;
+  input {
+    box-sizing: border-box;
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    color: var(--text-primary);
+    background: var(--bg-card);
+    font: var(--font-size-secondary)/1.4 var(--mono);
+  }
+}
+.support-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  flex: none;
+  padding: 0 12px;
+  border: 1px solid color-mix(in srgb, var(--brand) 35%, var(--border));
+  border-radius: var(--r-sm);
+  background: var(--brand-subtle);
+  color: var(--brand);
+  font: 500 var(--font-size-secondary)/1 var(--sans);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+  &:hover:not(:disabled) { border-color: var(--brand); background: var(--bg-hover); }
+  &:disabled { cursor: default; opacity: .6; }
+  &.is-copied {
+    border-color: color-mix(in srgb, var(--status-ok) 45%, transparent);
+    background: var(--status-ok-bg);
+    color: var(--status-ok);
+  }
+}
 .version-actions { display: flex; width: 100%; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
 .version-actions-end { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 8px; margin-inline-start: auto; }
 .version-login-link { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; box-sizing: border-box; padding: 9px 16px; border-radius: var(--r-pill); background: var(--brand-solid); color: var(--text-on-solid); text-decoration: none; font-weight: 600; &:hover { background: var(--brand-solid-hover); } }
 .version-confirm { p { margin: 0 0 14px; } .confirm-target { font-weight: 600; } .confirm-hint { margin-bottom: 0; color: var(--text-secondary); font-size: var(--font-size-secondary); } }
 .confirm-version-route { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 18px; padding: 18px; margin-bottom: 20px; border-radius: var(--r-sm); background: var(--brand-subtle); > div { display: grid; gap: 5px; min-width: 0; } span { color: var(--text-secondary); font-size: var(--font-size-secondary); } strong { font-size: 20px; font-weight: 600; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; } > div:last-child strong, > i { color: var(--brand); } > i { font-size: 22px; } }
-.header-update-button:focus-visible, .version-links a:focus-visible, .version-support summary:focus-visible, .version-text-button:focus-visible, .version-login-link:focus-visible { outline: 2px solid var(--brand); outline-offset: 3px; }
+.header-update-button:focus-visible, .version-links a:focus-visible, .version-support summary:focus-visible, .support-copy-btn:focus-visible, .version-login-link:focus-visible { outline: 2px solid var(--brand); outline-offset: 3px; }
 .support-address input:focus, .support-address input:focus-visible { outline: none; }
 .support-qr :deep(img:focus-visible) { outline: 2px solid var(--brand); outline-offset: -3px; }
 .version-spin { animation: version-spin 800ms linear infinite; }
@@ -361,7 +509,7 @@ onBeforeUnmount(() => {
   .version-source { margin-top: 8px; padding-inline: 2px; font-size: 12px; color: var(--text-muted); }
   .version-links {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 6px;
     margin: 0 0 10px;
     a { flex: none; flex-direction: column; padding: 9px 6px; gap: 4px; border-radius: 10px; font-size: 12px; line-height: 1.3; i { font-size: 17px; } }
@@ -373,6 +521,15 @@ onBeforeUnmount(() => {
     background: var(--bg-search);
     summary { min-height: 24px; }
   }
+  .support-card {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+    gap: 14px;
+    padding: 14px;
+  }
+  .support-meta { width: 100%; }
+  .support-address-bar { flex-direction: column; }
+  .support-copy-btn { min-height: 36px; }
   .version-byline { font-size: 11px; color: var(--text-muted); }
   .version-actions { flex-wrap: nowrap; gap: 8px; }
   .version-actions > :deep(.btn) { flex: 1 1 0; }

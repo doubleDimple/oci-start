@@ -10,10 +10,30 @@ export interface GoogleSecurityConfig {
 }
 export interface MfaSecurityConfig { enabled: boolean; issuer: string; hasSecretKey: boolean }
 export interface TurnstileSecurityConfig { enabled: boolean; siteKey: string; hasSecretKey: boolean }
+export interface LoginSecurityConfig {
+  tenancyMaxFailures: number
+  credentialMaxFailures: number
+  securityQuestionMaxFailures: number
+  globalLockEnabled: boolean
+  globalLockMaxFailures: number
+  securityQuestion: string
+  hasSecurityAnswer: boolean
+}
 export interface SecuritySettings {
   currentUsername: string; currentNickname: string; siteLogoName: string; loginTenancyName: string
+  loginSecurity: LoginSecurityConfig
   github: GithubSecurityConfig; google: GoogleSecurityConfig; mfa: MfaSecurityConfig
   turnstile: TurnstileSecurityConfig
+}
+export interface LoginSecurityInput {
+  tenancyMaxFailures: number
+  credentialMaxFailures: number
+  securityQuestionMaxFailures: number
+  globalLockEnabled: boolean
+  globalLockMaxFailures: number
+  securityQuestion: string
+  securityAnswer: string
+  keepAnswer: boolean
 }
 export interface GithubSecurityInput extends Omit<GithubSecurityConfig, 'hasClientSecret'> { keepSecret: boolean; clientSecret: string }
 export interface GoogleSecurityInput extends Omit<GoogleSecurityConfig, 'hasClientSecret'> { keepSecret: boolean; clientSecret: string }
@@ -39,6 +59,32 @@ function invalid(): never { throw new SecuritySettingsApiError('invalidResponse'
 function badInput(): never { throw new SecuritySettingsApiError('invalidInput') }
 function text(value: unknown): string { return value == null ? '' : typeof value === 'string' ? value : invalid() }
 function boolean(value: unknown): boolean { return typeof value === 'boolean' ? value : invalid() }
+function intNumber(value: unknown, fallback: number): number {
+  if (value === undefined || value === null) return fallback
+  return typeof value === 'number' && Number.isInteger(value) ? value : invalid()
+}
+function parseLoginSecurity(value: unknown): LoginSecurityConfig {
+  if (!object(value)) {
+    return {
+      tenancyMaxFailures: 2,
+      credentialMaxFailures: 3,
+      securityQuestionMaxFailures: 3,
+      globalLockEnabled: true,
+      globalLockMaxFailures: 3,
+      securityQuestion: '',
+      hasSecurityAnswer: false,
+    }
+  }
+  return {
+    tenancyMaxFailures: intNumber(value.tenancyMaxFailures, 2),
+    credentialMaxFailures: intNumber(value.credentialMaxFailures, 3),
+    securityQuestionMaxFailures: intNumber(value.securityQuestionMaxFailures, 3),
+    globalLockEnabled: value.globalLockEnabled === undefined ? true : boolean(value.globalLockEnabled),
+    globalLockMaxFailures: intNumber(value.globalLockMaxFailures, 3),
+    securityQuestion: text(value.securityQuestion),
+    hasSecurityAnswer: value.hasSecurityAnswer === undefined ? false : boolean(value.hasSecurityAnswer),
+  }
+}
 function unwrap(body: unknown): Record<string, unknown> {
   return object(body) && body.success === true && object(body.data) ? body.data : invalid()
 }
@@ -52,6 +98,7 @@ function configs(value: Record<string, unknown>): SecuritySettings {
   return {
     currentUsername: text(value.currentUsername), currentNickname: text(value.currentNickname), siteLogoName: text(value.siteLogoName),
     loginTenancyName: text(value.loginTenancyName),
+    loginSecurity: parseLoginSecurity(value.loginSecurity),
     github: { enabled: boolean(github.enabled), userName: text(github.userName), githubId,
       clientId: text(github.clientId), redirectUri: text(github.redirectUri), hasClientSecret: boolean(github.hasClientSecret) },
     google: { enabled: boolean(google.enabled), email: text(google.email), clientId: text(google.clientId),
@@ -122,6 +169,34 @@ export function normalizeLoginTenancyName(value: string): string {
   if (!name) return ''
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{1,31}$/.test(name)) return badInput()
   return name
+}
+function intInRange(value: unknown, min: number, max: number): number {
+  const num = typeof value === 'number' ? value : Number(value)
+  if (!Number.isInteger(num) || num < min || num > max) return badInput()
+  return num
+}
+export function normalizeLoginSecurity(input: LoginSecurityInput, hasExistingAnswer = false): LoginSecurityInput {
+  const tenancyMaxFailures = intInRange(input.tenancyMaxFailures, 1, 20)
+  const credentialMaxFailures = intInRange(input.credentialMaxFailures, 1, 20)
+  const securityQuestionMaxFailures = intInRange(input.securityQuestionMaxFailures, 1, 10)
+  const globalLockEnabled = flagInput(input.globalLockEnabled)
+  const globalLockMaxFailures = intInRange(input.globalLockMaxFailures, 1, 50)
+  const securityQuestion = stringInput(input.securityQuestion).trim()
+  const securityAnswer = stringInput(input.securityAnswer).trim()
+  const keepAnswer = flagInput(input.keepAnswer)
+  if (securityQuestion.length > 120 || /[\u0000-\u001f\u007f]/.test(securityQuestion)) return badInput()
+  if (securityAnswer.length > 120 || /[\u0000-\u001f\u007f]/.test(securityAnswer)) return badInput()
+  if (securityQuestion && !securityAnswer && !(keepAnswer && hasExistingAnswer)) return badInput()
+  return {
+    tenancyMaxFailures,
+    credentialMaxFailures,
+    securityQuestionMaxFailures,
+    globalLockEnabled,
+    globalLockMaxFailures,
+    securityQuestion,
+    securityAnswer: securityQuestion ? securityAnswer : '',
+    keepAnswer: securityQuestion ? (securityAnswer ? false : keepAnswer) : false,
+  }
 }
 export function normalizeNickname(value: string): string {
   const name = stringInput(value).trim()
@@ -195,6 +270,14 @@ export function updateSecurityLoginTenancy(tenancyName: string): Promise<{ login
   return mutation(
     () => tenantPost(`${BASE}/settings/login-tenancy`, { tenancyName: normalized }, writeOptions),
     body => ({ loginTenancyName: text(unwrap(body).loginTenancyName) }),
+  )
+}
+export function updateSecurityLoginPolicy(input: LoginSecurityInput, hasExistingAnswer = false): Promise<LoginSecurityConfig> {
+  const payload = normalizeLoginSecurity(input, hasExistingAnswer)
+  return mutation(
+    () => tenantPost(`${BASE}/settings/login-security`, payload, writeOptions),
+    body => parseLoginSecurity(unwrap(body)),
+    [payload.securityAnswer],
   )
 }
 export async function loadLoginTenancyGateStatus(signal?: AbortSignal): Promise<boolean> {

@@ -3,6 +3,8 @@ package com.doubledimple.ociserver.service.login;
 import com.doubledimple.dao.entity.SystemConfig;
 import com.doubledimple.dao.repository.SystemConfigRepository;
 import com.doubledimple.ociserver.config.exception.IpBannedException;
+import com.doubledimple.ociserver.pojo.request.LoginSecurityConfig;
+import com.doubledimple.ociserver.service.impl.system.SystemConfigService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -33,10 +35,10 @@ import java.util.function.Consumer;
 @Slf4j
 public class GlobalLoginGuard {
     static final String STATE_KEY = "auth.login.global-state";
-    private static final int FAILURE_LIMIT = 3;
+    private static final int DEFAULT_FAILURE_LIMIT = LoginSecurityConfig.DEFAULT_GLOBAL_LOCK_MAX_FAILURES;
+    private static final int MAX_CONFIGURABLE_LIMIT = 50;
     private static final int MINIMUM_BLOCK_HOURS = 100;
     private static final int MAXIMUM_BLOCK_HOURS = 1024;
-    private static final String BLOCKED = "登录凭据已连续验证失败 3 次，本站登录入口已封禁";
     private static final String UNAVAILABLE = "登录安全状态暂时无法验证，请稍后重试";
     private final SystemConfigRepository configs;
     private final TransactionTemplate transaction;
@@ -65,7 +67,7 @@ public class GlobalLoginGuard {
     }
 
     public LoginStatus status() {
-        return update(state -> { });
+        return update((state, policy) -> { });
     }
 
     public void assertAllowed() {
@@ -84,14 +86,17 @@ public class GlobalLoginGuard {
     }
     */
 
-    /** Commit every failure, including the third, before reporting that the login entrance is blocked. */
+    /** Commit every failure, including the final one, before reporting that the login entrance is blocked. */
     public void recordCredentialFailure() {
-        LoginStatus result = update(state -> {
+        LoginStatus result = update((state, policy) -> {
+            if (!policy.enabled) {
+                return;
+            }
             if (!state.blocked) {
-                state.failures = Math.min(FAILURE_LIMIT, state.failures + 1);
-                state.blocked = state.failures >= FAILURE_LIMIT;
+                state.failures = Math.min(policy.maxFailures, state.failures + 1);
+                state.blocked = state.failures >= policy.maxFailures;
                 if (state.blocked) {
-                    state.newLockEvent = randomLockEvent(clock.instant());
+                    state.newLockEvent = randomLockEvent(clock.instant(), policy.maxFailures);
                     state.blockedUntil = state.newLockEvent.getBlockedUntil();
                 }
             }
@@ -103,11 +108,16 @@ public class GlobalLoginGuard {
     public void completeLogin(Runnable createSession, Runnable undoSession) {
         boolean[] attempted = {false};
         try {
-            LoginStatus result = update(state -> {
-                if (state.blocked) return;
+            LoginStatus result = update((state, policy) -> {
+                if (policy.enabled && state.blocked) return;
                 attempted[0] = true;
                 createSession.run();
                 state.failures = 0;
+                if (!policy.enabled) {
+                    state.blocked = false;
+                    state.blockedUntil = null;
+                    state.recovery = null;
+                }
             });
             requireAllowed(result);
         } catch (RuntimeException failure) {
@@ -124,7 +134,7 @@ public class GlobalLoginGuard {
     TelegramLoginRecoveryService.RecoveryResult recover(long chatId, long fromId, String botToken,
                                                         String enteredCode, BooleanSupplier accountAndTenantMatch) {
         TelegramLoginRecoveryService.RecoveryResult[] result = {TelegramLoginRecoveryService.RecoveryResult.REJECTED};
-        update(state -> {
+        update((state, policy) -> {
             Recovery recovery = state.recovery;
             if (!state.blocked || recovery == null) return;
             TelegramBinding binding = telegramBinding();
@@ -159,24 +169,27 @@ public class GlobalLoginGuard {
         return result[0];
     }
 
-    private LoginStatus update(Consumer<State> operation) {
+    private LoginStatus update(java.util.function.BiConsumer<State, GlobalLockPolicy> operation) {
         try {
             initialize();
             // Optional configuration reads occur before the lock transaction: their failure must not roll it back.
             TelegramBinding recoveryBinding = optionalTelegramBinding();
+            GlobalLockPolicy policy = readGlobalLockPolicy();
             CommitResult result = transaction.execute(status -> {
                 SystemConfig row = configs.findByKeyForUpdate(STATE_KEY)
                         .orElseThrow(() -> new IllegalStateException("Missing login guard state"));
                 // An OSIV persistence context may have loaded the row before another request committed.
                 entityManager.refresh(row, LockModeType.PESSIMISTIC_WRITE);
-                State state = read(row);
-                operation.accept(state);
+                State state = read(row, policy.maxFailures);
+                operation.accept(state, policy);
                 if (state.newLockEvent != null) state.recovery = issueRecovery(state.newLockEvent, recoveryBinding);
                 row.setValue(encode(state));
                 row.setEnabled(state.blocked);
                 configs.save(row);
-                return new CommitResult(new LoginStatus(state.blocked,
-                        state.blockedUntil == null ? null : state.blockedUntil.toString()), state.newLockEvent);
+                boolean effectiveBlocked = policy.enabled && state.blocked;
+                return new CommitResult(new LoginStatus(effectiveBlocked,
+                        effectiveBlocked && state.blockedUntil != null ? state.blockedUntil.toString() : null,
+                        policy.maxFailures), state.newLockEvent);
             });
             if (result == null) throw new IllegalStateException("Missing login guard result");
             // Only a committed transition emits an event; reading an existing lock never emits one.
@@ -214,7 +227,7 @@ public class GlobalLoginGuard {
         }
     }
 
-    private State read(SystemConfig row) {
+    private State read(SystemConfig row, int failureLimit) {
         String[] fields = row.getValue() == null ? new String[0] : row.getValue().split("\\|", -1);
         Instant now = clock.instant();
         if (fields.length == 9 && "v3".equals(fields[0])) {
@@ -258,7 +271,7 @@ public class GlobalLoginGuard {
         if (!row.isEnabled()) return new State(failures, null);
         Instant oldDeadline = day.plusDays(1).atStartOfDay(clock.getZone()).toInstant();
         if (!now.isBefore(oldDeadline)) return new State(0, null);
-        LockEvent event = randomLockEvent(now);
+        LockEvent event = randomLockEvent(now, failureLimit);
         State migrated = new State(failures, event.getBlockedUntil());
         migrated.newLockEvent = event;
         return migrated;
@@ -326,28 +339,62 @@ public class GlobalLoginGuard {
         return MessageDigest.isEqual(one.getBytes(StandardCharsets.US_ASCII), two.getBytes(StandardCharsets.US_ASCII));
     }
 
+    private GlobalLockPolicy readGlobalLockPolicy() {
+        try {
+            boolean enabled = configs.findByKey(SystemConfigService.KEY_LOGIN_GLOBAL_LOCK_ENABLED)
+                    .map(SystemConfig::isEnabled)
+                    .orElse(LoginSecurityConfig.DEFAULT_GLOBAL_LOCK_ENABLED);
+            int maxFailures = configs.findByKey(SystemConfigService.KEY_LOGIN_GLOBAL_LOCK_MAX_FAILURES)
+                    .map(SystemConfig::getValue)
+                    .map(String::trim)
+                    .map(v -> {
+                        try {
+                            int parsed = Integer.parseInt(v);
+                            return (parsed >= 1 && parsed <= MAX_CONFIGURABLE_LIMIT) ? parsed : DEFAULT_FAILURE_LIMIT;
+                        } catch (NumberFormatException e) {
+                            return DEFAULT_FAILURE_LIMIT;
+                        }
+                    })
+                    .orElse(DEFAULT_FAILURE_LIMIT);
+            return new GlobalLockPolicy(enabled, maxFailures);
+        } catch (RuntimeException failure) {
+            log.warn("读取全站登录封禁策略失败，回退默认策略，异常类型：{}", failure.getClass().getSimpleName());
+            return new GlobalLockPolicy(LoginSecurityConfig.DEFAULT_GLOBAL_LOCK_ENABLED, DEFAULT_FAILURE_LIMIT);
+        }
+    }
+
     private static void validateState(SystemConfig row, int failures) {
-        if (failures < 0 || failures > FAILURE_LIMIT || row.isEnabled() != (failures == FAILURE_LIMIT)) {
+        if (failures < 0 || failures > MAX_CONFIGURABLE_LIMIT || (row.isEnabled() && failures == 0)) {
             throw new IllegalStateException("Invalid login guard state");
         }
     }
 
-    private LockEvent randomLockEvent(Instant start) {
+    private LockEvent randomLockEvent(Instant start, int failureLimit) {
         int hours = MINIMUM_BLOCK_HOURS + random.nextInt(MAXIMUM_BLOCK_HOURS - MINIMUM_BLOCK_HOURS + 1);
-        return new LockEvent(hours, start.plus(hours, ChronoUnit.HOURS), clock.getZone());
+        return new LockEvent(hours, start.plus(hours, ChronoUnit.HOURS), clock.getZone(), failureLimit);
+    }
+
+    private static String blockedMessage(int failureLimit) {
+        return "登录凭据已连续验证失败 " + failureLimit + " 次，本站登录入口已封禁";
     }
 
     private static void requireAllowed(LoginStatus status) {
-        if (status.isBlocked()) throw new LoginGuardException(BLOCKED, true, status.getBlockedUntil());
+        if (status.isBlocked()) throw new LoginGuardException(status.getMessage(), true, status.getBlockedUntil());
     }
 
     public static final class LoginStatus {
         private final boolean blocked;
         private final String blockedUntil;
-        private LoginStatus(boolean blocked, String blockedUntil) { this.blocked = blocked; this.blockedUntil = blockedUntil; }
+        private final int failureLimit;
+        private LoginStatus(boolean blocked, String blockedUntil) {
+            this(blocked, blockedUntil, DEFAULT_FAILURE_LIMIT);
+        }
+        private LoginStatus(boolean blocked, String blockedUntil, int failureLimit) {
+            this.blocked = blocked; this.blockedUntil = blockedUntil; this.failureLimit = failureLimit;
+        }
         public boolean isBlocked() { return blocked; }
         public String getBlockedUntil() { return blockedUntil; }
-        public String getMessage() { return blocked ? BLOCKED : null; }
+        public String getMessage() { return blocked ? blockedMessage(failureLimit) : null; }
     }
 
     public static final class LoginGuardException extends RuntimeException {
@@ -365,18 +412,29 @@ public class GlobalLoginGuard {
         private final int hours;
         private final Instant blockedUntil;
         private final ZoneId zone;
+        private final int failureLimit;
         private String recoveryCode;
         private long recoveryChatId;
         private String recoveryBotTokenHash;
-        private LockEvent(int hours, Instant blockedUntil, ZoneId zone) {
-            this.hours = hours; this.blockedUntil = blockedUntil; this.zone = zone;
+        private LockEvent(int hours, Instant blockedUntil, ZoneId zone, int failureLimit) {
+            this.hours = hours; this.blockedUntil = blockedUntil; this.zone = zone; this.failureLimit = failureLimit;
         }
         public int getHours() { return hours; }
         public Instant getBlockedUntil() { return blockedUntil; }
         public ZoneId getZone() { return zone; }
+        public int getFailureLimit() { return failureLimit; }
         String getRecoveryCode() { return recoveryCode; }
         long getRecoveryChatId() { return recoveryChatId; }
         String getRecoveryBotTokenHash() { return recoveryBotTokenHash; }
+    }
+
+    private static final class GlobalLockPolicy {
+        private final boolean enabled;
+        private final int maxFailures;
+        private GlobalLockPolicy(boolean enabled, int maxFailures) {
+            this.enabled = enabled;
+            this.maxFailures = maxFailures;
+        }
     }
 
     private static final class CommitResult {

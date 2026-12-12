@@ -7,6 +7,15 @@ struct EmailService {
 
     // MARK: - Enabled tenant configs
 
+    func tenantConfigs(_ tenantId: String) async throws -> [TenantEmailConfigItem] {
+        let url = try client.makeURL(baseURL, path: "/email/tenant/get")
+        let data = try await client.postJSON(url, body: ["tenantId": tenantId])
+        guard let rows = try EmailJSON.envelopeData(data) as? [[String: Any]] else { throw APIError.invalidResponse }
+        let configs = rows.map(EmailJSON.parseConfig)
+        guard configs.allSatisfy({ $0.id > 0 && String($0.tenantId) == tenantId }) else { throw APIError.invalidResponse }
+        return configs
+    }
+
     /// Web: POST `/email/tenant/list` · pageNum 1-based
     func listEnabledConfigs(pageNum: Int, pageSize: Int) async throws -> EmailPageResult<TenantEmailConfigItem> {
         let url = try client.makeURL(baseURL, path: "/email/tenant/list")

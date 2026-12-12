@@ -16,63 +16,22 @@ struct LoginView: View {
     private var dark: Bool { appearance.isShellDark }
 
     var body: some View {
-        ZStack {
-            GeometryReader { geo in
-                HStack(spacing: 0) {
-                    if geo.size.width >= 820 {
-                        LoginHeroView(dark: dark, locale: model.locale)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        Rectangle()
-                            .fill(LoginPalette.divider(dark))
-                            .frame(width: 1)
-                    }
-
-                    LoginRightPanel(
-                        model: model,
-                        dark: dark,
-                        backend: backend,
-                        onLogin: { Task { await doLogin() } },
-                        onRegister: { Task { await doRegister() } },
-                        onSendCode: { Task { await doSendCode() } },
-                        onOAuth: { provider in Task { await doOAuth(provider) } },
-                        onServerCommit: { applyServerAndLoadMeta() },
-                        onDeploymentMode: { mode in Task { await switchDeploymentMode(mode) } },
-                        // onForgotPassword: { model.openForgotPassword() },
-                        onLocale: { loc in
-                            LanguageManager.shared.setLocale(loc)
-                        }
-                    )
-                    .frame(width: geo.size.width >= 820 ? max(420, geo.size.width * 0.38) : geo.size.width)
-                    .frame(maxHeight: .infinity)
-                }
-                .frame(width: geo.size.width, height: geo.size.height)
-                .background(LoginPalette.bg(dark))
-                // .disabled(model.showForgotPassword)
-                // .accessibilityHidden(model.showForgotPassword)
-            }
-
-            /*
-            // 服务端已停用忘记密码；弹层与请求入口一并停用。
-            if model.showForgotPassword {
-                LoginForgotPasswordSheet(
-                    model: model,
-                    dark: dark,
-                    onClose: { model.closeForgotPassword() },
-                    onSendCode: { Task { await doResetSendCode() } },
-                    onNext: { Task { await doResetNext() } },
-                    onBack: {
-                        if model.resetStep > 1 {
-                            model.resetStep -= 1
-                            model.resetMessage = nil
-                        }
-                    }
-                )
-                .transition(.opacity)
-                .zIndex(20)
-            }
-            */
-        }
+        LoginRightPanel(
+            model: model,
+            dark: dark,
+            backend: backend,
+            onLogin: { Task { await doLogin() } },
+            onRegister: { Task { await doRegister() } },
+            onSendCode: { Task { await doSendCode() } },
+            onOAuth: { provider in Task { await doOAuth(provider) } },
+            onTenancy: { reset in Task { await changeTenancy(reset: reset) } },
+            onVerifySecurityQuestion: { Task { await submitSecurityQuestion() } },
+            onServerCommit: { applyServerAndLoadMeta() },
+            onDeploymentMode: { mode in Task { await switchDeploymentMode(mode) } },
+            onLocale: { LanguageManager.shared.setLocale($0) }
+        )
         .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+        .disabled(session.isBusy)
         // .animation(.easeOut(duration: 0.18), value: model.showForgotPassword)
         .onAppear {
             model.deploymentMode = session.deploymentMode
@@ -126,6 +85,11 @@ struct LoginView: View {
         if skip { return }
         metaGeneration += 1
         let generation = metaGeneration
+        if model.metaLoadedURL != target {
+            model.clearTenancy()
+            model.metaLoadedURL = nil
+            model.tab = .login
+        }
 
         await MainActor.run {
             withAnimation(.easeInOut(duration: 0.2)) {
@@ -137,13 +101,30 @@ struct LoginView: View {
         }
 
         do {
+            if await session.restoreRememberedLogin() { return }
+            guard !session.isLoggedIn, generation == metaGeneration, session.serverURL == target else { return }
             let meta = try await APIClient.shared.fetchLoginPageMeta(baseURL: target)
-            let factors = await APIClient.shared.fetchLoginFactorConfig(baseURL: target)
+            let factors: APIClient.LoginFactorConfig
+            if let current = meta.factors {
+                factors = current
+            } else {
+                factors = await APIClient.shared.fetchLoginFactorConfig(baseURL: target)
+            }
             await MainActor.run {
                 guard generation == metaGeneration, model.deploymentMode == mode,
                       AppSession.normalize(model.serverURL) == target, model.modeActivated else { return }
                 withAnimation(.easeInOut(duration: 0.28)) {
                     model.allowRegister = meta.allowRegister
+                    if !meta.allowRegister { model.tab = .login }
+                    model.tenancyGateEnabled = meta.tenancyGateEnabled
+                    model.tenancyVerified = meta.tenancyVerified
+                    model.verifiedTenancyName = meta.verifiedTenancyName
+                    model.loginBlocked = meta.loginBlocked
+                    model.loginBlockedMessage = meta.loginBlockedMessage
+                    model.securityQuestionRequired = meta.securityQuestionRequired
+                    model.securityQuestion = meta.securityQuestion
+                    model.securityQuestionRemainingAttempts = meta.securityQuestionRemainingAttempts
+                    model.turnstileEnabled = meta.turnstileEnabled
                     model.githubEnabled = meta.githubEnabled
                     model.googleEnabled = meta.googleEnabled
                     model.messageEnabled = factors.messageEnabled
@@ -167,6 +148,7 @@ struct LoginView: View {
                 withAnimation(.easeInOut(duration: 0.22)) {
                     model.isLoadingMeta = false
                     model.metaLoadedURL = nil
+                    model.clearTenancy()
                     model.metaError = error.localizedDescription
                     model.allowRegister = false
                     model.githubEnabled = false
@@ -195,6 +177,7 @@ struct LoginView: View {
             model.infoText = nil
             model.metaError = nil
             model.metaLoadedURL = nil
+            model.clearTenancy()
             model.isLoadingMeta = false
         }
         // Align URL only; do not re-write "chosen" flag.
@@ -226,6 +209,7 @@ struct LoginView: View {
             model.infoText = nil
             model.metaError = nil
             model.metaLoadedURL = nil
+            model.clearTenancy()
             model.allowRegister = false
             model.githubEnabled = false
             model.googleEnabled = false
@@ -284,6 +268,80 @@ struct LoginView: View {
 
     // MARK: - Login / Register
 
+    @MainActor
+    private func changeTenancy(reset: Bool) async {
+        guard model.hasCurrentConfiguration, !model.changingTenancy, !model.isSubmitting,
+              !model.loginBlocked, model.tenancyGateEnabled, !model.allowRegister,
+              reset == model.tenancyVerified, let target = model.metaLoadedURL else { return }
+        let name = model.tenancyName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !reset && (name.isEmpty || name.count > 32) {
+            model.errorText = model.locale == .enUS ? "Enter a cloud account name of 1–32 characters." : "请输入 1–32 个字符的云账户名称。"
+            return
+        }
+        let generation = metaGeneration
+        model.errorText = nil
+        model.infoText = nil
+        model.changingTenancy = true
+        do {
+            if reset {
+                try await APIClient.shared.resetLoginTenancy(baseURL: target)
+            } else {
+                try await APIClient.shared.verifyLoginTenancy(baseURL: target, name: name)
+            }
+            guard generation == metaGeneration, AppSession.normalize(model.serverURL) == target else { return }
+            if reset {
+                model.password = ""
+                model.verificationCode = ""
+                model.mfaCode = ""
+                model.tenancyName = model.verifiedTenancyName
+                model.tenancyVerified = false
+            }
+            model.changingTenancy = false
+            await loadMeta(force: true)
+        } catch {
+            guard generation == metaGeneration, AppSession.normalize(model.serverURL) == target else { return }
+            model.changingTenancy = false
+            await loadMeta(force: true)
+            if model.metaLoadedURL == target { model.errorText = error.localizedDescription }
+        }
+    }
+
+    @MainActor
+    private func submitSecurityQuestion() async {
+        guard model.hasCurrentConfiguration, !model.verifyingSecurityQuestion, !model.isSubmitting,
+              !model.loginBlocked, model.securityQuestionRequired, let target = model.metaLoadedURL else { return }
+        let answer = model.securityQuestionAnswer.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !answer.isEmpty else {
+            model.errorText = model.locale == .enUS ? "Please enter the answer to the security question." : "请输入自定义安全问题答案。"
+            return
+        }
+        let generation = metaGeneration
+        model.errorText = nil
+        model.infoText = nil
+        model.verifyingSecurityQuestion = true
+        do {
+            try await APIClient.shared.verifyLoginSecurityQuestion(baseURL: target, answer: answer)
+            guard generation == metaGeneration, AppSession.normalize(model.serverURL) == target else { return }
+            model.securityQuestionAnswer = ""
+            model.securityQuestionRequired = false
+            model.securityQuestion = ""
+            model.securityQuestionRemainingAttempts = 0
+            model.verifyingSecurityQuestion = false
+            await loadMeta(force: true)
+            if model.metaLoadedURL == target {
+                model.infoText = model.locale == .enUS
+                    ? "Security question verified. Lockout cleared."
+                    : "安全问题验证通过，已解除锁定，请继续登录。"
+            }
+        } catch {
+            guard generation == metaGeneration, AppSession.normalize(model.serverURL) == target else { return }
+            model.securityQuestionAnswer = ""
+            model.verifyingSecurityQuestion = false
+            await loadMeta(force: true)
+            if model.metaLoadedURL == target { model.errorText = error.localizedDescription }
+        }
+    }
+
     private func doLogin() async {
         let activated = await MainActor.run { model.modeActivated }
         if !activated {
@@ -315,7 +373,7 @@ struct LoginView: View {
             }
         }
 
-        let valid = await MainActor.run { model.validateLoginFields() }
+        let valid = await MainActor.run { model.canAttemptLogin(backendReady: true) && model.validateLoginFields() }
         if !valid {
             return
         }
@@ -346,6 +404,7 @@ struct LoginView: View {
             return nil
         }
 
+        let target = await MainActor.run { session.serverURL }
         do {
             try await session.login(
                 username: user,
@@ -356,6 +415,9 @@ struct LoginView: View {
             )
             await MainActor.run { model.isSubmitting = false }
         } catch {
+            if await MainActor.run(body: { model.metaLoadedURL == target }) {
+                await loadMeta(force: true)
+            }
             await MainActor.run {
                 model.errorText = error.localizedDescription
                 model.isSubmitting = false
@@ -367,7 +429,7 @@ struct LoginView: View {
     }
 
     private func doRegister() async {
-        let valid = await MainActor.run { model.validateRegisterFields() }
+        let valid = await MainActor.run { model.canAttemptRegister(backendReady: true) && model.validateRegisterFields() }
         if !valid { return }
 
         await MainActor.run {
@@ -403,6 +465,8 @@ struct LoginView: View {
     }
 
     private func doSendCode() async {
+        guard await MainActor.run(body: { model.canAttemptLogin(backendReady: true) && model.showMessageCode
+            && !model.isSendingCode && model.codeCountdown == 0 }) else { return }
         let user = await MainActor.run {
             model.username.trimmingCharacters(in: .whitespacesAndNewlines)
         }
@@ -446,17 +510,19 @@ struct LoginView: View {
     }
 
     private func doOAuth(_ provider: String) async {
+        guard await MainActor.run(body: { model.canAttemptLogin(backendReady: true)
+            && ((provider == "google" && model.googleEnabled) || (provider == "github" && model.githubEnabled)) }) else { return }
         await MainActor.run {
             model.errorText = nil
             session.serverURL = model.serverURL
         }
         do {
-            let url = try await APIClient.shared.oauthLoginURL(baseURL: session.serverURL, provider: provider)
+            let url = try await APIClient.shared.oauthLoginURL(baseURL: session.serverURL, provider: provider, rememberMe: model.rememberMe)
             await MainActor.run {
                 NSWorkspace.shared.open(url)
                 model.infoText = model.locale == .enUS
                     ? "Opened \(provider) in browser — finish login there"
-                    : "已在浏览器打开 \(provider) 登录，完成后回到客户端"
+                    : "已在浏览器打开 \(provider) 登录，请在浏览器中继续使用控制台"
             }
         } catch {
             await MainActor.run {

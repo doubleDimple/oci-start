@@ -29,11 +29,14 @@ import {
 } from '@/api/ociBlockStorage'
 import { tenantError } from '@/api/tenant'
 import RedwoodCopyValue from '../components/RedwoodCopyValue.vue'
+import RedwoodBlockStorageRecord from '../components/RedwoodBlockStorageRecord.vue'
+import { useCompactViewport } from '@/composables/useCompactViewport'
 import { accountDisplayName, useRedwoodScopeStore } from '../stores/useRedwoodScope'
 
 type ActiveTab = 'blockVolumes' | 'bootVolumes' | 'bootBackups' | 'volumeBackups'
 
 const { locale } = useI18n()
+const compact = useCompactViewport()
 const route = useRoute()
 const scope = useRedwoodScopeStore()
 const isEn = computed(() => locale.value.startsWith('en'))
@@ -129,6 +132,41 @@ const filteredVolumeBackups = computed(() => {
   })
 })
 
+const volumeTab = computed(() => activeTab.value === 'blockVolumes' || activeTab.value === 'bootVolumes')
+const showActions = computed(() => canManage.value || (activeTab.value === 'bootVolumes' && canDeleteBootVolume.value))
+const section = computed(() => {
+  switch (activeTab.value) {
+    case 'blockVolumes':
+      return {
+        count: filteredBlockVolumes.value.length,
+        name: isEn.value ? 'Name' : '数据盘名称',
+        context: isEn.value ? 'Attachment' : '挂载状态',
+        empty: isEn.value ? 'No block volumes in this region. Click "Create Block Volume" to add one.' : '当前区域暂无独立数据盘，可点击右上角「创建数据盘」按需创建。',
+      }
+    case 'bootVolumes':
+      return {
+        count: filteredBootVolumes.value.length,
+        name: isEn.value ? 'Boot Volume Name' : '引导卷名称',
+        context: isEn.value ? 'Attached Instance' : '关联实例',
+        empty: isEn.value ? 'No boot volumes found in this region.' : '当前区域暂无引导卷记录。',
+      }
+    case 'bootBackups':
+      return {
+        count: filteredBootBackups.value.length,
+        name: isEn.value ? 'Snapshot Name' : '快照名称',
+        context: isEn.value ? 'Source Boot Volume' : '来源引导卷',
+        empty: isEn.value ? 'No boot volume snapshots yet. Create one from the Boot Volumes tab.' : '暂无引导卷快照，可在「引导卷」页签中一键为系统盘创建快照。',
+      }
+    case 'volumeBackups':
+      return {
+        count: filteredVolumeBackups.value.length,
+        name: isEn.value ? 'Backup Name' : '备份名称',
+        context: isEn.value ? 'Source Volume' : '来源数据盘',
+        empty: isEn.value ? 'No block volume backups found in this region.' : '当前区域暂无数据盘备份。',
+      }
+  }
+})
+
 const otherSubscribedRegions = computed(() => {
   const current = (overview.value?.region || '').toLowerCase()
   return (overview.value?.subscribedRegions || []).filter(
@@ -143,13 +181,6 @@ const vpusOptions = computed(() => [
   { value: 30, label: isEn.value ? '30 VPUs/GB (Ultra High)' : '30 VPUs/GB（超高性能）' },
   { value: 50, label: isEn.value ? '50 VPUs/GB (Ultra High)' : '50 VPUs/GB（超高性能）' },
 ])
-
-function stateTone(state: string): 'ok' | 'warn' | 'neutral' {
-  const s = (state || '').toUpperCase()
-  if (s === 'AVAILABLE' || s === 'ATTACHED' || s === 'RUNNING') return 'ok'
-  if (s === 'PROVISIONING' || s === 'CREATING' || s === 'ATTACHING' || s === 'DETACHING' || s === 'REQUEST_RECEIVED') return 'warn'
-  return 'neutral'
-}
 
 function shortAd(ad: string): string {
   if (!ad) return '—'
@@ -772,11 +803,12 @@ function handleBootBackupCmd(b: OciBootVolumeBackupItem, cmd: string) {
               v-model="search"
               type="search"
               class="rw-input"
+              :aria-label="isEn ? 'Search storage resources' : '搜索存储资源'"
               :placeholder="isEn ? 'Search name, OCID, AD, or instance…' : '搜索名称、OCID、可用性域或实例名…'"
             />
           </div>
 
-          <div v-if="activeTab === 'blockVolumes' || activeTab === 'bootVolumes'" class="rw-chip-group" role="group">
+          <div v-if="volumeTab" class="rw-chip-group" role="group">
             <button type="button" class="rw-chip" :class="{ active: attachFilter === 'ALL' }" @click="attachFilter = 'ALL'">
               {{ isEn ? 'All' : '全部' }}
             </button>
@@ -789,322 +821,233 @@ function handleBootBackupCmd(b: OciBootVolumeBackupItem, cmd: string) {
           </div>
         </div>
 
-        <!-- TAB 1: Block Volumes -->
-        <div v-if="activeTab === 'blockVolumes'" class="rw-table-wrap" tabindex="0">
-          <table class="rw-table">
-            <thead>
+        <div class="rw-table-wrap" :tabindex="compact ? undefined : 0">
+          <component :is="compact ? 'div' : 'table'" :class="{ 'rw-table': !compact }">
+            <thead v-if="!compact">
               <tr>
-                <th>{{ isEn ? 'Name' : '数据盘名称' }}</th>
+                <th>{{ section.name }}</th>
                 <th>OCID</th>
-                <th>{{ isEn ? 'Size / Perf' : '容量 / 性能' }}</th>
-                <th>{{ isEn ? 'Availability Domain' : '可用性域' }}</th>
-                <th>{{ isEn ? 'Attachment' : '挂载状态' }}</th>
+                <th v-if="!volumeTab">{{ section.context }}</th>
+                <th>{{ volumeTab ? (isEn ? 'Size / Perf' : '容量 / 性能') : (isEn ? 'Size / Unique' : '容量 / 实占') }}</th>
+                <template v-if="volumeTab">
+                  <th>{{ isEn ? 'Availability Domain' : '可用性域' }}</th>
+                  <th>{{ section.context }}</th>
+                </template>
+                <th v-else>{{ isEn ? 'Type' : '类型' }}</th>
                 <th>{{ isEn ? 'State' : '状态' }}</th>
                 <th>{{ isEn ? 'Created' : '创建时间' }}</th>
-                <th v-if="canManage" class="rw-col-act">{{ isEn ? 'Actions' : '操作' }}</th>
+                <th v-if="showActions" class="rw-col-act">{{ isEn ? 'Actions' : '操作' }}</th>
               </tr>
             </thead>
-            <tbody>
-              <tr v-for="vol in filteredBlockVolumes" :key="vol.id">
-                <td class="rw-cell-name">{{ vol.displayName || '—' }}</td>
-                <td><RedwoodCopyValue :value="vol.id" compact /></td>
-                <td class="rw-mono rw-nowrap">
-                  <strong>{{ vol.sizeInGBs }} GB</strong>
-                  <div class="rw-sub">{{ vol.vpusLabel }}</div>
-                </td>
-                <td class="rw-mono rw-muted rw-nowrap">{{ shortAd(vol.availabilityDomain) }}</td>
-                <td>
-                  <template v-if="vol.attached">
-                    <div class="rw-attach-inst">{{ vol.attachedInstanceName }}</div>
-                    <div class="rw-sub rw-mono">
-                      {{ vol.device || (isEn ? 'Paravirtualized' : '半虚拟化') }}
-                      <span v-if="vol.isReadOnly"> · RO</span>
+            <component :is="compact ? 'div' : 'tbody'" :class="{ 'rw-storage-card-list': compact }">
+              <template v-if="activeTab === 'blockVolumes'">
+                <RedwoodBlockStorageRecord
+                  v-for="vol in filteredBlockVolumes"
+                  :key="vol.id"
+                  :compact="compact"
+                  :record="vol"
+                  :size-note="vol.vpusLabel"
+                  :availability-domain="shortAd(vol.availabilityDomain)"
+                  :context-label="section.context"
+                >
+                  <template #context>
+                    <template v-if="vol.attached">
+                      <div class="rw-attach-inst">{{ vol.attachedInstanceName }}</div>
+                      <div class="rw-sub rw-mono">
+                        {{ vol.device || (isEn ? 'Paravirtualized' : '半虚拟化') }}
+                        <span v-if="vol.isReadOnly"> · RO</span>
+                      </div>
+                    </template>
+                    <span v-else class="rw-muted">{{ isEn ? 'Unattached' : '未挂载' }}</span>
+                  </template>
+                  <template v-if="canManage" #actions>
+                    <div class="rw-row-acts">
+                      <button
+                        v-if="!vol.attached"
+                        type="button"
+                        class="rw-btn rw-btn-xs rw-btn-pine-soft"
+                        :disabled="submitting"
+                        @click="openAttachDrawer(vol)"
+                      >
+                        {{ isEn ? 'Attach' : '挂载' }}
+                      </button>
+                      <button
+                        v-else
+                        type="button"
+                        class="rw-btn rw-btn-xs"
+                        :disabled="submitting"
+                        @click="handleDetach(vol)"
+                      >
+                        {{ isEn ? 'Detach' : '卸载' }}
+                      </button>
+                      <el-dropdown trigger="click" placement="bottom-end" @command="cmd => handleBlockVolCmd(vol, String(cmd))">
+                        <button type="button" class="rw-btn rw-btn-xs rw-more-btn">
+                          <span>{{ isEn ? 'More' : '更多' }}</span>
+                          <i class="i-mdi-chevron-down" aria-hidden="true" />
+                        </button>
+                        <template #dropdown>
+                          <el-dropdown-menu>
+                            <el-dropdown-item command="backup">
+                              <i class="i-mdi-content-save-outline rw-dd-ic" aria-hidden="true" />
+                              <span>{{ isEn ? 'Create Backup' : '创建备份' }}</span>
+                            </el-dropdown-item>
+                            <el-dropdown-item command="edit">
+                              <i class="i-mdi-tune-variant rw-dd-ic" aria-hidden="true" />
+                              <span>{{ isEn ? 'Edit / Resize' : '编辑 / 扩容' }}</span>
+                            </el-dropdown-item>
+                            <el-dropdown-item divided command="delete" :disabled="vol.attached">
+                              <i class="i-mdi-trash-can-outline rw-dd-ic rw-danger-ic" aria-hidden="true" />
+                              <span class="rw-danger-text">{{ isEn ? 'Delete Volume' : '删除数据盘' }}</span>
+                            </el-dropdown-item>
+                          </el-dropdown-menu>
+                        </template>
+                      </el-dropdown>
                     </div>
                   </template>
-                  <span v-else class="rw-muted">{{ isEn ? 'Unattached' : '未挂载' }}</span>
-                </td>
-                <td>
-                  <span class="rw-status-tag" :class="stateTone(vol.lifecycleState)">
-                    <span class="rw-dot" aria-hidden="true" />
-                    {{ vol.lifecycleState || '—' }}
-                  </span>
-                </td>
-                <td class="rw-mono rw-muted rw-nowrap">{{ vol.timeCreated || '—' }}</td>
-                <td v-if="canManage" class="rw-col-act">
-                  <div class="rw-row-acts">
-                    <button
-                      v-if="!vol.attached"
-                      type="button"
-                      class="rw-btn rw-btn-xs rw-btn-pine-soft"
-                      :disabled="submitting"
-                      @click="openAttachDrawer(vol)"
-                    >
-                      {{ isEn ? 'Attach' : '挂载' }}
-                    </button>
-                    <button
-                      v-else
-                      type="button"
-                      class="rw-btn rw-btn-xs"
-                      :disabled="submitting"
-                      @click="handleDetach(vol)"
-                    >
-                      {{ isEn ? 'Detach' : '卸载' }}
-                    </button>
-                    <el-dropdown trigger="click" placement="bottom-end" @command="cmd => handleBlockVolCmd(vol, String(cmd))">
-                      <button type="button" class="rw-btn rw-btn-xs rw-more-btn">
-                        <span>{{ isEn ? 'More' : '更多' }}</span>
-                        <i class="i-mdi-chevron-down" aria-hidden="true" />
+                </RedwoodBlockStorageRecord>
+              </template>
+              <template v-else-if="activeTab === 'bootVolumes'">
+                <RedwoodBlockStorageRecord
+                  v-for="bv in filteredBootVolumes"
+                  :key="bv.id"
+                  :compact="compact"
+                  :record="bv"
+                  :size-note="bv.vpusLabel"
+                  :availability-domain="shortAd(bv.availabilityDomain)"
+                  :context-label="section.context"
+                >
+                  <template #context>
+                    <span v-if="bv.attached" class="rw-attach-inst">{{ bv.attachedInstanceName }}</span>
+                    <span v-else class="rw-status-tag warn">
+                      <span class="rw-dot" aria-hidden="true" />
+                      {{ isEn ? 'Unattached' : '游离未挂载' }}
+                    </span>
+                  </template>
+                  <template v-if="canManage || canDeleteBootVolume" #actions>
+                    <div class="rw-row-acts">
+                      <button
+                        v-if="canManage"
+                        type="button"
+                        class="rw-btn rw-btn-xs rw-btn-pine-soft"
+                        :disabled="submitting"
+                        @click="openCreateBackup('boot', bv)"
+                      >
+                        {{ isEn ? 'Snapshot' : '创建快照' }}
                       </button>
-                      <template #dropdown>
-                        <el-dropdown-menu>
-                          <el-dropdown-item command="backup">
-                            <i class="i-mdi-content-save-outline rw-dd-ic" aria-hidden="true" />
-                            <span>{{ isEn ? 'Create Backup' : '创建备份' }}</span>
-                          </el-dropdown-item>
-                          <el-dropdown-item command="edit">
-                            <i class="i-mdi-tune-variant rw-dd-ic" aria-hidden="true" />
-                            <span>{{ isEn ? 'Edit / Resize' : '编辑 / 扩容' }}</span>
-                          </el-dropdown-item>
-                          <el-dropdown-item divided command="delete" :disabled="vol.attached">
-                            <i class="i-mdi-trash-can-outline rw-dd-ic rw-danger-ic" aria-hidden="true" />
-                            <span class="rw-danger-text">{{ isEn ? 'Delete Volume' : '删除数据盘' }}</span>
-                          </el-dropdown-item>
-                        </el-dropdown-menu>
-                      </template>
-                    </el-dropdown>
-                  </div>
-                </td>
-              </tr>
-              <tr v-if="!filteredBlockVolumes.length">
-                <td :colspan="canManage ? 8 : 7" class="rw-empty-cell">
-                  {{ isEn ? 'No block volumes in this region. Click "Create Block Volume" to add one.' : '当前区域暂无独立数据盘，可点击右上角「创建数据盘」按需创建。' }}
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-
-        <!-- TAB 2: Boot Volumes -->
-        <div v-else-if="activeTab === 'bootVolumes'" class="rw-table-wrap" tabindex="0">
-          <table class="rw-table">
-            <thead>
-              <tr>
-                <th>{{ isEn ? 'Boot Volume Name' : '引导卷名称' }}</th>
-                <th>OCID</th>
-                <th>{{ isEn ? 'Size / Perf' : '容量 / 性能' }}</th>
-                <th>{{ isEn ? 'Availability Domain' : '可用性域' }}</th>
-                <th>{{ isEn ? 'Attached Instance' : '关联实例' }}</th>
-                <th>{{ isEn ? 'State' : '状态' }}</th>
-                <th>{{ isEn ? 'Created' : '创建时间' }}</th>
-                <th v-if="canManage || canDeleteBootVolume" class="rw-col-act">{{ isEn ? 'Actions' : '操作' }}</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="bv in filteredBootVolumes" :key="bv.id">
-                <td class="rw-cell-name">{{ bv.displayName || '—' }}</td>
-                <td><RedwoodCopyValue :value="bv.id" compact /></td>
-                <td class="rw-mono rw-nowrap">
-                  <strong>{{ bv.sizeInGBs }} GB</strong>
-                  <div class="rw-sub">{{ bv.vpusLabel }}</div>
-                </td>
-                <td class="rw-mono rw-muted rw-nowrap">{{ shortAd(bv.availabilityDomain) }}</td>
-                <td>
-                  <span v-if="bv.attached" class="rw-attach-inst">{{ bv.attachedInstanceName }}</span>
-                  <span v-else class="rw-status-tag warn">
-                    <span class="rw-dot" aria-hidden="true" />
-                    {{ isEn ? 'Unattached' : '游离未挂载' }}
-                  </span>
-                </td>
-                <td>
-                  <span class="rw-status-tag" :class="stateTone(bv.lifecycleState)">
-                    <span class="rw-dot" aria-hidden="true" />
-                    {{ bv.lifecycleState || '—' }}
-                  </span>
-                </td>
-                <td class="rw-mono rw-muted rw-nowrap">{{ bv.timeCreated || '—' }}</td>
-                <td v-if="canManage || canDeleteBootVolume" class="rw-col-act">
-                  <div class="rw-row-acts">
-                    <button
-                      v-if="canManage"
-                      type="button"
-                      class="rw-btn rw-btn-xs rw-btn-pine-soft"
-                      :disabled="submitting"
-                      @click="openCreateBackup('boot', bv)"
-                    >
-                      {{ isEn ? 'Snapshot' : '创建快照' }}
-                    </button>
-                    <el-dropdown trigger="click" placement="bottom-end" @command="cmd => handleBootVolCmd(bv, String(cmd))">
-                      <button type="button" class="rw-btn rw-btn-xs rw-more-btn">
-                        <span>{{ isEn ? 'More' : '更多' }}</span>
-                        <i class="i-mdi-chevron-down" aria-hidden="true" />
+                      <el-dropdown trigger="click" placement="bottom-end" @command="cmd => handleBootVolCmd(bv, String(cmd))">
+                        <button type="button" class="rw-btn rw-btn-xs rw-more-btn">
+                          <span>{{ isEn ? 'More' : '更多' }}</span>
+                          <i class="i-mdi-chevron-down" aria-hidden="true" />
+                        </button>
+                        <template #dropdown>
+                          <el-dropdown-menu>
+                            <el-dropdown-item v-if="canManage" command="edit">
+                              <i class="i-mdi-tune-variant rw-dd-ic" aria-hidden="true" />
+                              <span>{{ isEn ? 'Edit / Resize' : '编辑 / 扩容' }}</span>
+                            </el-dropdown-item>
+                            <el-dropdown-item v-if="canDeleteBootVolume" divided command="delete" :disabled="bv.attached">
+                              <i class="i-mdi-trash-can-outline rw-dd-ic rw-danger-ic" aria-hidden="true" />
+                              <span class="rw-danger-text">{{ isEn ? 'Delete Boot Volume' : '删除游离引导卷' }}</span>
+                            </el-dropdown-item>
+                          </el-dropdown-menu>
+                        </template>
+                      </el-dropdown>
+                    </div>
+                  </template>
+                </RedwoodBlockStorageRecord>
+              </template>
+              <template v-else-if="activeTab === 'bootBackups'">
+                <RedwoodBlockStorageRecord
+                  v-for="b in filteredBootBackups"
+                  :key="b.id"
+                  :compact="compact"
+                  :record="b"
+                  :size-note="`${b.uniqueSizeInGBs} GB`"
+                  :backup-type="b.type || '—'"
+                  :context-label="section.context"
+                >
+                  <template #context>
+                    <div v-if="b.bootVolumeName" class="rw-attach-inst">{{ b.bootVolumeName }}</div>
+                    <RedwoodCopyValue v-if="b.bootVolumeId" :value="b.bootVolumeId" compact />
+                    <span v-else class="rw-muted">—</span>
+                  </template>
+                  <template v-if="canManage" #actions>
+                    <div class="rw-row-acts">
+                      <el-dropdown trigger="click" placement="bottom-end" @command="cmd => handleBootBackupCmd(b, String(cmd))">
+                        <button type="button" class="rw-btn rw-btn-xs rw-more-btn">
+                          <span>{{ isEn ? 'Actions' : '操作' }}</span>
+                          <i class="i-mdi-chevron-down" aria-hidden="true" />
+                        </button>
+                        <template #dropdown>
+                          <el-dropdown-menu>
+                            <el-dropdown-item command="copy" :disabled="!otherSubscribedRegions.length">
+                              <i class="i-mdi-earth-arrow-right rw-dd-ic" aria-hidden="true" />
+                              <span>{{ isEn ? 'Copy to Another Region' : '跨区复制快照' }}</span>
+                            </el-dropdown-item>
+                            <el-dropdown-item divided command="delete">
+                              <i class="i-mdi-trash-can-outline rw-dd-ic rw-danger-ic" aria-hidden="true" />
+                              <span class="rw-danger-text">{{ isEn ? 'Delete Snapshot' : '删除快照' }}</span>
+                            </el-dropdown-item>
+                          </el-dropdown-menu>
+                        </template>
+                      </el-dropdown>
+                    </div>
+                  </template>
+                </RedwoodBlockStorageRecord>
+              </template>
+              <template v-else>
+                <RedwoodBlockStorageRecord
+                  v-for="b in filteredVolumeBackups"
+                  :key="b.id"
+                  :compact="compact"
+                  :record="b"
+                  :size-note="`${b.uniqueSizeInGBs} GB`"
+                  :backup-type="b.type || '—'"
+                  :context-label="section.context"
+                >
+                  <template #context>
+                    <div v-if="b.volumeName" class="rw-attach-inst">{{ b.volumeName }}</div>
+                    <RedwoodCopyValue v-if="b.volumeId" :value="b.volumeId" compact />
+                    <span v-else class="rw-muted">—</span>
+                  </template>
+                  <template v-if="canManage" #actions>
+                    <div class="rw-row-acts">
+                      <button
+                        type="button"
+                        class="rw-btn rw-btn-xs rw-btn-pine-soft"
+                        :disabled="submitting"
+                        @click="openCreateVolume(b)"
+                      >
+                        {{ isEn ? 'Restore' : '恢复为新盘' }}
                       </button>
-                      <template #dropdown>
-                        <el-dropdown-menu>
-                          <el-dropdown-item v-if="canManage" command="edit">
-                            <i class="i-mdi-tune-variant rw-dd-ic" aria-hidden="true" />
-                            <span>{{ isEn ? 'Edit / Resize' : '编辑 / 扩容' }}</span>
-                          </el-dropdown-item>
-                          <el-dropdown-item v-if="canDeleteBootVolume" divided command="delete" :disabled="bv.attached">
-                            <i class="i-mdi-trash-can-outline rw-dd-ic rw-danger-ic" aria-hidden="true" />
-                            <span class="rw-danger-text">{{ isEn ? 'Delete Boot Volume' : '删除游离引导卷' }}</span>
-                          </el-dropdown-item>
-                        </el-dropdown-menu>
-                      </template>
-                    </el-dropdown>
-                  </div>
-                </td>
-              </tr>
-              <tr v-if="!filteredBootVolumes.length">
-                <td :colspan="canManage || canDeleteBootVolume ? 8 : 7" class="rw-empty-cell">
-                  {{ isEn ? 'No boot volumes found in this region.' : '当前区域暂无引导卷记录。' }}
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-
-        <!-- TAB 3: Boot Volume Backups -->
-        <div v-else-if="activeTab === 'bootBackups'" class="rw-table-wrap" tabindex="0">
-          <table class="rw-table">
-            <thead>
-              <tr>
-                <th>{{ isEn ? 'Snapshot Name' : '快照名称' }}</th>
-                <th>OCID</th>
-                <th>{{ isEn ? 'Source Boot Volume' : '来源引导卷' }}</th>
-                <th>{{ isEn ? 'Size / Unique' : '容量 / 实占' }}</th>
-                <th>{{ isEn ? 'Type' : '类型' }}</th>
-                <th>{{ isEn ? 'State' : '状态' }}</th>
-                <th>{{ isEn ? 'Created' : '创建时间' }}</th>
-                <th v-if="canManage" class="rw-col-act">{{ isEn ? 'Actions' : '操作' }}</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="b in filteredBootBackups" :key="b.id">
-                <td class="rw-cell-name">{{ b.displayName || '—' }}</td>
-                <td><RedwoodCopyValue :value="b.id" compact /></td>
-                <td>
-                  <div v-if="b.bootVolumeName" class="rw-attach-inst">{{ b.bootVolumeName }}</div>
-                  <RedwoodCopyValue v-if="b.bootVolumeId" :value="b.bootVolumeId" compact />
-                  <span v-else class="rw-muted">—</span>
-                </td>
-                <td class="rw-mono rw-nowrap">
-                  <strong>{{ b.sizeInGBs }} GB</strong>
-                  <div class="rw-sub">{{ isEn ? `Unique ${b.uniqueSizeInGBs} GB` : `实占 ${b.uniqueSizeInGBs} GB` }}</div>
-                </td>
-                <td><span class="rw-pill">{{ b.type || '—' }}</span></td>
-                <td>
-                  <span class="rw-status-tag" :class="stateTone(b.lifecycleState)">
-                    <span class="rw-dot" aria-hidden="true" />
-                    {{ b.lifecycleState || '—' }}
-                  </span>
-                </td>
-                <td class="rw-mono rw-muted rw-nowrap">{{ b.timeCreated || '—' }}</td>
-                <td v-if="canManage" class="rw-col-act">
-                  <div class="rw-row-acts">
-                    <el-dropdown trigger="click" placement="bottom-end" @command="cmd => handleBootBackupCmd(b, String(cmd))">
-                      <button type="button" class="rw-btn rw-btn-xs rw-more-btn">
-                        <span>{{ isEn ? 'Actions' : '操作' }}</span>
-                        <i class="i-mdi-chevron-down" aria-hidden="true" />
-                      </button>
-                      <template #dropdown>
-                        <el-dropdown-menu>
-                          <el-dropdown-item command="copy" :disabled="!otherSubscribedRegions.length">
-                            <i class="i-mdi-earth-arrow-right rw-dd-ic" aria-hidden="true" />
-                            <span>{{ isEn ? 'Copy to Another Region' : '跨区复制快照' }}</span>
-                          </el-dropdown-item>
-                          <el-dropdown-item divided command="delete">
-                            <i class="i-mdi-trash-can-outline rw-dd-ic rw-danger-ic" aria-hidden="true" />
-                            <span class="rw-danger-text">{{ isEn ? 'Delete Snapshot' : '删除快照' }}</span>
-                          </el-dropdown-item>
-                        </el-dropdown-menu>
-                      </template>
-                    </el-dropdown>
-                  </div>
-                </td>
-              </tr>
-              <tr v-if="!filteredBootBackups.length">
-                <td :colspan="canManage ? 8 : 7" class="rw-empty-cell">
-                  {{ isEn ? 'No boot volume snapshots yet. Create one from the Boot Volumes tab.' : '暂无引导卷快照，可在「引导卷」页签中一键为系统盘创建快照。' }}
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-
-        <!-- TAB 4: Block Volume Backups -->
-        <div v-else class="rw-table-wrap" tabindex="0">
-          <table class="rw-table">
-            <thead>
-              <tr>
-                <th>{{ isEn ? 'Backup Name' : '备份名称' }}</th>
-                <th>OCID</th>
-                <th>{{ isEn ? 'Source Volume' : '来源数据盘' }}</th>
-                <th>{{ isEn ? 'Size / Unique' : '容量 / 实占' }}</th>
-                <th>{{ isEn ? 'Type' : '类型' }}</th>
-                <th>{{ isEn ? 'State' : '状态' }}</th>
-                <th>{{ isEn ? 'Created' : '创建时间' }}</th>
-                <th v-if="canManage" class="rw-col-act">{{ isEn ? 'Actions' : '操作' }}</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="b in filteredVolumeBackups" :key="b.id">
-                <td class="rw-cell-name">{{ b.displayName || '—' }}</td>
-                <td><RedwoodCopyValue :value="b.id" compact /></td>
-                <td>
-                  <div v-if="b.volumeName" class="rw-attach-inst">{{ b.volumeName }}</div>
-                  <RedwoodCopyValue v-if="b.volumeId" :value="b.volumeId" compact />
-                  <span v-else class="rw-muted">—</span>
-                </td>
-                <td class="rw-mono rw-nowrap">
-                  <strong>{{ b.sizeInGBs }} GB</strong>
-                  <div class="rw-sub">{{ isEn ? `Unique ${b.uniqueSizeInGBs} GB` : `实占 ${b.uniqueSizeInGBs} GB` }}</div>
-                </td>
-                <td><span class="rw-pill">{{ b.type || '—' }}</span></td>
-                <td>
-                  <span class="rw-status-tag" :class="stateTone(b.lifecycleState)">
-                    <span class="rw-dot" aria-hidden="true" />
-                    {{ b.lifecycleState || '—' }}
-                  </span>
-                </td>
-                <td class="rw-mono rw-muted rw-nowrap">{{ b.timeCreated || '—' }}</td>
-                <td v-if="canManage" class="rw-col-act">
-                  <div class="rw-row-acts">
-                    <button
-                      type="button"
-                      class="rw-btn rw-btn-xs rw-btn-pine-soft"
-                      :disabled="submitting"
-                      @click="openCreateVolume(b)"
-                    >
-                      {{ isEn ? 'Restore' : '恢复为新盘' }}
-                    </button>
-                    <el-dropdown trigger="click" placement="bottom-end" @command="cmd => handleVolBackupCmd(b, String(cmd))">
-                      <button type="button" class="rw-btn rw-btn-xs rw-more-btn">
-                        <span>{{ isEn ? 'More' : '更多' }}</span>
-                        <i class="i-mdi-chevron-down" aria-hidden="true" />
-                      </button>
-                      <template #dropdown>
-                        <el-dropdown-menu>
-                          <el-dropdown-item command="copy" :disabled="!otherSubscribedRegions.length">
-                            <i class="i-mdi-earth-arrow-right rw-dd-ic" aria-hidden="true" />
-                            <span>{{ isEn ? 'Copy to Another Region' : '跨区复制备份' }}</span>
-                          </el-dropdown-item>
-                          <el-dropdown-item divided command="delete">
-                            <i class="i-mdi-trash-can-outline rw-dd-ic rw-danger-ic" aria-hidden="true" />
-                            <span class="rw-danger-text">{{ isEn ? 'Delete Backup' : '删除备份' }}</span>
-                          </el-dropdown-item>
-                        </el-dropdown-menu>
-                      </template>
-                    </el-dropdown>
-                  </div>
-                </td>
-              </tr>
-              <tr v-if="!filteredVolumeBackups.length">
-                <td :colspan="canManage ? 8 : 7" class="rw-empty-cell">
-                  {{ isEn ? 'No block volume backups found in this region.' : '当前区域暂无数据盘备份。' }}
-                </td>
-              </tr>
-            </tbody>
-          </table>
+                      <el-dropdown trigger="click" placement="bottom-end" @command="cmd => handleVolBackupCmd(b, String(cmd))">
+                        <button type="button" class="rw-btn rw-btn-xs rw-more-btn">
+                          <span>{{ isEn ? 'More' : '更多' }}</span>
+                          <i class="i-mdi-chevron-down" aria-hidden="true" />
+                        </button>
+                        <template #dropdown>
+                          <el-dropdown-menu>
+                            <el-dropdown-item command="copy" :disabled="!otherSubscribedRegions.length">
+                              <i class="i-mdi-earth-arrow-right rw-dd-ic" aria-hidden="true" />
+                              <span>{{ isEn ? 'Copy to Another Region' : '跨区复制备份' }}</span>
+                            </el-dropdown-item>
+                            <el-dropdown-item divided command="delete">
+                              <i class="i-mdi-trash-can-outline rw-dd-ic rw-danger-ic" aria-hidden="true" />
+                              <span class="rw-danger-text">{{ isEn ? 'Delete Backup' : '删除备份' }}</span>
+                            </el-dropdown-item>
+                          </el-dropdown-menu>
+                        </template>
+                      </el-dropdown>
+                    </div>
+                  </template>
+                </RedwoodBlockStorageRecord>
+              </template>
+              <template v-if="!section.count">
+                <p v-if="compact" class="rw-empty-cell">{{ section.empty }}</p>
+                <tr v-else><td :colspan="showActions ? 8 : 7" class="rw-empty-cell">{{ section.empty }}</td></tr>
+              </template>
+            </component>
+          </component>
         </div>
       </section>
     </template>
@@ -1650,7 +1593,7 @@ function handleBootBackupCmd(b: OciBootVolumeBackupItem, cmd: string) {
   font-size: 12.5px;
 
   th,
-  td {
+  :deep(td) {
     padding: 10px 12px;
     text-align: left;
     border-bottom: 1px solid var(--rw-border);
@@ -1665,16 +1608,16 @@ function handleBootBackupCmd(b: OciBootVolumeBackupItem, cmd: string) {
     white-space: nowrap;
   }
 
-  tbody tr:last-child td {
+  :deep(tbody tr:last-child td) {
     border-bottom: none;
   }
 
-  tbody tr:hover {
+  :deep(tbody tr:hover) {
     background: var(--rw-row-hover, rgba(0, 0, 0, 0.015));
   }
 }
 
-.rw-cell-name {
+:deep(.rw-cell-name) {
   font-weight: 600;
   color: var(--rw-ink);
   max-width: 240px;
@@ -1686,25 +1629,25 @@ function handleBootBackupCmd(b: OciBootVolumeBackupItem, cmd: string) {
   color: var(--rw-ink);
 }
 
-.rw-sub {
+:deep(.rw-sub) {
   font-size: 11.5px;
   color: var(--rw-muted);
   margin-top: 2px;
 }
 
-.rw-mono {
+:deep(.rw-mono) {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
-.rw-muted {
+:deep(.rw-muted) {
   color: var(--rw-muted);
 }
 
-.rw-nowrap {
+:deep(.rw-nowrap) {
   white-space: nowrap;
 }
 
-.rw-col-act {
+:deep(.rw-col-act) {
   text-align: right;
   white-space: nowrap;
 }
@@ -1716,7 +1659,7 @@ function handleBootBackupCmd(b: OciBootVolumeBackupItem, cmd: string) {
   gap: 6px;
 }
 
-.rw-status-tag {
+:deep(.rw-status-tag) {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -1745,7 +1688,7 @@ function handleBootBackupCmd(b: OciBootVolumeBackupItem, cmd: string) {
   }
 }
 
-.rw-pill {
+:deep(.rw-pill) {
   display: inline-block;
   padding: 2px 7px;
   border-radius: 3px;
@@ -1824,6 +1767,83 @@ function handleBootBackupCmd(b: OciBootVolumeBackupItem, cmd: string) {
   padding: 36px 16px !important;
   text-align: center !important;
   color: var(--rw-muted);
+}
+
+.rw-storage-card-list > :deep(.rw-storage-card + .rw-storage-card) {
+  border-top: 1px solid var(--rw-border);
+}
+
+@media (max-width: 760px) {
+  .rw-bs-page {
+    flex-shrink: 0;
+  }
+
+  .rw-bs-title-col,
+  .rw-quota-cell,
+  .rw-search-box {
+    min-width: 0;
+  }
+
+  .rw-bs-kicker,
+  .rw-scope-pill {
+    flex-wrap: wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .rw-quota-strip {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+  }
+
+  .rw-quota-meter-cell {
+    grid-column: 1 / -1;
+    max-width: none;
+  }
+
+  .rw-quota-div {
+    display: none;
+  }
+
+  .rw-tabs-bar {
+    overflow: visible;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .rw-tab {
+    min-height: 38px;
+    white-space: normal;
+    text-align: start;
+  }
+
+  .rw-toolbar-row {
+    align-items: stretch;
+  }
+
+  .rw-search-box {
+    flex-basis: 100%;
+    max-width: none;
+  }
+
+  .rw-input {
+    height: 36px;
+    font-size: 16px;
+  }
+
+  .rw-chip,
+  .rw-row-acts .rw-btn {
+    min-height: 36px;
+  }
+
+  .rw-row-acts {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+
+  .rw-empty-cell {
+    margin: 0;
+  }
 }
 
 .rw-error-box {

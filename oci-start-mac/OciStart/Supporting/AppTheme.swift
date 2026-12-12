@@ -1,40 +1,44 @@
 import SwiftUI
 import AppKit
 
-/// Native counterpart of `oci-start-web/src/styles/tokens.css`.
+/// Native counterpart of the Vue Redwood console theme.
 /// Sidebar colors are deliberately independent of the content appearance.
 enum AppTheme {
-    static let sidebarWidth: CGFloat = 220
+    static let sidebarWidth: CGFloat = 232
     static let sidebarCollapsedWidth: CGFloat = 76
-    static let topBarHeight: CGFloat = 56
+    static let topBarHeight: CGFloat = 48
     static let pagePadding: CGFloat = 24
-    static let cardRadius: CGFloat = 18
-    static let controlRadius: CGFloat = 12
+    static let cardRadius: CGFloat = 6
+    static let controlRadius: CGFloat = 4
     static let bodySize: CGFloat = 14
     static let secondarySize: CGFloat = 13
     static let captionSize: CGFloat = 12
     static let sectionSize: CGFloat = 16
     static let dialogTitleSize: CGFloat = 18
 
-    static let sidebarActive = Color(hex: "1b8a6a")
-    static let brandHover = Color(hex: "157456")
-    static let brandDeep = Color(hex: "0d4d3f")
-    static let success = Color(hex: "1b8a6a")
-    static let info = Color(hex: "0071e3")
-    static let danger = Color(hex: "e24b4a")
-    static func warning(_ dark: Bool) -> Color { Color(hex: "b45309") }
+    static var sidebarActive: Color { Color(hex: palette.isDark ? "6ac3e0" : "00688c") }
+    static var brandHover: Color { Color(hex: palette.isDark ? "8fd4eb" : "004f6b") }
+    static var brandDeep: Color { brandHover }
+    static var success: Color { Color(hex: palette.isDark ? "5fd1b5" : "246b5a") }
+    static var info: Color { sidebarActive }
+    static let danger = Color(hex: "b3261e")
+    static func warning(_ dark: Bool) -> Color { Color(hex: dark ? "f5ba5b" : "9a5b00") }
 
     // Keep the existing call signatures. The saved shell mode selects the palette;
     // its content brightness may differ from a view's inherited color scheme.
     private static var palette: AppContentPalette { AppearanceController.shared.contentPalette }
-    static func topNavBg(_ dark: Bool) -> Color { cardBg(dark) }
+    static func topNavBg(_ dark: Bool) -> Color { Color(hex: dark ? "1d1b19" : "312d2a") }
+    static let topNavInk = Color(hex: "f7f5f2")
+    static let topNavMuted = Color(hex: "c9c3bc")
     static func sidebarBg(_ dark: Bool) -> Color { Color(hex: AppearanceController.shared.chrome.sidebar) }
     static func sidebarIsLight(_ dark: Bool) -> Bool { ThemeColor.isLight(AppearanceController.shared.chrome.sidebar) }
     static func sidebarHover(_ dark: Bool) -> Color { sidebarPrimary(dark).opacity(0.08) }
-    static func sidebarPrimary(_ dark: Bool) -> Color { Color(hex: sidebarIsLight(dark) ? "0f172a" : "f5f5f7") }
-    static func sidebarText(_ dark: Bool) -> Color { Color(hex: sidebarIsLight(dark) ? "64748b" : "a1a1a6") }
+    static func sidebarPrimary(_ dark: Bool) -> Color { Color(hex: sidebarIsLight(dark) ? "161513" : "f5f4f2") }
+    static func sidebarText(_ dark: Bool) -> Color { Color(hex: sidebarIsLight(dark) ? "4a4540" : "cbc6bf") }
     static func sidebarBorder(_ dark: Bool) -> Color { sidebarPrimary(dark).opacity(0.10) }
     static func brand(_ dark: Bool) -> Color { sidebarActive }
+    static func solid(_ dark: Bool) -> Color { Color(hex: dark ? "f5f4f2" : "312d2a") }
+    static func onSolid(_ dark: Bool) -> Color { Color(hex: dark ? "161513" : "ffffff") }
     static func pageBg(_ dark: Bool) -> Color { Color(hex: palette.page) }
     static func cardBg(_ dark: Bool) -> Color { Color(hex: palette.card) }
     static func cardSubtle(_ dark: Bool) -> Color { Color(hex: palette.cardSubtle) }
@@ -45,7 +49,7 @@ enum AppTheme {
     static func textPrimary(_ dark: Bool) -> Color { Color(hex: palette.textPrimary) }
     static func textSecondary(_ dark: Bool) -> Color { Color(hex: palette.textSecondary) }
     static func textMuted(_ dark: Bool) -> Color { Color(hex: palette.textMuted) }
-    static func navIcon(_ dark: Bool) -> Color { textPrimary(dark) }
+    static func navIcon(_ dark: Bool) -> Color { topNavInk }
     static func statusBg(_ color: Color, _ dark: Bool) -> Color { mix(color, fraction: 0.10, with: cardBg(dark)) }
     static func tooltipBg(_ dark: Bool) -> Color {
         mix(pageBg(dark), fraction: palette.isDark ? 0.16 : 0.08,
@@ -62,6 +66,38 @@ enum AppTheme {
         return Color(red: Double(a.redComponent * ratio + b.redComponent * (1 - ratio)),
                      green: Double(a.greenComponent * ratio + b.greenComponent * (1 - ratio)),
                      blue: Double(a.blueComponent * ratio + b.blueComponent * (1 - ratio)))
+    }
+}
+
+/// The sign-in header uses the same cube mark as the Vue sign-in page.
+struct ConsoleBrandMark: View {
+    let ink: Color
+    let tile: Color
+    let accent: Color
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 6).fill(tile)
+            ZStack {
+                Path { path in
+                    path.move(to: CGPoint(x: 12, y: 2.75))
+                    for point in [CGPoint(x: 20, y: 7.35), CGPoint(x: 20, y: 16.65), CGPoint(x: 12, y: 21.25),
+                                  CGPoint(x: 4, y: 16.65), CGPoint(x: 4, y: 7.35)] { path.addLine(to: point) }
+                    path.closeSubpath()
+                }.stroke(ink, style: StrokeStyle(lineWidth: 1.75, lineJoin: .round))
+                Path { path in
+                    for point in [CGPoint(x: 20, y: 7.35), CGPoint(x: 12, y: 21.25), CGPoint(x: 4, y: 7.35)] {
+                        path.move(to: CGPoint(x: 12, y: 12))
+                        path.addLine(to: point)
+                    }
+                }.stroke(ink.opacity(0.65), lineWidth: 1.5)
+                Circle().fill(accent).frame(width: 4.4, height: 4.4)
+            }
+            .frame(width: 24, height: 24)
+            .scaleEffect(0.8)
+        }
+        .frame(width: 30, height: 30)
+        .accessibilityHidden(true)
     }
 }
 
@@ -225,8 +261,8 @@ struct AppChromePreference: Codable {
     var sidebarPreset: String
 
     static func defaults(dark: Bool) -> AppChromePreference {
-        AppChromePreference(sidebar: "#18181b", page: dark ? "#0b0f19" : "#f1f5f9",
-                            preset: dark ? "midnight" : "slate", sidebarPreset: "obsidian")
+        AppChromePreference(sidebar: dark ? "#22201d" : "#ffffff", page: dark ? "#161513" : "#f5f4f2",
+                            preset: dark ? "redwood-dark" : "redwood", sidebarPreset: dark ? "redwood-dark" : "light")
     }
 
     func validated(dark: Bool) -> AppChromePreference {
@@ -244,6 +280,7 @@ struct AppSidebarPreset: Identifiable {
     let color: String
 
     static let presets: [AppSidebarPreset] = [
+        .init(id: "redwood-dark", title: "红木深灰", englishTitle: "Redwood Charcoal", color: "#22201d"),
         .init(id: "obsidian", title: "经典暗黑", englishTitle: "Obsidian Dark", color: "#18181b"),
         .init(id: "black", title: "曜石纯黑", englishTitle: "Pure Black", color: "#000000"),
         .init(id: "forest", title: "OCI 墨绿", englishTitle: "OCI Forest", color: "#0d4d3f"),
@@ -299,7 +336,15 @@ struct AppContentPalette: Identifiable {
         .init(id: "aurora", title: "极光墨夜", englishTitle: "Aurora Forest", isDark: true,
               page: "#061a14", card: "#0e2a22", cardSubtle: "#14382e", search: "#164034", hover: "#1e5243",
               border: "#215f4e", borderStrong: "#2f866e", textPrimary: "#f0fdf4", textSecondary: "#bbf7d0", textMuted: "#6ee7b7",
-              shadowOpacity: 0.5, shadowRadius: 10, shadowY: 4)
+              shadowOpacity: 0.5, shadowRadius: 10, shadowY: 4),
+        .init(id: "redwood", title: "红木砂岩", englishTitle: "Redwood Sandstone", isDark: false,
+              page: "#f5f4f2", card: "#ffffff", cardSubtle: "#eceae6", search: "#ffffff", hover: "#f1efec",
+              border: "#dfddd9", borderStrong: "#b7b2aa", textPrimary: "#161513", textSecondary: "#4a4540", textMuted: "#6d665f",
+              shadowOpacity: 0.04, shadowRadius: 2, shadowY: 1),
+        .init(id: "redwood-dark", title: "红木深灰", englishTitle: "Redwood Charcoal", isDark: true,
+              page: "#161513", card: "#22201d", cardSubtle: "#292623", search: "#2b2825", hover: "#332f2b",
+              border: "#383430", borderStrong: "#57514b", textPrimary: "#f5f4f2", textSecondary: "#cbc6bf", textMuted: "#9c958d",
+              shadowOpacity: 0.25, shadowRadius: 3, shadowY: 1)
     ]
 
     static func derived(from rawHex: String) -> AppContentPalette {

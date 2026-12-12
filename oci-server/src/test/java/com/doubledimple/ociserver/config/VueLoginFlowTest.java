@@ -359,6 +359,19 @@ class VueLoginFlowTest {
         assertNull(response.getCookie(TOKEN_NAME));
     }
 
+    @Test
+    void bootstrapRecognizesRememberedCookieOnlyWhileItsSessionIsValid() throws Exception {
+        Cookie cookie = mvc.perform(loginRequest(true).param("remember-me", "true"))
+                .andReturn().getResponse().getCookie(TOKEN_NAME);
+        assertNotNull(cookie);
+        MockHttpServletResponse active = mvc.perform(get("/api/auth/bootstrap").cookie(cookie)).andReturn().getResponse();
+        assertEquals(Boolean.TRUE, json.readTree(active.getContentAsString()).get("authenticated").booleanValue());
+
+        mvc.perform(post("/perform_logout").cookie(cookie));
+        MockHttpServletResponse loggedOut = mvc.perform(get("/api/auth/bootstrap").cookie(cookie)).andReturn().getResponse();
+        assertEquals(Boolean.FALSE, json.readTree(loggedOut.getContentAsString()).get("authenticated").booleanValue());
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"/api/github/login/url", "/api/github/callback", "/api/google/login/url", "/api/google/callback"})
     void theGlobalBlockAlsoStopsOauthInitiationAndCallbacksBeforeOutboundWork(String path) throws Exception {

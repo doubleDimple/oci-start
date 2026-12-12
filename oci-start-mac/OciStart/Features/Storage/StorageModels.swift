@@ -3,12 +3,18 @@ import Foundation
 // MARK: - Sheets
 
 enum StorageSheet: Identifiable, Equatable {
+    case uploadHistory(StorageBucketScope)
+    case preview(StorageBucketScope, StorageObjectItem)
+    case createPar(StorageBucketScope, String)
     case createBucket
     case presigned(StorageObjectItem)
     case uploadProgress
 
     var id: String {
         switch self {
+        case .uploadHistory(let scope): return "upload-history-\(scope.tenantID)-\(scope.namespace)-\(scope.name)"
+        case .preview(let scope, let object): return "preview-\(scope.tenantID)-\(scope.name)-\(object.name)"
+        case .createPar(let scope, let object): return "create-par-\(scope.tenantID)-\(scope.namespace)-\(scope.name)-\(object)"
         case .createBucket: return "createBucket"
         case .presigned(let o): return "presign-\(o.name)"
         case .uploadProgress: return "upload"
@@ -168,15 +174,11 @@ enum StorageJSON {
     }
 
     static func ensureSuccess(_ raw: Data, fallback: String = "操作失败") throws {
-        guard let root = obj(raw) else { return }
-        if let success = root["success"] as? Bool, !success {
-            let msg = string(root["message"]).isEmpty ? fallback : string(root["message"])
-            throw APIError.serverMessage(msg)
-        }
-        if let code = root["code"] as? Int, code != 200, code != 0 {
-            let msg = string(root["message"]).isEmpty ? fallback : string(root["message"])
-            throw APIError.serverMessage(msg)
-        }
+        guard let root = obj(raw) else { throw APIError.invalidResponse }
+        _ = try envelopeData(raw)
+        if root["success"] as? Bool == true { return }
+        if let code = root["code"] as? Int, code == 200 || code == 0 { return }
+        throw APIError.serverMessage(fallback)
     }
 
     static func parseBucket(_ d: [String: Any]) -> StorageBucketItem {
@@ -237,5 +239,67 @@ enum StorageJSON {
             return "\(Int(value)) \(units[i])"
         }
         return String(format: "%.1f %@", value, units[i])
+    }
+}
+
+struct StorageBucketScope: Hashable {
+    let tenantID: String
+    let namespace: String
+    let name: String
+    var query: [String: String] { ["tenantId": tenantID, "namespace": namespace, "bucketName": name] }
+}
+
+struct StorageBucketDetails: Decodable {
+    let id: String?
+    let name, namespace, publicAccessType, storageTier, versioning, autoTiering: String
+    let approximateCount, approximateSize: Int64?
+    let isReadOnly: Bool
+    let timeCreated: String?
+    let freeLimitBytes: Int64
+}
+
+struct StorageParItem: Decodable, Identifiable {
+    let id: String
+    let name, objectName, timeCreated, timeExpires: String?
+    let accessType, bucketListingAction: String
+    let expired: Bool
+}
+
+struct StorageParList: Decodable {
+    let namespace, bucketName: String
+    let items: [StorageParItem]
+}
+
+struct StorageParReceipt: Decodable {
+    let id, fullUrl: String
+    let accessType, timeExpires: String?
+
+    func curlExample(fallbackAccess: String) -> String {
+        let type = accessType ?? fallbackAccess
+        let upload = type.contains("Write") && !type.contains("Read")
+        let suffix = type.hasPrefix("AnyObject") ? (upload ? "backup.tar.gz" : "<object-name>") : ""
+        let argument = "'" + (fullUrl + suffix).replacingOccurrences(of: "'", with: "'\\''") + "'"
+        return (upload ? "curl -X PUT --data-binary '@./local-file' -- " : "curl -L -o output.file -- ") + argument
+    }
+}
+
+struct ResumableUpload: Decodable, Identifiable {
+    struct Part: Decodable, Equatable {
+        let partNum: Int
+        let etag: String
+    }
+    let uploadId, objectName, namespace, bucketName: String
+    let totalSize, chunkSize: Int64?
+    let totalParts: Int?
+    let completedPartCount: Int
+    let completedParts: [Part]
+    var id: String { uploadId }
+    var validSource: Bool {
+        guard let size = totalSize, let chunk = chunkSize, let count = totalParts,
+              size > 0, chunk > 0, chunk <= 10 * 1024 * 1024, count > 0, count <= Int(Int32.max),
+              ((size - 1) / chunk + 1) == Int64(count) else { return false }
+        return completedParts.allSatisfy { $0.partNum > 0 && $0.partNum <= count && !$0.etag.isEmpty }
+            && Set(completedParts.map(\.partNum)).count == completedPartCount
+            && completedParts.count == completedPartCount
     }
 }

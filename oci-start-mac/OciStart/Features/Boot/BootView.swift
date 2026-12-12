@@ -8,32 +8,33 @@ struct BootView: View {
     @EnvironmentObject private var appearance: AppearanceController
     @StateObject private var model = BootViewModel()
 
+    @ObservedObject private var language = LanguageManager.shared
+    @State private var query = ""
+    @State private var taskType = "ALL"
+    @State private var status = "ALL"
+    @State private var architecture = "ALL"
     @State private var hoveredRowId: Int64?
 
     private var dark: Bool { appearance.isDarkEffective }
 
-    // 固定列宽；租户/备注/区域吃剩余宽度。操作列仅三点菜单。
-    private let wIndex: CGFloat = 36
-    private let wTenant: CGFloat = 108
-    private let wRemark: CGFloat = 80
-    private let wRegion: CGFloat = 84
-    private let wArch: CGFloat = 60
-    private let wStatus: CGFloat = 68
-    private let wNum: CGFloat = 48
-    private let wTime: CGFloat = 100
-    private let wAction: CGFloat = 48
+    private let accountWidth: CGFloat = 128
+    private let typeWidth: CGFloat = 126
+    private let statusWidth: CGFloat = 80
+    private let configWidth: CGFloat = 100
+    private let attemptsWidth: CGFloat = 92
+    private let resultWidth: CGFloat = 82
+    private let dateWidth: CGFloat = 120
+    private let actionWidth: CGFloat = 146
     private let hPad: CGFloat = 12
-    private let minFlex: CGFloat = 72
-
-    private var fixedColsWidth: CGFloat {
-        wIndex + wTenant + wRemark + wRegion + wArch + wStatus
-            + wNum * 7 + wTime + wAction + hPad * 2 + minFlex
+    private var tableWidth: CGFloat {
+        accountWidth + typeWidth + statusWidth + configWidth + attemptsWidth + resultWidth + dateWidth + actionWidth + 2 * hPad
     }
 
     var body: some View {
         Group {
             if model.detailParent != nil {
                 BootDetailView(model: model)
+                    .consolePageBack { model.closeDetail() }
                     .environmentObject(appearance)
                     .environmentObject(session)
             } else {
@@ -105,15 +106,13 @@ struct BootView: View {
                     model.namesHidden.toggle()
                 }
             }
-            AppButton(title: "批量启动", systemImage: "play.circle", kind: .primary) {
-                model.batchStart()
-            }
-            AppButton(title: "批量停止", systemImage: "stop.circle", kind: .secondary) {
-                model.batchStop()
-            }
-            AppButton(title: "重置失败", systemImage: "arrow.counterclockwise", kind: .secondary) {
-                model.batchResetFail()
-            }
+            Menu {
+                Button(language.text("批量启动", "Start all")) { model.batchStart() }
+                Button(language.text("批量停止", "Stop all")) { model.batchStop() }
+                Divider()
+                Button(language.text("重置失败次数", "Reset failures")) { model.batchResetFail() }
+            } label: { Text(language.text("批量操作", "Batch actions")) }
+            .fixedSize()
             AppButton(
                 title: "刷新",
                 systemImage: "arrow.clockwise",
@@ -122,69 +121,56 @@ struct BootView: View {
             ) {
                 Task { await model.reload() }
             }
+            AppButton(title: language.text("创建开机", "Launch"), systemImage: "plus", kind: .primary) {
+                NavigationState.shared.select(.tenantCreateBoot)
+            }
+
         }
     }
 
     // MARK: - Filter
 
-    private func filterBar(width: CGFloat) -> some View {
-        AdaptiveListToolbar(
-            compactBelow: 1160,
-            availableWidth: width,
-            filters: {
-                HStack(spacing: 10) {
-                    SelectMenu(
-                        options: model.parentTenants.map {
-                            SelectOption(id: $0.id, title: model.tenantLabel($0))
-                        },
-                        selection: Binding(
-                            get: { model.selectedParentId.isEmpty ? nil : model.selectedParentId },
-                            set: { model.onParentChanged($0) }
-                        ),
-                        placeholder: "选择租户…",
-                        width: 160,
-                        allowClear: true,
-                        searchable: true
-                    )
-                    SelectMenu(
-                        options: model.regions.map {
-                            SelectOption(id: $0.id, title: model.regionLabel($0))
-                        },
-                        selection: Binding(
-                            get: { model.selectedRegionId.isEmpty ? nil : model.selectedRegionId },
-                            set: { model.onRegionChanged($0) }
-                        ),
-                        placeholder: model.selectedParentId.isEmpty ? "先选租户" : "选择区域…",
-                        width: 160,
-                        enabled: !model.selectedParentId.isEmpty,
-                        allowClear: true,
-                        searchable: true
-                    )
-                }
-                HStack(spacing: 8) {
-                    if model.hasActiveFilter {
-                        AppButton(title: "重置", systemImage: "xmark", kind: .secondary) {
-                            model.resetFilter()
-                        }
-                    }
-                    AppButton(
-                        title: "查询",
-                        systemImage: "magnifyingglass",
-                        kind: .secondary,
-                        enabled: model.canQuery || model.hasActiveFilter
-                    ) {
-                        model.applyFilter()
-                    }
-                }
-            },
-            actions: { toolbar }
-        )
+    private var visibleRows: [BootTaskItem] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return model.rows.filter { item in
+            let shape = item.architecture.uppercased()
+            let arm = ["ARM", "AARCH", "A1."].contains { shape.contains($0) }
+            let amd = ["AMD", "X86", "E2.", "E3.", "E4."].contains { shape.contains($0) }
+            let searchFields = [item.defName, item.tenancyName, item.regionName, item.architecture, item.targetInstanceName, item.targetInstanceId, typeLabel(item.taskType)]
+            return (taskType == "ALL" || taskType == item.taskType)
+                && (status == "ALL" || (status == "ACTIVE") == item.openBootFlag)
+                && (architecture == "ALL" || (architecture == "ARM" ? arm : amd))
+                && (term.isEmpty || searchFields.contains { $0.localizedCaseInsensitiveContains(term) })
+        }
     }
 
-    // MARK: - Error
+    private func typeLabel(_ value: String) -> String {
+        switch value {
+        case "RESIZE": return language.text("扩容轮询", "Resize")
+        case "START": return language.text("停机启动", "Start")
+        default: return language.text("新建抢机", "Create")
+        }
+    }
 
-
-    // MARK: - List
+    private func filterBar(width: CGFloat) -> some View {
+        AdaptiveListToolbar(compactBelow: 1050, availableWidth: width, filters: {
+            SearchField(text: $query, placeholder: language.text("搜索抢机任务…", "Search boot tasks…"), maxWidth: 200)
+            Picker(language.text("任务类型", "Task type"), selection: $taskType) {
+                Text(language.text("全部类型", "All types")).tag("ALL")
+                ForEach(["CREATE", "RESIZE", "START"], id: \.self) { Text(typeLabel($0)).tag($0) }
+            }.labelsHidden().pickerStyle(SegmentedPickerStyle()).fixedSize()
+            Picker(language.text("状态", "Status"), selection: $status) {
+                Text(language.text("全部状态", "All states")).tag("ALL")
+                Text(language.text("有任务", "Active")).tag("ACTIVE")
+                Text(language.text("空闲", "Idle")).tag("IDLE")
+            }.labelsHidden().pickerStyle(SegmentedPickerStyle()).fixedSize()
+            Picker(language.text("架构", "Architecture"), selection: $architecture) {
+                Text(language.text("全部架构", "All shapes")).tag("ALL")
+                Text("ARM").tag("ARM")
+                Text("AMD").tag("AMD")
+            }.labelsHidden().pickerStyle(SegmentedPickerStyle()).fixedSize()
+        }, actions: { toolbar })
+    }
 
     @ViewBuilder
     private var listBody: some View {
@@ -199,7 +185,7 @@ struct BootView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(tableCardBackground)
-        } else if model.rows.isEmpty {
+        } else if visibleRows.isEmpty {
             EmptyStateView(
                 icon: "play.circle",
                 title: "暂无开机任务",
@@ -213,29 +199,16 @@ struct BootView: View {
             .background(tableCardBackground)
         } else {
             GeometryReader { geo in
-                let totalW = max(geo.size.width, fixedColsWidth)
-                let flex = max(0, totalW - fixedColsWidth + minFlex)
-                let wTenantFlex = wTenant + flex * 0.4
-                let wRemarkFlex = wRemark + flex * 0.3
-                let wRegionFlex = wRegion + flex * 0.3
+                let totalW = max(geo.size.width, tableWidth)
+                let flex = totalW - tableWidth
+                let account = accountWidth + flex * 0.48
+                let type = typeWidth + flex * 0.52
                 let table = VStack(spacing: 0) {
-                    headerRow(
-                        wTenant: wTenantFlex,
-                        wRemark: wRemarkFlex,
-                        wRegion: wRegionFlex,
-                        width: totalW
-                    )
+                    headerRow(account: account, type: type, width: totalW)
                     ScrollView {
                         LazyVStack(spacing: 0) {
-                            ForEach(Array(model.rows.enumerated()), id: \.element.id) { idx, item in
-                                dataRow(
-                                    index: idx,
-                                    item: item,
-                                    wTenant: wTenantFlex,
-                                    wRemark: wRemarkFlex,
-                                    wRegion: wRegionFlex,
-                                    width: totalW
-                                )
+                            ForEach(Array(visibleRows.enumerated()), id: \.element.id) { idx, item in
+                                dataRow(index: idx, item: item, account: account, type: type, width: totalW)
                             }
                         }
                     }
@@ -254,41 +227,23 @@ struct BootView: View {
         AppTheme.cardBg(dark)
     }
 
-    private func headerRow(
-        wTenant: CGFloat,
-        wRemark: CGFloat,
-        wRegion: CGFloat,
-        width: CGFloat
-    ) -> some View {
+    private func headerRow(account: CGFloat, type: CGFloat, width: CGFloat) -> some View {
         HStack(spacing: 0) {
-            Group {
-                colHeader("#", wIndex)
-                colHeader("租户", wTenant)
-                colHeader("备注", wRemark)
-                colHeader("区域", wRegion)
-                colHeader("架构", wArch)
-            }
-            Group {
-                colHeader("状态", wStatus)
-                colHeader("任务数", wNum)
-                colHeader("执行中", wNum)
-                colHeader("总次数", wNum)
-                colHeader("昨日", wNum)
-            }
-            Group {
-                colHeader("今日", wNum)
-                colHeader("失败", wNum)
-                colHeader("成功", wNum)
-                colHeader("创建时间", wTime)
-                Color.clear.frame(width: wAction, height: 1)
-            }
+            colHeader(language.text("账号", "Account"), account)
+            colHeader(language.text("任务类型 / 目标", "Task / target"), type)
+            colHeader(language.text("状态", "Status"), statusWidth)
+            colHeader(language.text("配置", "Configs"), configWidth)
+            colHeader(language.text("尝试（昨 / 今）", "Attempts"), attemptsWidth)
+            colHeader(language.text("成功 / 失败", "Results"), resultWidth)
+            colHeader(language.text("创建时间", "Created"), dateWidth)
+            Color.clear.frame(width: actionWidth, height: 1)
         }
         .padding(.horizontal, hPad)
         .padding(.vertical, 10)
         .frame(width: width, alignment: .leading)
         .background(AppTheme.inputBg(dark))
-        .modifier(NativeFixedTableActions(width: wAction, trailingPadding: hPad, background: AppTheme.inputBg(dark)) {
-            colHeader("操作", wAction, align: .center)
+        .modifier(NativeFixedTableActions(width: actionWidth, trailingPadding: hPad, background: AppTheme.inputBg(dark)) {
+            colHeader("操作", actionWidth, align: .center)
         })
         .overlay(
             Rectangle().frame(height: 1).foregroundColor(AppTheme.border(dark).opacity(0.5)),
@@ -296,41 +251,39 @@ struct BootView: View {
         )
     }
 
-    private func dataRow(
-        index: Int,
-        item: BootTaskItem,
-        wTenant: CGFloat,
-        wRemark: CGFloat,
-        wRegion: CGFloat,
-        width: CGFloat
-    ) -> some View {
+    private func dataRow(index: Int, item: BootTaskItem, account: CGFloat, type: CGFloat, width: CGFloat) -> some View {
         let hovered = hoveredRowId == item.id
         return HStack(spacing: 0) {
-            Group {
-                cellText("\(model.pageState.page * model.pageState.size + index + 1)", wIndex, muted: true)
-                tenantCell(item, width: wTenant)
-                cellText(item.remarkText, wRemark)
-                cellText(item.regionName.isEmpty ? "—" : item.regionName, wRegion)
-                archChip(item.archText)
-                    .frame(width: wArch, alignment: .leading)
-                    .clipped()
-            }
-            Group {
-                StatusBadge(text: item.taskStatusText, tone: item.taskStatusTone)
-                    .frame(width: wStatus, alignment: .leading)
-                    .clipped()
-                numCell(item.recordCount, wNum)
-                numCell(item.executingCount, wNum, accent: item.executingCount > 0 ? Color(hex: "f0881a") : nil)
-                numCell(item.totalCount, wNum)
-                cellText(formatNum(Int64(item.yesterdayAttemptCount)), wNum, muted: true)
-            }
-            Group {
-                cellText(formatNum(Int64(item.currentAttemptCount)), wNum)
-                cellText(formatNum(Int64(item.failCount)), wNum)
-                successCell(item.successCount, wNum)
-                cellText(item.createText, wTime, muted: true)
-                Color.clear.frame(width: wAction, height: 26)
-            }
+            VStack(alignment: .leading, spacing: 3) {
+                tenantCell(item, width: account)
+                Text(item.regionName).foregroundColor(AppTheme.textSecondary(dark))
+            }.font(.caption).lineLimit(1).frame(width: account, alignment: .leading)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 5) {
+                    Text(typeLabel(item.taskType)).font(.system(size: 12, weight: .medium))
+                    archChip(item.archText)
+                }
+                if !item.targetInstanceDetailId.isEmpty {
+                    Button(item.targetInstanceName.isEmpty ? language.text("目标实例", "Target instance") : item.targetInstanceName) {
+                        NavigationState.shared.openInstanceDetail(tenantID: String(item.tenantId), instanceID: item.targetInstanceDetailId)
+                    }.buttonStyle(PlainButtonStyle()).foregroundColor(AppTheme.brand(dark))
+                } else {
+                    Text(item.targetInstanceName.isEmpty ? item.defName : item.targetInstanceName).foregroundColor(AppTheme.textSecondary(dark))
+                }
+            }.font(.caption).lineLimit(1).frame(width: type, alignment: .leading)
+            StatusBadge(text: item.taskStatusText, tone: item.taskStatusTone).frame(width: statusWidth, alignment: .leading)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(item.executingCount) / \(item.recordCount)")
+                Text(language.text("总计 ", "Total ") + String(item.totalCount)).font(.caption).foregroundColor(AppTheme.textSecondary(dark))
+            }.frame(width: configWidth, alignment: .leading)
+            cellText("\(item.yesterdayAttemptCount) / \(item.currentAttemptCount)", attemptsWidth)
+            HStack(spacing: 3) {
+                Text(String(item.successCount)).foregroundColor(AppTheme.success)
+                Text("/")
+                Text(String(item.failCount)).foregroundColor(item.failCount > 0 ? AppTheme.danger : AppTheme.textSecondary(dark))
+            }.frame(width: resultWidth, alignment: .leading)
+            cellText(item.createText, dateWidth, muted: true)
+            Color.clear.frame(width: actionWidth, height: 26)
         }
         .padding(.horizontal, hPad)
         .padding(.vertical, 10)
@@ -349,9 +302,9 @@ struct BootView: View {
         .onTapGesture(count: 2) {
             model.openDetail(item)
         }
-        .modifier(NativeFixedTableActions(width: wAction, trailingPadding: hPad,
+        .modifier(NativeFixedTableActions(width: actionWidth, trailingPadding: hPad,
                                          background: hovered ? AppTheme.mix(AppTheme.sidebarActive, fraction: dark ? 0.12 : 0.08, with: AppTheme.cardBg(dark)) : index % 2 == 1 ? AppTheme.hover(dark) : AppTheme.cardBg(dark)) {
-            actionBar(item).frame(width: wAction, alignment: .center)
+            actionBar(item).frame(width: actionWidth, alignment: .center)
         })
     }
 
@@ -390,26 +343,6 @@ struct BootView: View {
             .help(text)
     }
 
-    private func numCell(_ n: Int64, _ width: CGFloat, accent: Color? = nil) -> some View {
-        Text(formatNum(n))
-            .font(.system(size: 14, weight: accent != nil ? .semibold : .regular, design: .monospaced))
-            .foregroundColor(
-                accent ?? (AppTheme.textPrimary(dark))
-            )
-            .lineLimit(1)
-            .frame(width: width, alignment: .leading)
-            .clipped()
-    }
-
-    private func successCell(_ n: Int, _ width: CGFloat) -> some View {
-        Text(formatNum(Int64(n)))
-            .font(.system(size: 14, weight: n > 0 ? .semibold : .regular, design: .monospaced))
-            .foregroundColor(n > 0 ? Color(hex: "3fb950") : (AppTheme.textPrimary(dark)))
-            .lineLimit(1)
-            .frame(width: width, alignment: .leading)
-            .clipped()
-    }
-
     private func tenantCell(_ item: BootTaskItem, width: CGFloat) -> some View {
         Button(action: {
             withAnimation(.easeInOut(duration: 0.15)) { model.namesHidden.toggle() }
@@ -445,21 +378,17 @@ struct BootView: View {
             )
     }
 
-    private func formatNum(_ n: Int64) -> String {
-        if n >= 10_000 {
-            let f = NumberFormatter()
-            f.numberStyle = .decimal
-            return f.string(from: NSNumber(value: n)) ?? "\(n)"
-        }
-        return "\(n)"
-    }
-
     // MARK: - Row actions
 
     private func actionBar(_ item: BootTaskItem) -> some View {
-        BootActionMoreButton(dark: dark, item: item, model: model)
-            .environmentObject(appearance)
-            .frame(width: 30, height: 30)
+        HStack(spacing: 4) {
+            Button(language.text("详情", "Details")) { model.openDetail(item) }
+            Button(item.openBootFlag ? language.text("停止", "Stop") : language.text("启动", "Start")) {
+                if item.openBootFlag { model.confirmStop(item) } else { model.confirmStart(item) }
+            }
+            BootActionMoreButton(dark: dark, item: item, model: model)
+                .environmentObject(appearance).frame(width: 28, height: 28)
+        }.controlSize(.small)
     }
 }
 
@@ -492,7 +421,7 @@ enum BootActionPanel {
                 isDanger: danger, action: run(body)
             )
         }
-        return [
+        var items = [
             make("clone", "克隆开机", "doc.on.doc") { model.confirmClone(item) },
             make("start", "启动", "play.fill") { model.confirmStart(item) },
             make("stop", "停止", "stop.fill") { model.confirmStop(item) },
@@ -502,6 +431,8 @@ enum BootActionPanel {
             make("manual", "手动抢机", "hand.raised") { model.confirmManual(item) },
             make("del", "删除", "trash", danger: true) { model.confirmDelete(item) }
         ]
+        if item.taskType != "CREATE" { items.removeAll { $0.id == "add" || $0.id == "clone" } }
+        return items
     }
 }
 

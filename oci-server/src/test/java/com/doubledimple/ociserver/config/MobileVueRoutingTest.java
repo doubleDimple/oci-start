@@ -6,6 +6,7 @@ import cn.dev33.satoken.dao.SaTokenDao;
 import cn.dev33.satoken.dao.SaTokenDaoDefaultImpl;
 import cn.dev33.satoken.spring.SaTokenContextForSpring;
 import cn.dev33.satoken.stp.StpUtil;
+import com.doubledimple.ociserver.controller.HomeController;
 import com.doubledimple.ociserver.controller.MobileController;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -13,9 +14,13 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.http.HttpMethod;
 import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.util.AntPathMatcher;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.context.request.RequestContextHolder;
@@ -23,7 +28,9 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.handler.MappedInterceptor;
 
+import javax.servlet.http.Cookie;
 import java.net.URL;
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
 
@@ -170,6 +177,72 @@ class MobileVueRoutingTest {
         assertEquals("/index.html", response.getForwardedUrl());
         assertNull(response.getRedirectedUrl());
         assertNull(chain.getRequest());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"GET,/login,/index", "HEAD,/login/,/index", "GET,/m/login,/m/tenants",
+            "HEAD,/m/login/,/m/tenants"})
+    void validCookieSkipsTheLoginForm(String method, String path, String homePath) throws Exception {
+        MockHttpServletRequest request = request(method, path);
+        request.setContextPath("/panel");
+        request.setCookies(new Cookie(SaManager.getConfig().getTokenName(), loginToken()));
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        filter.doFilter(request, response, new MockFilterChain());
+
+        assertEquals("/panel" + homePath, response.getRedirectedUrl());
+        assertEquals("no-store", response.getHeader("Cache-Control"));
+        assertNull(response.getForwardedUrl());
+        assertNull(RequestContextHolder.getRequestAttributes());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"/login,error", "/m/login,tenant"})
+    void explicitLoginFlowsStillRenderWithAValidCookie(String path, String parameter) throws Exception {
+        MockHttpServletRequest request = request("GET", path);
+        request.addParameter(parameter, "example");
+        request.setCookies(new Cookie(SaManager.getConfig().getTokenName(), loginToken()));
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        filter.doFilter(request, response, new MockFilterChain());
+
+        assertEquals("/index.html", response.getForwardedUrl());
+        assertNull(response.getRedirectedUrl());
+    }
+
+    @Test
+    void inactiveAndUnknownTokensStillSeeTheLoginForm() throws Exception {
+        SaManager.getConfig().setActiveTimeout(7200);
+        String inactive = loginToken();
+        testDao.update(StpUtil.getStpLogic().splicingKeyLastActiveTime(inactive),
+                Long.toString(System.currentTimeMillis() - Duration.ofHours(3).toMillis()));
+        for (String token : Arrays.asList(inactive, "unknown-token")) {
+            MockHttpServletRequest request = request("GET", "/login");
+            request.setCookies(new Cookie(SaManager.getConfig().getTokenName(), token));
+            MockHttpServletResponse response = new MockHttpServletResponse();
+
+            filter.doFilter(request, response, new MockFilterChain());
+
+            assertEquals("/index.html", response.getForwardedUrl());
+            assertNull(response.getRedirectedUrl());
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"GET,false,Desktop,/login", "HEAD,false,Desktop,/login",
+            "GET,true,Desktop,/index", "HEAD,true,iPhone,/m/tenants"})
+    void rootRedirectsAccordingToTheCurrentSession(String method, boolean loggedIn, String userAgent,
+                                                   String destination) throws Exception {
+        MockHttpServletRequestBuilder request = MockMvcRequestBuilders.request(HttpMethod.valueOf(method), "/panel/")
+                .contextPath("/panel").header("User-Agent", userAgent);
+        if (loggedIn) request.cookie(new Cookie(SaManager.getConfig().getTokenName(), loginToken()));
+
+        MockHttpServletResponse response = MockMvcBuilders.standaloneSetup(new HomeController())
+                .addInterceptors(authenticationInterceptor()).build()
+                .perform(request).andReturn().getResponse();
+
+        assertEquals("/panel" + destination, response.getRedirectedUrl());
+        assertEquals("no-store", response.getHeader("Cache-Control"));
     }
 
     @ParameterizedTest

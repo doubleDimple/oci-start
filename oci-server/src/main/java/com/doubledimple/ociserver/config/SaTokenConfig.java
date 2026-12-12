@@ -59,6 +59,7 @@ public class SaTokenConfig implements WebMvcConfigurer {
                     StpUtil.checkLogin();
                     return true;
                 } catch (NotLoginException e) {
+                    response.setHeader("Cache-Control", "no-store");
                     String xRequestedWith = request.getHeader("X-Requested-With");
                     String accept = request.getHeader("Accept");
                     boolean isAjax = "XMLHttpRequest".equals(xRequestedWith)
@@ -68,7 +69,7 @@ public class SaTokenConfig implements WebMvcConfigurer {
                         response.setContentType("application/json;charset=utf-8");
                         response.getWriter().write("{\"code\":401,\"message\":\"未登录或登录已过期\"}");
                     } else {
-                        response.sendRedirect("/login");
+                        response.sendRedirect(request.getContextPath() + "/login");
                     }
                     return false;
                 }
@@ -82,6 +83,7 @@ public class SaTokenConfig implements WebMvcConfigurer {
                         "/api/auth/bootstrap",
                         "/api/auth/verify-tenancy",
                         "/api/auth/reset-tenancy",
+                        "/api/auth/verify-security-question",
                         "/api/vault/status",
                         // [TEMP_RESET_PWD] 应急本机重置密码接口（默认注释关闭，详见 tasks/local-password-reset-guide.md）
                         // "/api/temp/local-reset-password",

@@ -180,6 +180,9 @@ final class TenantsViewModel: ObservableObject {
     @Published var mysqlRevealedPasswordIds: Set<String> = []
 
     // Boot create (full page)
+    @Published var showGcpBoot = false
+    @Published var showGcpImport = false
+    @Published var gcpInstancesTenantID: String?
     @Published var bootPageParent: TenantItem?
     @Published var bootArchitecture = "ARM"
     @Published var bootOcpu = "1"
@@ -267,6 +270,7 @@ final class TenantsViewModel: ObservableObject {
             pageState.page = resp.currentPage
             if resp.size > 0 { pageState.size = resp.size }
             pageState.apply(totalElements: resp.totalElements, totalPages: resp.totalPages)
+            if cloud == 1 && kw.isEmpty { NavigationState.shared.fleetAccountCount = resp.totalElements }
         } catch {
             errorText = error.localizedDescription
             rows = []
@@ -290,7 +294,7 @@ final class TenantsViewModel: ObservableObject {
 
     // MARK: - Row actions
 
-    func confirmDelete(_ item: TenantItem) {
+    func confirmDelete(_ item: TenantItem, onDeleted: (() -> Void)? = nil) {
         guard AppAlert.confirm(
             title: "删除租户",
             message: "确定删除「\(item.displayName)」及其关联数据？此操作不可恢复。",
@@ -302,6 +306,7 @@ final class TenantsViewModel: ObservableObject {
                 do {
                     try await service.delete(tenantId: item.id)
                     await reload()
+                    onDeleted?()
                 } catch {
                     ToastCenter.shared.error(error.localizedDescription)
                 }
@@ -469,6 +474,10 @@ final class TenantsViewModel: ObservableObject {
     // MARK: - Add tenant
 
     func openAdd() {
+        if session.cloudProvider == 2 {
+            showGcpImport = true
+            return
+        }
         resetAdd()
         activeSheet = .add
     }
@@ -1456,6 +1465,10 @@ final class TenantsViewModel: ObservableObject {
     // MARK: - Native subpages (no WebEmbed)
 
     func openBoot(_ item: TenantItem) {
+        if item.cloudType == 2 {
+            showGcpBoot = true
+            return
+        }
         bootArchitecture = "ARM"
         bootOcpu = "1"; bootMemory = "6"; bootDisk = "50"
         bootLoopTime = "60"; bootCount = "1"; bootDayGap = ""
@@ -1739,6 +1752,10 @@ final class TenantsViewModel: ObservableObject {
 
     /// 详情页 → 实例列表（Web `/oci/list?tenantId=`）
     func openInstancesList(_ item: TenantItem) {
+        if item.cloudType == 2 {
+            gcpInstancesTenantID = String(item.id)
+            return
+        }
         let parentId = detailParent.map { "\($0.id)" } ?? "\(item.id)"
         let regionId = "\(item.id)"
         NavigationState.shared.openInstances(parentId: parentId, regionId: regionId)

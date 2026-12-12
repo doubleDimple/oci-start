@@ -3,12 +3,12 @@ import {
   SecuritySettingsApiError, deleteSecurityMfa, loadSecurityMfaEnrollment, loadSecuritySettings,
   lookupSecurityGithub, regenerateSecurityMfa, securitySettingsError, updateGithubSecurity,
   updateGoogleSecurity, updateMfaSecurity, updateSecurityAccount,
-  updateSecurityLoginTenancy, updateSecurityLogo, updateSecurityNickname, updateTurnstileSecurity, verifySecurityMfa,
+  updateSecurityLoginPolicy, updateSecurityLoginTenancy, updateSecurityLogo, updateSecurityNickname, updateTurnstileSecurity, verifySecurityMfa,
   type AccountSecurityInput, type GithubIdentity, type GithubSecurityInput, type GoogleSecurityInput,
-  type MfaEnrollment, type MfaSecurityInput, type SecuritySettings, type TurnstileSecurityInput,
+  type LoginSecurityInput, type MfaEnrollment, type MfaSecurityInput, type SecuritySettings, type TurnstileSecurityInput,
 } from '@/api/securitySettings'
 
-export type SecurityMutationKind = 'account' | 'nickname' | 'logo' | 'tenancy' | 'github' | 'google' | 'mfa'
+export type SecurityMutationKind = 'account' | 'nickname' | 'logo' | 'tenancy' | 'loginSecurity' | 'github' | 'google' | 'mfa'
   | 'regenerateMfa' | 'deleteMfa' | 'turnstile'
 export interface SecurityMutationResult { kind: SecurityMutationKind; nickname?: string; logoName?: string; loginTenancyName?: string; needRelogin?: boolean }
 export interface SecurityMutation {
@@ -52,7 +52,7 @@ export function useSecuritySettings() {
   function ownSecrets(snapshot: object): () => void {
     const release = () => {
       const fields = snapshot as Record<string, unknown>
-      for (const key of ['currentPassword', 'newPassword', 'clientSecret', 'secretKey']) {
+      for (const key of ['currentPassword', 'newPassword', 'clientSecret', 'secretKey', 'securityAnswer']) {
         if (Object.prototype.hasOwnProperty.call(fields, key)) fields[key] = ''
       }
       sensitiveSnapshots.delete(release)
@@ -210,6 +210,27 @@ export function useSecuritySettings() {
       return { kind: 'tenancy', loginTenancyName: result.loginTenancyName }
     }, current => current.loginTenancyName === expected)
   }
+  async function saveLoginSecurity(input: LoginSecurityInput): Promise<void> {
+    const snapshot = { ...input }
+    const release = ownSecrets(snapshot)
+    const hasExisting = !!settings.value?.loginSecurity.hasSecurityAnswer
+    const expectedQuestion = snapshot.securityQuestion.trim()
+    const expectedHasAnswer = !!expectedQuestion && (!!snapshot.securityAnswer.trim() || (snapshot.keepAnswer && hasExisting))
+    try {
+      await perform('loginSecurity', async () => {
+        try {
+          await updateSecurityLoginPolicy(snapshot, hasExisting)
+          return { kind: 'loginSecurity' }
+        } finally { release() }
+      }, current => current.loginSecurity.tenancyMaxFailures === Number(snapshot.tenancyMaxFailures)
+        && current.loginSecurity.credentialMaxFailures === Number(snapshot.credentialMaxFailures)
+        && current.loginSecurity.securityQuestionMaxFailures === Number(snapshot.securityQuestionMaxFailures)
+        && current.loginSecurity.globalLockEnabled === snapshot.globalLockEnabled
+        && current.loginSecurity.globalLockMaxFailures === Number(snapshot.globalLockMaxFailures)
+        && current.loginSecurity.securityQuestion === expectedQuestion
+        && current.loginSecurity.hasSecurityAnswer === expectedHasAnswer)
+    } finally { release() }
+  }
   async function saveGithub(input: GithubSecurityInput): Promise<void> {
     const snapshot = { ...input }
     const release = ownSecrets(snapshot)
@@ -274,7 +295,7 @@ export function useSecuritySettings() {
   })
   return { settings, loading, loaded, problem, lastUpdated, refresh, mutation, contextLocked, canMutate,
     requiresReview, reviewReady, acknowledgeReview, clearMutation, needRelogin,
-    saveAccount, saveNickname, saveLogo, saveLoginTenancy, saveGithub, saveGoogle, saveMfa, regenerateMfa, deleteMfa, saveTurnstile,
+    saveAccount, saveNickname, saveLogo, saveLoginTenancy, saveLoginSecurity, saveGithub, saveGoogle, saveMfa, regenerateMfa, deleteMfa, saveTurnstile,
     githubLookup, lookupGithub, cancelGithubLookup, mfaEnrollment, mfaLoading, mfaProblem,
     loadMfaEnrollment, clearMfaEnrollment, verification, verifyMfa, clearVerification }
 }

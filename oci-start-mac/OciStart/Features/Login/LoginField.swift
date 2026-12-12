@@ -8,7 +8,7 @@ struct LoginField: View {
     @Environment(\.isEnabled) private var environmentEnabled
     /// Shared with trailing action buttons so rows stay equal height.
     static let boxHeight: CGFloat = 42
-    static let boxRadius: CGFloat = 8
+    static let boxRadius: CGFloat = 4
 
     let title: String
     let placeholder: String
@@ -363,14 +363,14 @@ struct LoginPillButton: View {
             }
             .frame(maxWidth: .infinity)
             .frame(height: 44)
-            .foregroundColor(secondary ? LoginPalette.text(dark) : Color.white)
+            .foregroundColor(secondary ? LoginPalette.text(dark) : LoginPalette.onSolid(dark))
             .background(
-                (secondary ? LoginPalette.oauthBg(dark) : LoginPalette.primary(dark))
+                (secondary ? LoginPalette.oauthBg(dark) : LoginPalette.solid(dark))
                     .opacity(hovering ? 0.92 : 1)
             )
-            .cornerRadius(8)
+            .cornerRadius(LoginField.boxRadius)
             .overlay(
-                RoundedRectangle(cornerRadius: 8)
+                RoundedRectangle(cornerRadius: LoginField.boxRadius)
                     .stroke(secondary ? LoginPalette.oauthBorder(dark) : Color.clear, lineWidth: 1)
             )
         }

@@ -65,6 +65,10 @@ enum BootLogConnectionState: Equatable {
 struct BootTaskItem: Identifiable, Equatable {
     var id: Int64 = 0
     var bootId: String = ""
+    var taskType = "CREATE"
+    var targetInstanceName = ""
+    var targetInstanceId = ""
+    var targetInstanceDetailId = ""
     var tenantId: Int64 = 0
     var tenancyName: String = ""
     var defName: String = ""
@@ -260,6 +264,11 @@ enum BootJSON {
         var t = BootTaskItem()
         t.id = int64(d["id"])
         t.bootId = string(d["bootId"])
+        t.taskType = string(d["taskType"]).uppercased()
+        if t.taskType.isEmpty { t.taskType = "CREATE" }
+        t.targetInstanceName = string(d["targetInstanceName"])
+        t.targetInstanceId = string(d["targetInstanceId"])
+        t.targetInstanceDetailId = string(d["targetInstanceDetailIdStr"] ?? d["targetInstanceDetailId"])
         t.tenantId = int64(d["tenantId"])
         t.tenancyName = string(d["tenancyName"])
         t.defName = string(d["defName"])

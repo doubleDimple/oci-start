@@ -1,5 +1,8 @@
 package com.doubledimple.ociserver.config;
 
+import cn.dev33.satoken.SaManager;
+import cn.dev33.satoken.context.SaTokenContext;
+import cn.dev33.satoken.spring.SaTokenContextForSpring;
 import com.doubledimple.dao.entity.LoginUser;
 import com.doubledimple.ocicommon.utils.IpUtils;
 import com.doubledimple.ocicommon.utils.RsaUtils;
@@ -22,6 +25,9 @@ import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.web.context.request.RequestAttributes;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 import org.springframework.web.client.RestTemplate;
 
 import javax.crypto.Cipher;
@@ -80,9 +86,10 @@ class VueAuthenticationTest {
         when(settings.getMfaConfig().isEnabled()).thenReturn(true);
         when(verification.isMessageEnabled()).thenReturn(true);
         MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/auth/bootstrap");
-        ResponseEntity<Map<String, Object>> first = controller.bootstrap(request);
+        ResponseEntity<Map<String, Object>> first = bootstrap(request);
         assertEquals(200, first.getStatusCodeValue());
         assertEquals("no-store", first.getHeaders().getCacheControl());
+        assertEquals(false, first.getBody().get("authenticated"));
         assertEquals(true, first.getBody().get("allowRegister"));
         assertEquals(true, first.getBody().get("messageEnabled"));
         assertEquals(true, first.getBody().get("mfaEnabled"));
@@ -90,7 +97,7 @@ class VueAuthenticationTest {
         String publicKey = (String) first.getBody().get("publicKey");
         String privateKey = (String) request.getSession().getAttribute(RSA_PRIVATE_KEY);
         assertEquals(publicKey, request.getSession().getAttribute(RSA_PUBLIC_KEY));
-        assertEquals(publicKey, controller.bootstrap(request).getBody().get("publicKey"));
+        assertEquals(publicKey, bootstrap(request).getBody().get("publicKey"));
         String payload = json.writeValueAsString(first.getBody());
         assertFalse(payload.contains(privateKey));
         assertFalse(payload.contains("private-turnstile-secret"));
@@ -103,7 +110,7 @@ class VueAuthenticationTest {
         when(users.existsAnyUser()).thenReturn(true);
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.getSession().setAttribute(RSA_PUBLIC_KEY, "orphaned-public-key");
-        Map<String, Object> body = controller.bootstrap(request).getBody();
+        Map<String, Object> body = bootstrap(request).getBody();
         assertEquals(false, body.get("allowRegister"));
         assertNotEquals("orphaned-public-key", body.get("publicKey"));
         assertNotNull(request.getSession().getAttribute(RSA_PRIVATE_KEY));
@@ -113,7 +120,7 @@ class VueAuthenticationTest {
     @Test
     void bootstrapFailureIsNotCachedAndContainsNoInternalError() {
         when(settings.getSiteLogoName()).thenThrow(new IllegalStateException("internal credentials"));
-        ResponseEntity<Map<String, Object>> response = controller.bootstrap(new MockHttpServletRequest());
+        ResponseEntity<Map<String, Object>> response = bootstrap(new MockHttpServletRequest());
         assertEquals(503, response.getStatusCodeValue());
         assertEquals("no-store", response.getHeaders().getCacheControl());
         assertFalse(response.getBody().containsKey("publicKey"));
@@ -144,10 +151,10 @@ class VueAuthenticationTest {
 
     @Test
     void rsaFilterDecryptsPasswordFromBootstrapSession() throws Exception {
-        MockHttpServletRequest bootstrap = new MockHttpServletRequest();
-        String publicKey = (String) controller.bootstrap(bootstrap).getBody().get("publicKey");
+        MockHttpServletRequest bootstrapRequest = new MockHttpServletRequest();
+        String publicKey = (String) bootstrap(bootstrapRequest).getBody().get("publicKey");
         MockHttpServletRequest request = loginRequest();
-        request.setSession((MockHttpSession) bootstrap.getSession());
+        request.setSession((MockHttpSession) bootstrapRequest.getSession());
         request.setParameter("password", encrypt("encrypted-password", publicKey));
         MockFilterChain chain = new MockFilterChain();
         new RsaDecryptionFilter(settings, mock(RestTemplate.class))
@@ -187,6 +194,19 @@ class VueAuthenticationTest {
         request.addParameter("username", "test-user");
         request.addParameter("password", "test-password");
         return request;
+    }
+
+    private ResponseEntity<Map<String, Object>> bootstrap(MockHttpServletRequest request) {
+        SaTokenContext previousContext = SaManager.getSaTokenContext();
+        RequestAttributes previousRequest = RequestContextHolder.getRequestAttributes();
+        try {
+            SaManager.setSaTokenContext(new SaTokenContextForSpring());
+            RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+            return controller.bootstrap(request);
+        } finally {
+            RequestContextHolder.setRequestAttributes(previousRequest);
+            SaManager.setSaTokenContext(previousContext);
+        }
     }
 
     private String encrypt(String password, String publicKey) throws Exception {

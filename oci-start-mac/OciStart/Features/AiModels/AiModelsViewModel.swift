@@ -8,6 +8,8 @@ final class AiModelsViewModel: ObservableObject {
     @Published private(set) var models: [AiAvailableModel] = []
     @Published private(set) var configs: [AiConfigItem] = []
     @Published private(set) var linkTenantFilter = false
+    @Published private(set) var supportedRegions: [TenantRegionOption] = []
+    @Published private(set) var unsupportedTenant = false
     @Published private(set) var isLoadingTenants = false
     @Published private(set) var isLoadingModels = false
     @Published private(set) var isLoadingConfigs = false
@@ -24,6 +26,11 @@ final class AiModelsViewModel: ObservableObject {
     @Published private(set) var operationContext = ""
     @Published var modelPage: PageState
     @Published var configPage: PageState
+
+    @Published var modelSearch = "" { didSet { modelPage.goFirst(); updatePages() } }
+    @Published var configSearch = "" { didSet { configPage.goFirst(); updatePages() } }
+    @Published var providerFilter = "" { didSet { modelPage.goFirst(); updatePages() } }
+    @Published var statusFilter = "" { didSet { configPage.goFirst(); updatePages() } }
 
     let telegram: Bool
     private let session: AppSession
@@ -53,8 +60,23 @@ final class AiModelsViewModel: ObservableObject {
     var visibleConfigs: [AiConfigItem] {
         linkTenantFilter && !selectedTenantId.isEmpty ? configs.filter { $0.tenantId == selectedTenantId } : configs
     }
-    var pagedModels: [AiAvailableModel] { Array(models.dropFirst(modelPage.page * modelPage.size).prefix(modelPage.size)) }
-    var pagedConfigs: [AiConfigItem] { Array(visibleConfigs.dropFirst(configPage.page * configPage.size).prefix(configPage.size)) }
+    var providers: [String] { Set(models.map(\.provider).filter { !$0.isEmpty }).sorted() }
+    var filteredModels: [AiAvailableModel] {
+        let query = modelSearch.trimmingCharacters(in: .whitespacesAndNewlines)
+        return models.filter { row in
+            (providerFilter.isEmpty || row.provider == providerFilter) &&
+            (query.isEmpty || [row.name, row.modelName, row.id, row.provider, row.description].joined(separator: " ").localizedCaseInsensitiveContains(query))
+        }
+    }
+    var filteredConfigs: [AiConfigItem] {
+        let query = configSearch.trimmingCharacters(in: .whitespacesAndNewlines)
+        return visibleConfigs.filter { row in
+            (statusFilter.isEmpty || row.enabled == (statusFilter == "enabled")) &&
+            (query.isEmpty || [row.modelName, row.modelId, row.provider, configTenant(row)].joined(separator: " ").localizedCaseInsensitiveContains(query))
+        }
+    }
+    var pagedModels: [AiAvailableModel] { Array(filteredModels.dropFirst(modelPage.page * modelPage.size).prefix(modelPage.size)) }
+    var pagedConfigs: [AiConfigItem] { Array(filteredConfigs.dropFirst(configPage.page * configPage.size).prefix(configPage.size)) }
     var refreshing: Bool { isLoadingTenants || isLoadingModels || isLoadingConfigs }
     var selectionLocked: Bool { isBusy || (telegram && requiresReview) }
     var canWrite: Bool { active && !isBusy && !requiresReview && !isLoadingTenants && configsLoaded && !isLoadingConfigs && configsError == nil }
@@ -76,6 +98,10 @@ final class AiModelsViewModel: ObservableObject {
 
     func start() {
         guard !active else { return }
+        if !telegram, let scope = NavigationState.shared.workspaceScope {
+            resetTenant(scope.effectiveTenantId)
+            linkTenantFilter = true
+        }
         if telegram {
             tenants = []; models = []; configs = []; selectedTenantId = ""
             tenantsLoaded = false; modelsLoaded = false; configsLoaded = false
@@ -98,6 +124,11 @@ final class AiModelsViewModel: ObservableObject {
         }
         return true
     }
+    func selectSupportedRegion(_ region: TenantRegionOption) {
+        guard !selectionLocked, supportedRegions.contains(where: { $0.id == region.id }),
+              let scope = NavigationState.shared.workspaceScope else { return }
+        NavigationState.shared.openWorkspace(PendingTenantListFilter(parentTenantId: scope.parentTenantId, regionTenantId: region.id), destination: .ai)
+    }
     func setTenantFilter(_ enabled: Bool) {
         guard !isBusy else { return }
         linkTenantFilter = enabled; configPage.goFirst(); updatePages()
@@ -110,7 +141,7 @@ final class AiModelsViewModel: ObservableObject {
         if !value.isEmpty { refreshModels() }
     }
     private func resetTenant(_ value: String) {
-        selectedTenantId = value; modelGeneration += 1; isLoadingModels = false
+        providerFilter = ""; unsupportedTenant = false; supportedRegions = []; selectedTenantId = value; modelGeneration += 1; isLoadingModels = false
         models = []; modelsLoaded = false; modelsError = nil; modelPage.goFirst()
         if linkTenantFilter { configPage.goFirst() }
         updatePages()
@@ -119,10 +150,9 @@ final class AiModelsViewModel: ObservableObject {
         guard active, !isBusy else { return }
         Task { @MainActor in await loadTenants() }
         Task { @MainActor in _ = await loadConfigs() }
-        if !telegram && !selectedTenantId.isEmpty { refreshModels() }
     }
     func refreshModels() {
-        guard active, !selectionLocked, !selectedTenantId.isEmpty else { return }
+        guard active, !unsupportedTenant, !selectionLocked, !selectedTenantId.isEmpty else { return }
         Task { @MainActor in await loadModels() }
     }
     func refreshConfigs() {
@@ -135,9 +165,23 @@ final class AiModelsViewModel: ObservableObject {
         isLoadingTenants = true; tenantsError = nil
         do {
             let rows = try await service.listTenants()
+            let scope = telegram ? nil : NavigationState.shared.workspaceScope
+            let unsupported = scope?.effectiveTenantId == selectedTenantId && !selectedTenantId.isEmpty && !rows.contains { $0.id == selectedTenantId }
+            var regions: [TenantRegionOption] = []
+            if unsupported, let scope = scope {
+                let siblings = (try? await InstancesService(baseURL: session.serverURL).listRegions(parentId: scope.parentTenantId)) ?? []
+                let supported = Set(rows.map(\.id))
+                regions = siblings.filter { supported.contains($0.id) }
+            }
             guard active, generation == tenantGeneration else { return }
-            tenants = rows; tenantsLoaded = true
-            if !selectedTenantId.isEmpty && !rows.contains(where: { $0.id == selectedTenantId }) { resetTenant("") }
+            tenants = rows
+            tenantsLoaded = true
+            unsupportedTenant = unsupported
+            supportedRegions = regions
+            if !unsupported && !selectedTenantId.isEmpty {
+                if rows.contains(where: { $0.id == selectedTenantId }) { refreshModels() }
+                else { resetTenant("") }
+            }
         } catch {
             guard active, generation == tenantGeneration else { return }
             tenantsError = describe(error)
@@ -177,8 +221,8 @@ final class AiModelsViewModel: ObservableObject {
         }
     }
     private func updatePages() {
-        modelPage.apply(totalElements: Int64(models.count))
-        configPage.apply(totalElements: Int64(visibleConfigs.count))
+        modelPage.apply(totalElements: Int64(filteredModels.count))
+        configPage.apply(totalElements: Int64(filteredConfigs.count))
     }
     private func cancelReads() {
         tenantGeneration += 1; modelGeneration += 1; configGeneration += 1
@@ -267,7 +311,7 @@ final class AiModelsViewModel: ObservableObject {
                     notice = language.text("已更新 \(batch.updatedCount) 条配置，并重新读取确认。", "Updated \(batch.updatedCount) configurations and confirmed the refreshed state.")
                 } else { notice = language.text("配置已更新，并重新读取确认。", "Settings updated and confirmed by a fresh read.") }
             } else { notice = nil }
-            if let receipt = receipt, let index = visibleConfigs.firstIndex(where: { $0.id == receipt.id }) {
+            if let receipt = receipt, let index = filteredConfigs.firstIndex(where: { $0.id == receipt.id }) {
                 configPage.go(to: index / configPage.size)
             }
             isBusy = false

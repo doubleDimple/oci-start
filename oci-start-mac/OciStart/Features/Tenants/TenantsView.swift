@@ -5,6 +5,8 @@ import AppKit
 struct TenantsView: View {
     @EnvironmentObject private var session: AppSession
     @EnvironmentObject private var appearance: AppearanceController
+    @EnvironmentObject private var navigation: NavigationState
+    @State private var revealedNames: Set<Int64> = []
     @StateObject private var model = TenantsViewModel()
 
     private var dark: Bool { appearance.isDarkEffective }
@@ -62,27 +64,36 @@ struct TenantsView: View {
 
     var body: some View {
         Group {
-            if model.bootPageParent != nil {
-                TenantBootCreateView(model: model)
+            if model.showGcpBoot {
+                GcpBootView { model.showGcpBoot = false }
+            } else if let id = model.gcpInstancesTenantID {
+                GcpInstancesView(tenantID: id, back: { model.gcpInstancesTenantID = nil }).id(id)
+            } else if model.showGcpImport {
+                GcpImportView { saved in
+                    model.showGcpImport = false
+                    if saved { Task { await model.reload() } }
+                }
+            } else if model.bootPageParent != nil {
+                TenantBootCreateView(model: model).consolePageBack { model.closeBootCreate() }
             } else if model.userManageParent != nil {
-                TenantUserManageView(model: model)
+                TenantUserManageView(model: model).consolePageBack { model.closeUserManage() }
             } else if model.regionSubParent != nil {
-                TenantRegionSubView(model: model)
+                TenantRegionSubView(model: model).consolePageBack { model.closeRegionSub() }
             } else if model.detailParent != nil {
                 // Web 整页：/tenants/regionList → 租户详情
-                TenantDetailView(model: model)
+                TenantDetailView(model: model).consolePageBack { model.closeDetail() }
             } else if model.trafficParent != nil {
                 // Web 整页：/monitor/homePage → 实例流量监控
-                TenantTrafficView(model: model)
+                TenantTrafficView(model: model).consolePageBack { model.closeTrafficPage() }
             } else if model.auditParent != nil {
                 // 审计日志：从弹框改为整页（对齐用户管理/流量查询）
-                TenantAuditLogView(model: model)
+                TenantAuditLogView(model: model).consolePageBack { model.closeAudit() }
             } else if model.costParent != nil {
                 // Web 整页：/cost/costPage → 费用统计
-                TenantCostView(model: model)
+                TenantCostView(model: model).consolePageBack { model.closeCost() }
             } else if model.quotaParent != nil {
                 // 账号配额：从弹框改为整页（对齐审计日志/费用统计）
-                TenantQuotaView(model: model)
+                TenantQuotaView(model: model).consolePageBack { model.closeQuota() }
             } else {
                 listPage
             }
@@ -90,6 +101,7 @@ struct TenantsView: View {
         .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
         .onAppear { model.start() }
         .onReceive(NotificationCenter.default.publisher(for: .ociReloadCurrentPage)) { _ in
+            if model.showGcpBoot || model.showGcpImport || model.gcpInstancesTenantID != nil { return }
             if let p = model.userManageParent {
                 Task { await model.loadUsersAndGroups(p) }
             } else if let p = model.regionSubParent {
@@ -119,8 +131,7 @@ struct TenantsView: View {
     private var listPage: some View {
         GeometryReader { proxy in
             PageScaffold(
-                title: "租户管理",
-                subtitle: "OCI API 配置与账号列表",
+                title: session.cloudProvider == 2 ? "GCP 账户" : "租户管理",
                 systemImage: "person.2",
                 content: {
                     VStack(spacing: 0) {
@@ -145,18 +156,20 @@ struct TenantsView: View {
             }
             PageToolbarIcon(title: model.namesHidden ? "显示名称" : "隐藏名称",
                             systemImage: model.namesHidden ? "eye" : "eye.slash") { model.namesHidden.toggle() }
-            PageToolbarIcon(title: "刷新", systemImage: "arrow.clockwise", disabled: model.isLoading) {
+            AppButton(title: resourceText("刷新", "Refresh"), systemImage: "arrow.clockwise", kind: .secondary) {
                 Task { await model.reload() }
+            }.disabled(model.isLoading)
+            if session.cloudProvider == 1 {
+                Menu {
+                    Button("导出全部") { model.openExportAll() }
+                    Button("导入 JSON") { model.importJSON() }
+                    Button("账号检测") { model.startAccountCheck() }
+                } label: {
+                    Text(resourceText("批量工具", "Bulk tools")).font(.system(size: 13, weight: .semibold)).padding(.horizontal, 8).frame(height: 32)
+                }
+                .menuStyle(BorderlessButtonMenuStyle()).fixedSize().help("更多操作")
             }
-            Menu {
-                Button("导出全部") { model.openExportAll() }
-                Button("导入 JSON") { model.importJSON() }
-                Button("账号检测") { model.startAccountCheck() }
-            } label: {
-                Image(systemName: "ellipsis").font(.system(size: 16)).frame(width: 32, height: 36)
-            }
-            .menuStyle(BorderlessButtonMenuStyle()).fixedSize().help("更多操作")
-            AppButton(title: "API 导入", systemImage: "plus", kind: .primary) { model.openAdd() }
+            AppButton(title: resourceText("添加 API", "Add API"), systemImage: "plus", kind: .primary) { model.openAdd() }
         }
     }
 
@@ -167,7 +180,7 @@ struct TenantsView: View {
             filters: {
                 SearchField(
                     text: $model.searchText,
-                    placeholder: "搜索租户名称…",
+                    placeholder: resourceText("搜索租户别名、Tenancy 或主区域", "Search alias, tenancy or home region"),
                     onSubmit: { model.onSearchSubmit() },
                     maxWidth: 220
                 )
@@ -194,7 +207,7 @@ struct TenantsView: View {
             EmptyStateView(
                 icon: "person.2",
                 title: "暂无租户",
-                subtitle: model.searchText.isEmpty ? "点击「API 导入」添加 OCI 凭据" : "无匹配结果",
+                subtitle: model.searchText.isEmpty ? (session.cloudProvider == 2 ? "点击「API 导入」添加 GCP 凭据" : "点击「API 导入」添加 OCI 凭据") : "无匹配结果",
                 actionTitle: model.searchText.isEmpty ? "API 导入" : "清除搜索",
                 action: {
                     if model.searchText.isEmpty { model.openAdd() }
@@ -214,6 +227,8 @@ struct TenantsView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(tableCardBackground)
+        } else if session.cloudProvider == 1 {
+            redwoodTenantsTable
         } else {
             GeometryReader { geo in
                 let m = colMetrics(namesHidden: model.namesHidden)
@@ -255,6 +270,106 @@ struct TenantsView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(tableCardBackground)
         }
+    }
+
+    private var redwoodTenantsTable: some View {
+        GeometryReader { geometry in
+            let width = max(1000, geometry.size.width)
+            let accountWidth = width - 866
+            NativeFixedTrailingTable(contentWidth: width, viewportWidth: geometry.size.width, height: geometry.size.height) {
+                VStack(spacing: 0) {
+                    HStack(spacing: 0) {
+                        colHeader(resourceText("代理 / 租户别名 / Tenancy", "Proxy / alias / tenancy"), accountWidth)
+                        colHeader(resourceText("成本 / 活跃", "Cost / activity"), 82)
+                        colHeader(resourceText("主区域", "Home region"), 130)
+                        colHeader(resourceText("其他区域", "Other regions"), 88)
+                        colHeader(resourceText("开机任务", "Boot tasks"), 86)
+                        colHeader(resourceText("账户类型", "Account type"), 95)
+                        colHeader(resourceText("API 权限", "API access"), 84)
+                        colHeader(resourceText("状态", "Status"), 75)
+                        Color.clear.frame(width: 198, height: 1)
+                    }.padding(.horizontal, 14).frame(height: 40)
+                    .background(AppTheme.inputBg(dark))
+                    .modifier(NativeFixedTableActions(width: 198, trailingPadding: 14, background: AppTheme.inputBg(dark)) {
+                        colHeader(resourceText("操作", "Actions"), 198)
+                    })
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            ForEach(model.rows) { item in redwoodRow(item, accountWidth: accountWidth) }
+                        }
+                    }
+                }.frame(width: width, alignment: .topLeading)
+            }
+        }.background(AppTheme.cardBg(dark))
+        .onChange(of: model.namesHidden) { _ in revealedNames.removeAll() }
+    }
+
+    private func openWorkspace(_ item: TenantItem, _ nav: NavID = .tenantDetail) {
+        let id = String(item.id)
+        navigation.openWorkspace(PendingTenantListFilter(parentTenantId: id, regionTenantId: id), destination: nav)
+    }
+
+    private func redwoodRow(_ item: TenantItem, accountWidth: CGFloat) -> some View {
+        let display = model.namesHidden == revealedNames.contains(item.id)
+        let mode = item.permissionMode.isEmpty ? resourceText("普通", "Standard") :
+            (item.permissionMode == "managed-v1" ? resourceText("受限", "Restricted") : resourceText("未知", "Unknown"))
+        return VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                HStack(spacing: 6) {
+                    proxyShieldCell(item, width: 20)
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            Button(item.defName.isEmpty ? (display ? item.displayName : item.maskedName) : item.defName) { openWorkspace(item) }
+                                .foregroundColor(AppTheme.brand(dark)).font(.system(size: 14, weight: .semibold)).lineLimit(1)
+                            Button(action: { model.openEditName(item) }) { Image(systemName: "pencil") }
+                        }
+                        Button(action: {
+                            if !revealedNames.insert(item.id).inserted { revealedNames.remove(item.id) }
+                        }) {
+                            HStack(spacing: 5) {
+                                Text(display ? item.displayName : item.maskedName).lineLimit(1)
+                                Image(systemName: display ? "eye" : "eye.slash")
+                            }.font(.caption).foregroundColor(AppTheme.textSecondary(dark))
+                        }
+                    }
+                }.frame(width: accountWidth, alignment: .leading)
+                VStack(alignment: .leading, spacing: 3) {
+                    costCell(item, width: 82)
+                    Text(resourceText("活跃 ", "Active ") + item.activeDaysText + resourceText(" 天", " days")).font(.caption)
+                }.frame(width: 82, alignment: .leading)
+                Button(action: { openWorkspace(item) }) {
+                    HStack(spacing: 4) {
+                        Text(resourceText("主区", "Home")).font(.caption).foregroundColor(AppTheme.warning(dark))
+                        Text(item.region.isEmpty ? "—" : item.region).font(.system(size: 11, design: .monospaced)).lineLimit(1)
+                    }.padding(.horizontal, 5).frame(height: 24)
+                        .overlay(RoundedRectangle(cornerRadius: 4).stroke(AppTheme.border(dark)))
+                }.frame(width: 130, alignment: .leading)
+                Button(item.hasChildren ? resourceText("查看区域", "View regions") : "—") { openWorkspace(item, .tenantRegions) }
+                    .disabled(!item.hasChildren).frame(width: 88, alignment: .leading)
+                StatusBadge(text: item.openTaskText, tone: item.openBootFlag ? .success : .neutral).frame(width: 86, alignment: .leading)
+                typeCell(item, width: 95)
+                StatusBadge(text: mode, tone: .neutral).frame(width: 84, alignment: .leading)
+                StatusBadge(text: item.statusText, tone: item.isActive ? .success : .danger).frame(width: 75, alignment: .leading)
+                Color.clear.frame(width: 198)
+            }
+            .buttonStyle(PlainButtonStyle()).padding(.horizontal, 14).frame(height: 57)
+            .modifier(NativeFixedTableActions(width: 198, trailingPadding: 14, background: AppTheme.cardBg(dark)) {
+                HStack(spacing: 5) {
+                    tableAction(resourceText("管理", "Manage"), color: AppTheme.success) { openWorkspace(item) }
+                    tableAction(resourceText("开机", "Boot"), color: AppTheme.textPrimary(dark)) { model.openBoot(item) }
+                    tableAction(resourceText("删除", "Delete"), color: AppTheme.danger) { model.confirmDelete(item) }
+                    actionCell(item, width: 30)
+                }.frame(width: 198, alignment: .leading)
+            })
+            Divider()
+        }
+    }
+
+    private func tableAction(_ title: String, color: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).font(.system(size: 12, weight: .medium)).padding(.horizontal, 7).frame(height: 27)
+                .foregroundColor(color).overlay(RoundedRectangle(cornerRadius: 4).stroke(color.opacity(0.5)))
+        }.buttonStyle(PlainButtonStyle())
     }
 
     private var tableCardBackground: some View {

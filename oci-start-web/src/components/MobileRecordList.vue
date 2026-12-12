@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, provide, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import PageBackButton from './PageBackButton.vue'
-import { isMobileRecordNavigation, mobileRecordBackMethod, mobileRecordBackQuery, mobileRecordCloseQuery, mobileRecordOpenQuery, mobileRecordSelection, mobileRecordsKey } from '@/composables/useMobileRecords'
+import { backFromMobileRecord, isMobileRecordNavigation, mobileListScrollPositions, mobileRecordCloseQuery, mobileRecordOpenQuery, mobileRecordSelection, mobileRecordsKey } from '@/composables/useMobileRecords'
 
 const props = withDefaults(defineProps<{
   drilldown?: boolean
@@ -22,20 +22,10 @@ const heading = ref<HTMLElement | null>(null)
 const enabled = computed(() => props.drilldown && !!props.listId)
 const selected = computed(() => enabled.value ? mobileRecordSelection(route.query, props.listId) : '')
 const unavailable = computed(() => !!selected.value && !props.loading && props.recordKeys != null && !props.recordKeys.some(key => String(key) === selected.value))
-let origin: HTMLElement | null = null
-let positions: Array<{ element: HTMLElement; top: number; left: number }> = []
+let positions: ReturnType<typeof mobileListScrollPositions> = []
 let disposed = false
 
-function scrollContainers() {
-  const elements: HTMLElement[] = []
-  for (let element = root.value; element; element = element.parentElement) {
-    const style = getComputedStyle(element)
-    if (/(auto|scroll)/.test(`${style.overflowY} ${style.overflowX}`)) elements.push(element)
-  }
-  return elements
-}
 function open(key: string) {
-  origin = document.activeElement instanceof HTMLElement ? document.activeElement : null
   const overlay = root.value?.closest('.el-dialog, .el-drawer')
   const peers = overlay ? Array.from(overlay.querySelectorAll<HTMLElement>('[data-mobile-record-list-id]'))
     .filter(element => element.closest('.el-dialog, .el-drawer') === overlay)
@@ -44,12 +34,7 @@ function open(key: string) {
   void router.push({ path: route.path, query, hash: route.hash })
 }
 function back() {
-  const query = mobileRecordBackQuery(route.query, props.listId)
-  if (!query) return
-  const location = { path: route.path, query, hash: route.hash }
-  const method = mobileRecordBackMethod(route.fullPath, router.resolve(location).fullPath, window.history.state?.back)
-  if (method === 'back') router.back()
-  else if (method === 'replace') void router.replace(location)
+  backFromMobileRecord(router, route, props.listId)
 }
 function closeSelection() {
   if (root.value?.closest('.el-dialog, .el-drawer') && window.matchMedia('(max-width: 760px)').matches
@@ -63,16 +48,17 @@ watch(() => props.active, (active, previous) => {
   else if (previous) closeSelection()
 })
 watch(selected, async (value, previous) => {
-  if (value && !previous) positions = scrollContainers().map(element => ({ element, top: element.scrollTop, left: element.scrollLeft }))
+  if (value && !previous) positions = mobileListScrollPositions(root.value)
   await nextTick()
   if (disposed) return
   if (value) {
-    scrollContainers().forEach(element => { element.scrollTop = 0 })
+    positions.forEach(({ element }) => { element.scrollTop = 0 })
     heading.value?.focus({ preventScroll: true })
   } else if (previous) {
     positions.forEach(({ element, top, left }) => { if (element.isConnected) element.scrollTo({ top, left }) })
-    if (origin?.isConnected) origin.focus({ preventScroll: true })
-    else Array.from(root.value?.querySelectorAll<HTMLButtonElement>('.mobile-record-summary') || []).find(button => button.dataset.recordKey === previous)?.focus({ preventScroll: true })
+    const buttons = root.value?.querySelectorAll<HTMLButtonElement>('.mobile-record-summary') || []
+    Array.from(buttons).find(button => button.dataset.recordKey === previous)?.focus({ preventScroll: positions.length > 0 })
+    positions = []
   }
 })
 provide(mobileRecordsKey, { enabled, selected, open })

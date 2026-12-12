@@ -233,6 +233,7 @@ public class VerifyServiceImpl implements VerifyService {
     public void sendVerificationCodeForLogin(String username,HttpServletRequest  request) {
         globalLoginGuard.assertAllowed();
         String clientIp = loginFailureGuard.assertAllowed(request);
+        loginFailureGuard.assertNotSecurityQuestionLocked(clientIp);
         if (systemConfigService != null && !isMessageEnabled()) {
             throw new MessageLoginDisabledException("消息验证码登录未启用");
         }
@@ -246,7 +247,8 @@ public class VerifyServiceImpl implements VerifyService {
             }
             try {
                 loginFailureGuard.failed(clientIp, username, true);
-            } catch (com.doubledimple.ociserver.config.exception.IpBannedException failure) {
+            } catch (com.doubledimple.ociserver.config.exception.IpBannedException
+                    | com.doubledimple.ociserver.config.exception.SecurityQuestionRequiredException failure) {
                 if (globalFailure != null) throw globalFailure;
                 throw failure;
             }

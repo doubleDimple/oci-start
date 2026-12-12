@@ -20,7 +20,7 @@ final class LoginFormModel: ObservableObject {
     @Published var confirmPassword = ""
     @Published var verificationCode = ""
     @Published var mfaCode = ""
-    @Published var rememberMe = true
+    @Published var rememberMe = false
     /// Last / current deployment choice.
     @Published var deploymentMode: DeploymentMode = .local
     /// This session has an active mode (user just picked, or remembered choice was restored).
@@ -32,8 +32,42 @@ final class LoginFormModel: ObservableObject {
     @Published var messageEnabled = false
     @Published var mfaEnabled = false
     @Published var allowRegister = false
+    @Published var turnstileEnabled = false
     @Published var githubEnabled = false
     @Published var googleEnabled = false
+    @Published var tenancyName = ""
+    @Published var tenancyGateEnabled = false
+    @Published var tenancyVerified = false
+    @Published var verifiedTenancyName = ""
+    @Published var changingTenancy = false
+    @Published var loginBlocked = false
+    @Published var loginBlockedMessage: String?
+    @Published var securityQuestionRequired = false
+    @Published var securityQuestion = ""
+    @Published var securityQuestionRemainingAttempts = 0
+    @Published var securityQuestionAnswer = ""
+    @Published var verifyingSecurityQuestion = false
+
+    var needsTenancy: Bool { tenancyGateEnabled && !allowRegister && !tenancyVerified && !securityQuestionRequired }
+
+    var hasCurrentConfiguration: Bool {
+        modeActivated && !isLoadingMeta && metaLoadedURL == AppSession.normalize(serverURL)
+    }
+
+    func clearTenancy() {
+        tenancyName = ""
+        tenancyGateEnabled = false
+        tenancyVerified = false
+        verifiedTenancyName = ""
+        changingTenancy = false
+        loginBlocked = false
+        loginBlockedMessage = nil
+        securityQuestionRequired = false
+        securityQuestion = ""
+        securityQuestionRemainingAttempts = 0
+        securityQuestionAnswer = ""
+        verifyingSecurityQuestion = false
+    }
 
     @Published var verifyMethod: VerifyMethod = .message
     @Published var errorText: String?
@@ -93,11 +127,11 @@ final class LoginFormModel: ObservableObject {
 
     /// Login button always pressable when form is ready — empty fields shake instead of hard-disable.
     func canAttemptLogin(backendReady: Bool) -> Bool {
-        modeActivated && backendReady && !isSubmitting && !isLoadingMeta
+        hasCurrentConfiguration && backendReady && !isSubmitting && !needsTenancy && !loginBlocked && !changingTenancy && !securityQuestionRequired && !verifyingSecurityQuestion
     }
 
     func canAttemptRegister(backendReady: Bool) -> Bool {
-        modeActivated && backendReady && !isSubmitting && !isLoadingMeta
+        allowRegister && canAttemptLogin(backendReady: backendReady)
     }
 
     /// Returns false if empty required fields (and bumps shake tokens).

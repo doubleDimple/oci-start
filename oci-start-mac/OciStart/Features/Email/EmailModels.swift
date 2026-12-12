@@ -20,9 +20,9 @@ enum EmailSheet: Identifiable, Equatable {
 
 /// 邮件管理主分区（全页切换，避免三栏嵌套滚动）。
 enum EmailMainSection: String, CaseIterable, Identifiable {
+    case records
     case tenants
     case contacts
-    case records
 
     var id: String { rawValue }
 

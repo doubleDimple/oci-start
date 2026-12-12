@@ -89,7 +89,9 @@ async function view(t, overrides = {}) {
     async copyCredentialText(value) { state.copied.push(value); return state.copyResult !== false },
   }
   const previous = Object.fromEntries(['loginViewFixture', 'document', 'Document', 'ShadowRoot', 'window'].map(key => [key, globalThis[key]]))
-  Object.assign(globalThis, { loginViewFixture: state, document: { activeElement: null }, Document: class {}, ShadowRoot: class {}, window: { location: { assign: value => state.redirects.push(value) } } })
+  Object.assign(globalThis, { loginViewFixture: state, document: { activeElement: null }, Document: class {}, ShadowRoot: class {}, window: { location: {
+    pathname: '/login', search: '', assign: value => state.redirects.push(value), replace: value => state.redirects.push(value),
+  } } })
   t.mock.method(globalThis, 'fetch', () => { throw new Error('Network is forbidden') })
   const container = node('root')
   const app = renderer.createApp({ ...LoginView, render })
@@ -100,6 +102,23 @@ async function view(t, overrides = {}) {
   await settle()
   return { state, container, vm }
 }
+
+test('a verified session resumes the desktop or mobile panel except for explicit login flows', async t => {
+  const { state, vm } = await view(t)
+  state.bootstrap.authenticated = true
+  for (const [pathname, search, target] of [
+    ['/login', '', '/index'], ['/m/login/', '?lang=en_US', '/m/tenants'],
+    ['/login', '?error=denied', undefined], ['/m/login', '?tenant=example', undefined],
+  ]) {
+    Object.assign(window.location, { pathname, search })
+    await vm.loadConfig()
+    assert.deepEqual(state.redirects.splice(0), target ? [target] : [])
+  }
+  window.location.search = ''
+  state.bootstrap.authenticated = false
+  await vm.loadConfig()
+  assert.deepEqual(state.redirects, [])
+})
 
 test('registration generates once on first display and preserves edits across configuration, language, theme and tab changes', async t => {
   const { state, vm, container } = await view(t)

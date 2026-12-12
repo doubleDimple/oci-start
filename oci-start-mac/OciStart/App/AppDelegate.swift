@@ -36,16 +36,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         mainWindowController = wc
         presentMainWindow(reason: "launch")
-
-        // Login first — do NOT auto-start embedded Java.
-        // Backend starts only after user explicitly picks「本机使用」on the login page.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-            Task {
-                Self.log("await user deployment choice (no auto backend start); lastMode=\(session.deploymentMode.rawValue)")
-                await session.bootstrap()
-                Self.log("bootstrap isLoggedIn=\(session.isLoggedIn)")
-            }
-        }
     }
 
     /// Menu bar「退出 OCI Start」/ ⌘Q：先关页面，再停后端，最后允许进程退出。

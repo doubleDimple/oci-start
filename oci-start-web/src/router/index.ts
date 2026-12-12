@@ -38,6 +38,10 @@ const children: RouteRecordRaw[] = [
   { path: 'oci/storage/page', meta: { title: '对象存储', id: 'oci-object-storage' }, component: () => import('@/views/storage/StorageView.vue') },
   { path: 'boot/fullBootList', meta: { title: 'OCI 开机管理', id: 'api-fullBootList' }, component: () => import('@/views/boot/BootListView.vue') },
   { path: 'system/ai/models', meta: { title: 'OCI AI 管理', id: 'ai-models' }, component: () => import('@/views/ai/AiModelsView.vue') },
+  { path: 'oci/health-guard', meta: { title: 'OCI 体检与预算', titleKey: 'nav.healthGuard', id: 'oci-health-guard' }, component: () => import('@/views/governance/OciHealthGuardView.vue') },
+  { path: 'oci/security-events', meta: { title: 'OCI 安全与事件', titleKey: 'nav.securityEvents', id: 'oci-security-events' }, component: () => import('@/views/governance/OciSecurityEventsView.vue') },
+  { path: 'oci/ops-tools', meta: { title: 'OCI 运维工具', titleKey: 'nav.opsTools', id: 'oci-ops-tools' }, component: () => import('@/views/governance/OciOpsToolsView.vue') },
+  { path: 'oci/cloud-services', meta: { title: 'OCI 云服务扩展', titleKey: 'nav.cloudServices', id: 'oci-cloud-services' }, component: () => import('@/views/governance/OciCloudServicesView.vue') },
   { path: 'delayTest', meta: { title: 'OCI延迟测试', id: 'api-delayTest' }, component: () => import('@/views/tools/SpeedTestView.vue') },
   { path: 'system/openLogs', meta: { title: '开机日志', id: 'api-openLog' }, component: () => import('@/views/logs/OpenLogsView.vue') },
   { path: 'other/instances/list', meta: { title: 'GCP 实例', id: 'api-ociBootList' }, component: () => import('@/views/gcp/GcpInstancesView.vue') },
@@ -169,6 +173,10 @@ const tenantRoutePermissions: Record<string, TenantPermission> = {
   '/redwood/network': 'BASIC_READ',
   '/redwood/block-storage': 'BASIC_READ',
   '/redwood/announcements': 'BASIC_READ',
+  '/oci/health-guard': 'BASIC_READ',
+  '/oci/security-events': 'BASIC_READ',
+  '/oci/ops-tools': 'BASIC_READ',
+  '/oci/cloud-services': 'BASIC_READ',
   '/monitor/homePage': 'TRAFFIC_READ',
 }
 const instanceRoutePermissions: Record<string, TenantPermission> = {

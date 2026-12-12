@@ -59,7 +59,7 @@ final class InstancesViewModel: ObservableObject {
     func start() {
         Task {
             await loadParentTenants()
-            if let pending = NavigationState.shared.takePendingInstancesFilter() {
+            if let pending = NavigationState.shared.takePendingInstancesFilter() ?? NavigationState.shared.workspaceScope {
                 await applyPendingFilter(pending)
             } else {
                 await reload()
@@ -71,7 +71,7 @@ final class InstancesViewModel: ObservableObject {
     func applyPendingFilter(_ filter: PendingTenantListFilter) async {
         selectedParentId = filter.parentTenantId
         selectedRegionId = filter.regionTenantId
-        filterTenantId = filter.regionTenantId
+        filterTenantId = filter.effectiveTenantId
         pageState.page = 0
         if !selectedParentId.isEmpty {
             do {
@@ -165,11 +165,13 @@ final class InstancesViewModel: ObservableObject {
             return
         }
         filterTenantId = selectedRegionId
+        NavigationState.shared.setWorkspaceScope(PendingTenantListFilter(parentTenantId: selectedParentId, regionTenantId: selectedRegionId))
         pageState.page = 0
         Task { await reload() }
     }
 
     func resetFilter() {
+        NavigationState.shared.setWorkspaceScope(nil)
         selectedParentId = ""
         selectedRegionId = ""
         regions = []
@@ -270,6 +272,11 @@ final class InstancesViewModel: ObservableObject {
         formText = item.displayName
         formError = nil
         activeSheet = .updateName(item)
+    }
+
+    func openResourceDetail(_ item: InstanceItem) {
+        let tenant = item.tenantIdStr.isEmpty && item.tenantId > 0 ? String(item.tenantId) : item.tenantIdStr
+        NavigationState.shared.openInstanceDetail(tenantID: tenant, instanceID: item.id)
     }
 
     func openUpdateRemark(_ item: InstanceItem) {

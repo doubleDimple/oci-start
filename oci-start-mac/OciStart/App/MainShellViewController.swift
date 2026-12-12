@@ -46,8 +46,15 @@ final class MainShellViewController: NSViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        // Vue exposes OCI only; a cached hidden provider must not hide its menus.
-        if session.cloudProvider != 1 { session.setCloudProvider(1) }
+        session.$isLoggedIn
+            .removeDuplicates()
+            .filter { !$0 }
+            .sink { [weak self] _ in self?.navigation.clearWorkspace() }
+            .store(in: &cancellables)
+        if !(1...4).contains(session.cloudProvider) { session.setCloudProvider(1) }
+        if session.cloudProvider != 1 && navigation.selected == .dashboard {
+            navigation.resetProvider(to: session.cloudLandingPage)
+        }
 
         let top = TopNavView()
             .environmentObject(session)
@@ -176,11 +183,11 @@ final class MainShellViewController: NSViewController {
         let topY = b.height - topHeight
 
         let detailX = sideW + dividerWidth
-        topHost.view.frame = NSRect(x: detailX, y: topY, width: max(0, b.width - detailX), height: topHeight)
-        sidebarHost.view.frame = NSRect(x: 0, y: bodyY, width: sideW, height: b.height)
+        topHost.view.frame = NSRect(x: 0, y: topY, width: b.width, height: topHeight)
+        sidebarHost.view.frame = NSRect(x: 0, y: bodyY, width: sideW, height: bodyH)
 
         let divX = sideW
-        divider.frame = NSRect(x: divX, y: bodyY, width: dividerWidth, height: b.height)
+        divider.frame = NSRect(x: divX, y: bodyY, width: dividerWidth, height: bodyH)
 
         detail.view.frame = NSRect(x: detailX, y: bodyY, width: max(0, b.width - detailX), height: bodyH)
 

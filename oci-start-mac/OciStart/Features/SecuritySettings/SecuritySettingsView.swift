@@ -7,9 +7,11 @@ struct SecuritySettingsView: View {
     @EnvironmentObject private var session: AppSession
     @EnvironmentObject private var appearance: AppearanceController
     @StateObject private var model = SecuritySettingsViewModel()
+    @StateObject private var protection = SecurityProtectionModel()
     @EnvironmentObject private var navigation: NavigationState
     @ObservedObject private var language = LanguageManager.shared
     @State private var active = "account"
+    @State private var authTab = "mfa"
     @State private var guardID = UUID()
 
     private var dark: Bool { appearance.isDarkEffective }
@@ -18,39 +20,249 @@ struct SecuritySettingsView: View {
 
     var body: some View {
         NativeSettingsWorkspace(sections: [
-            ("account", language.text("账号与站点", "Account and site")),
-            ("github", "GitHub"), ("google", "Google"), ("mfa", "MFA"),
-            ("turnstile", "Turnstile")
+            ("account", language.text("账号与登录保护", "Account & login protection")),
+            ("auth", language.text("认证与第三方登录", "Auth & SSO")),
+            ("vault", SecurityProtectionStep.vault.title),
+            ("ipWhitelist", SecurityProtectionStep.ipWhitelist.title)
         ], selection: Binding(get: { active }, set: { next in
-            guard next != active, model.canLeave() else { return }
-            active = next
-            model.hideMfa()
-            if model.hasUnsavedChanges || model.requiresReview { Task { await model.reload() } }
-        }), disabled: model.savingKey != nil || model.isLoading, toolbar: {
+            guard next != active, canLeave() else { return }
+            change(to: next)
+        }), disabled: model.savingKey != nil || protection.busy || model.isLoading, toolbar: {
             HStack {
                 if let notice = model.notice { Text(notice).font(.system(size: AppTheme.secondarySize)) }
                 Spacer()
                 AppButton(title: language.text("刷新配置", "Refresh settings"), systemImage: "arrow.clockwise",
-                          kind: .secondary, isLoading: model.isLoading, enabled: model.savingKey == nil) { model.requestReload() }
+                          kind: .secondary, isLoading: model.isLoading || protection.busy, enabled: model.savingKey == nil) { refresh() }
             }
         }, content: {
             VStack(alignment: .leading, spacing: 12) {
                 if let error = model.errorText { errorBanner(error) }
                 Group {
                     switch active {
-                    case "github": githubCard
-                    case "google": googleCard
-                    case "mfa": mfaCard
-                    case "turnstile": turnstileCard
-                    default: accountCard
+                    case "auth":
+                        VStack(alignment: .leading, spacing: 12) {
+                            Picker("", selection: $authTab) {
+                                Text("MFA").tag("mfa")
+                                Text("Turnstile").tag("turnstile")
+                                Text("GitHub").tag("github")
+                                Text("Google").tag("google")
+                            }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+                            .frame(maxWidth: 420)
+                            switch authTab {
+                            case "turnstile": turnstileCard
+                            case "github": githubCard
+                            case "google": googleCard
+                            default: mfaCard
+                            }
+                        }
+                    case "vault", "ipWhitelist": SecurityProtectionPanel(vaultPanel: active == "vault", model: protection)
+                    default:
+                        VStack(alignment: .leading, spacing: 16) {
+                            accountCard
+                            tenancyCard
+                            loginSecurityCard
+                        }
                     }
                 }
-                .disabled(!model.canMutate)
+                .disabled((active != "vault" && active != "ipWhitelist") && !model.canMutate)
             }
         })
-        .onAppear { navigation.setLeaveGuard(owner: guardID) { model.canLeave() }; model.start() }
-        .onDisappear { model.stop(); navigation.removeLeaveGuard(owner: guardID) }
-        .onReceive(NotificationCenter.default.publisher(for: .ociReloadCurrentPage)) { _ in model.requestReload() }
+        .onAppear {
+            navigation.setLeaveGuard(owner: guardID) { canLeave() }
+            model.start()
+            if let step = navigation.takeSecurityStep() { change(to: step.rawValue) }
+        }
+        .onChange(of: navigation.requestedSecurityStep) { step in
+            if let step = step, navigation.takeSecurityStep() != nil { change(to: step.rawValue) }
+        }
+        .onDisappear { model.stop(); protection.stop(); navigation.removeLeaveGuard(owner: guardID) }
+        .onReceive(NotificationCenter.default.publisher(for: .ociReloadCurrentPage)) { _ in refresh() }
+    }
+
+    private func canLeave() -> Bool { protection.canLeave() && model.canLeave() }
+
+    private func change(to section: String) {
+        let mapped: String
+        if section == "tenancy" || section == "loginSecurity" {
+            mapped = "account"
+        } else if ["mfa", "turnstile", "github", "google"].contains(section) {
+            mapped = "auth"
+            authTab = section
+        } else {
+            mapped = section
+        }
+        guard active != mapped else { return }
+        active = mapped
+        model.hideMfa()
+        if model.hasUnsavedChanges || model.requiresReview { Task { await model.reload() } }
+        protection.open(section: mapped, baseURL: session.serverURL)
+    }
+
+    private func refresh() {
+        guard canLeave() else { return }
+        protection.open(section: active, baseURL: session.serverURL)
+        Task { await model.reload() }
+    }
+
+    private var tenancyCard: some View {
+        NativeSettingsPanel(title: SecurityProtectionStep.tenancy.title,
+                            subtitle: language.text("在输入登录凭据前验证租户名称。", "Verify the tenancy name before entering sign-in credentials."),
+                            systemImage: "building.2", accent: AppTheme.brand(dark), enabled: nil, minHeight: 0) {
+            FormFieldRow(label: language.text("登录租户名称", "Login tenancy name")) {
+                AppTextField(text: $model.loginTenancyName, placeholder: language.text("租户名称", "Tenancy name"))
+                Text(language.text("使用 2–32 位字母、数字、点、下划线或连字符，以字母或数字开头。清空并保存可关闭门禁。",
+                                   "Use 2–32 letters, digits, dots, underscores or hyphens, starting with a letter or digit. Clear and save to disable the gate."))
+                    .font(.caption).foregroundColor(.secondary)
+            }
+            if !model.loginTenancyName.isEmpty {
+                HStack {
+                    Button(language.text("清空", "Clear")) { model.loginTenancyName = "" }
+                    Button(language.text("复制登录链接", "Copy sign-in link")) {
+                        guard let url = try? APIClient.shared.makeURL(session.serverURL, path: "/login", query: ["tenant": model.loginTenancyName]) else { return }
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(url.absoluteString, forType: .string)
+                    }
+                }
+            }
+        } footer: {
+            AppButton(title: language.text("保存门禁设置", "Save tenancy gate"), enabled: model.canMutate && model.hasUnsavedChanges) { model.saveLoginTenancy() }
+        }
+    }
+
+    private var loginSecurityCard: some View {
+        NativeSettingsPanel(
+            title: language.text("登录保护策略", "Login protection policy"),
+            subtitle: language.text("自定义错误次数阈值、全站封禁与安全问题解锁", "Customize failure limits, global lock, and security question"),
+            systemImage: "shield.lefthalf.filled",
+            accent: AppTheme.brand(dark),
+            enabled: nil,
+            minHeight: 0
+        ) {
+            FormFieldRow(label: language.text("租户名最大错误次数 (1–20)", "Tenancy max failures (1–20)")) {
+                Stepper(value: $model.loginSecurity.tenancyMaxFailures, in: 1...20) {
+                    Text("\(model.loginSecurity.tenancyMaxFailures)")
+                        .font(.system(size: AppTheme.bodySize, weight: .semibold))
+                }
+            }
+            FormFieldRow(label: language.text("用户名/密码最大错误次数 (1–20)", "Credential max failures (1–20)")) {
+                Stepper(value: $model.loginSecurity.credentialMaxFailures, in: 1...20) {
+                    Text("\(model.loginSecurity.credentialMaxFailures)")
+                        .font(.system(size: AppTheme.bodySize, weight: .semibold))
+                }
+            }
+            FormFieldRow(label: language.text("安全问题最大答错次数 (1–10)", "Security question max failures (1–10)")) {
+                Stepper(value: $model.loginSecurity.securityQuestionMaxFailures, in: 1...10) {
+                    Text("\(model.loginSecurity.securityQuestionMaxFailures)")
+                        .font(.system(size: AppTheme.bodySize, weight: .semibold))
+                }
+            }
+            Divider()
+            FormFieldRow(label: language.text("启用全站登录封禁", "Enable global login lock")) {
+                Toggle("", isOn: $model.loginSecurity.globalLockEnabled)
+                    .labelsHidden()
+            }
+            if model.loginSecurity.globalLockEnabled {
+                FormFieldRow(label: language.text("全站封禁失败阈值 (1–50)", "Global lock threshold (1–50)")) {
+                    Stepper(value: $model.loginSecurity.globalLockMaxFailures, in: 1...50) {
+                        Text("\(model.loginSecurity.globalLockMaxFailures)")
+                            .font(.system(size: AppTheme.bodySize, weight: .semibold))
+                    }
+                }
+            }
+            Divider()
+            FormFieldRow(label: language.text("快捷问题模板", "Preset question templates")) {
+                let presets: [String] = language.locale == .enUS ? [
+                    "What was the name of my first pet?",
+                    "What is my favorite city?",
+                    "What was the surname of my primary school teacher?",
+                    "What is a memorable number only I know?",
+                    "What is my personal recovery passphrase hint?"
+                ] : [
+                    "我第一只宠物的名字是什么？",
+                    "我最喜欢的城市是哪里？",
+                    "我小学班主任的姓氏是什么？",
+                    "对我最重要的一串纪念数字是什么？",
+                    "我最常使用的一句专属暗号是什么？"
+                ]
+                let current = model.loginSecurity.securityQuestion.trimmingCharacters(in: .whitespacesAndNewlines)
+                let options = [SelectOption(id: "__custom__", title: language.text("自定义输入（下方自由填写）", "Custom question (type freely below)"))]
+                    + presets.map { SelectOption(id: $0, title: $0) }
+                SelectMenu(
+                    options: options,
+                    selection: Binding(
+                        get: { presets.contains(current) ? current : "__custom__" },
+                        set: { next in
+                            if let next = next, next != "__custom__" {
+                                model.loginSecurity.securityQuestion = next
+                            }
+                        }
+                    ),
+                    width: 340,
+                    allowClear: false,
+                    searchable: false
+                )
+            }
+            FormFieldRow(label: language.text("自定义安全问题（留空即关闭）", "Custom security question (blank to disable)")) {
+                HStack(spacing: 8) {
+                    AppTextField(
+                        text: $model.loginSecurity.securityQuestion,
+                        placeholder: language.text("例如：我第一只宠物的名字是什么？", "e.g. What was my first pet's name?")
+                    )
+                    if !model.loginSecurity.securityQuestion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Button(language.text("清空", "Clear")) {
+                            model.loginSecurity.securityQuestion = ""
+                            model.loginSecurity.securityAnswer = ""
+                            model.loginSecurity.answerMode = .replace
+                        }
+                    }
+                }
+                Text(language.text("租户名或密码输错达到上限后，登录页将弹出此问题，答对后才可解锁继续登录。",
+                                   "Shown on login after reaching failure limits. Answering correctly unlocks sign-in."))
+                    .font(.caption).foregroundColor(.secondary)
+            }
+            if !model.loginSecurity.securityQuestion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                if model.loginSecurity.hasSecurityAnswer {
+                    FormFieldRow(label: language.text("答案处理", "Saved answer")) {
+                        let modes: [NativeSecretMode] = [.keep, .replace]
+                        SelectMenu(
+                            options: modes.map { SelectOption(id: $0.rawValue, title: $0.title) },
+                            selection: Binding(
+                                get: { model.loginSecurity.answerMode.rawValue },
+                                set: { raw in
+                                    if let raw = raw, let next = NativeSecretMode(rawValue: raw) {
+                                        model.loginSecurity.answerMode = next
+                                        model.loginSecurity.securityAnswer = ""
+                                    }
+                                }
+                            ),
+                            width: 240,
+                            allowClear: false,
+                            searchable: false
+                        )
+                    }
+                }
+                if !model.loginSecurity.hasSecurityAnswer || model.loginSecurity.answerMode == .replace {
+                    FormFieldRow(label: language.text("安全问题答案", "Security question answer")) {
+                        AppTextField(
+                            text: $model.loginSecurity.securityAnswer,
+                            placeholder: language.text("支持中文、英文或数字（最多 120 字）", "Supports Chinese, English, or numbers")
+                        )
+                    }
+                }
+            }
+        } footer: {
+            AppButton(
+                title: language.text("保存安全策略", "Save security policy"),
+                systemImage: "square.and.arrow.down",
+                kind: .primary,
+                isLoading: model.savingKey == "loginSecurity",
+                enabled: model.canMutate && model.hasUnsavedChanges
+            ) {
+                model.saveLoginSecurity()
+            }
+        }
     }
 
     // MARK: - Account

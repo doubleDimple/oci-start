@@ -343,6 +343,37 @@ html:root[data-content-theme] {
   .el-loading-parent--relative {
     min-height: min(240px, 45dvh);
   }
+
+  /* Center loading masks vertically across the full drawer viewport (direct or 1-level nested) */
+  .el-drawer__body:has(
+    > .el-loading-parent--relative,
+    > .el-loading-parent--hidden,
+    > .hg-loading-box,
+    > :only-child > .el-loading-parent--relative,
+    > :only-child > .el-loading-parent--hidden
+  ) {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .el-drawer__body > .el-loading-parent--relative,
+  .el-drawer__body > .el-loading-parent--hidden,
+  .el-drawer__body > .hg-loading-box {
+    flex: 1 0 auto;
+    box-sizing: border-box;
+  }
+
+  .el-drawer__body > :only-child:has(> .el-loading-parent--relative, > .el-loading-parent--hidden) {
+    display: flex;
+    flex-direction: column;
+    flex: 1 0 auto;
+  }
+
+  .el-drawer__body > :only-child > .el-loading-parent--relative,
+  .el-drawer__body > :only-child > .el-loading-parent--hidden {
+    flex: 1 0 auto;
+    box-sizing: border-box;
+  }
 }
 
 // Small controls retain their geometry and the same readable text, even after lazy CSS loads.

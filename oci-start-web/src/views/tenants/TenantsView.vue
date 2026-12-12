@@ -6,6 +6,7 @@ import PageBackButton from '@/components/PageBackButton.vue'
 import MobileRecordList from '@/components/MobileRecordList.vue'
 import MobileRecordCard from '@/components/MobileRecordCard.vue'
 import { useCompactViewport } from '@/composables/useCompactViewport'
+import { mobileListScrollPositions } from '@/composables/useMobileRecords'
 import {
   computed,
   defineAsyncComponent,
@@ -69,33 +70,32 @@ const mobileDetailId = computed(() => typeof route.query.detail === 'string' ? r
 const mobileDetailOpen = computed(() => compact.value && route.query.detail != null)
 const mobileDetailRows = computed(() => rows.value.filter(row => row.id === mobileDetailId.value))
 const mobileDetailHeading = ref<HTMLElement | null>(null)
-let mobileListScroll = 0
+let mobileListPositions: ReturnType<typeof mobileListScrollPositions> = []
 function mobileTenantName(row: TenantRow) {
   return row.defName || (nameVisible(row) ? row.tenancyName || t('tenant.common.unnamed') : maskName(row.tenancyName))
 }
 function mobileDetailLocation(row: TenantRow) {
-  return { path: route.path, query: { ...route.query, detail: row.id } }
+  return { path: route.path, hash: route.hash, query: { ...route.query, detail: row.id } }
 }
 function closeMobileDetail() {
-  const location = { path: route.path, query: { ...route.query, detail: undefined } }
+  const location = { path: route.path, hash: route.hash, query: { ...route.query, detail: undefined } }
   if (window.history.state?.back === router.resolve(location).fullPath) router.back()
   else void router.replace(location)
 }
-watch(mobileDetailOpen, async (open, wasOpen) => {
-  if (open) mobileListScroll = tableScroll.value?.scrollTop || 0
-  const previousId = mobileDetailId.value
+watch([mobileDetailOpen, mobileDetailId], async ([open], [wasOpen, previousId]) => {
+  if (open && !wasOpen) mobileListPositions = mobileListScrollPositions(tableScroll.value)
   await nextTick()
   if (disposed) return
-  if (open) mobileDetailHeading.value?.focus({ preventScroll: true })
-  else if (wasOpen && tableScroll.value) {
-    tableScroll.value.scrollTop = mobileListScroll
-    // Returning to the list keeps both the scroll position and keyboard context.
+  if (open) {
+    mobileListPositions.forEach(({ element }) => { element.scrollTop = 0 })
+    mobileDetailHeading.value?.focus({ preventScroll: true })
+  } else if (wasOpen && tableScroll.value) {
+    mobileListPositions.forEach(({ element, top, left }) => { if (element.isConnected) element.scrollTo({ top, left }) })
     const links = tableScroll.value.querySelectorAll<HTMLElement>('.tenant-summary-link')
-    Array.from(links).find(link => link.dataset.tenantId === lastMobileDetailId)?.focus({ preventScroll: true })
+    Array.from(links).find(link => link.dataset.tenantId === previousId)?.focus({ preventScroll: mobileListPositions.length > 0 })
+    mobileListPositions = []
   }
-  if (open) lastMobileDetailId = previousId
 })
-let lastMobileDetailId = ''
 const total = ref(0)
 const loading = ref(false)
 const loaded = ref(false)

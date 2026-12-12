@@ -24,6 +24,15 @@ public class LoginFailureState {
     @Column(name = "wrong_password_count", nullable = false)
     private int wrongPasswordCount;
 
+    @Column(name = "tenancy_failure_count")
+    private Integer tenancyFailureCount;
+
+    @Column(name = "security_question_locked")
+    private Boolean securityQuestionLocked;
+
+    @Column(name = "security_question_failure_count")
+    private Integer securityQuestionFailureCount;
+
     @Column(name = "last_failure_time", nullable = false)
     private LocalDateTime lastFailureTime;
 
@@ -49,6 +58,30 @@ public class LoginFailureState {
 
     public void setWrongPasswordCount(int wrongPasswordCount) {
         this.wrongPasswordCount = wrongPasswordCount;
+    }
+
+    public int getTenancyFailureCount() {
+        return tenancyFailureCount == null ? 0 : tenancyFailureCount;
+    }
+
+    public void setTenancyFailureCount(int tenancyFailureCount) {
+        this.tenancyFailureCount = tenancyFailureCount;
+    }
+
+    public boolean isSecurityQuestionLocked() {
+        return Boolean.TRUE.equals(securityQuestionLocked);
+    }
+
+    public void setSecurityQuestionLocked(boolean securityQuestionLocked) {
+        this.securityQuestionLocked = securityQuestionLocked;
+    }
+
+    public int getSecurityQuestionFailureCount() {
+        return securityQuestionFailureCount == null ? 0 : securityQuestionFailureCount;
+    }
+
+    public void setSecurityQuestionFailureCount(int securityQuestionFailureCount) {
+        this.securityQuestionFailureCount = securityQuestionFailureCount;
     }
 
     public LocalDateTime getLastFailureTime() {

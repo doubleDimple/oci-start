@@ -14,6 +14,12 @@ struct StorageSheetHost: View {
 
     var body: some View {
         switch sheet {
+        case .uploadHistory(let scope):
+            StorageUploadHistory(scope: scope, model: model)
+        case .preview(let scope, let object):
+            StorageObjectPreview(scope: scope, item: object, model: model)
+        case .createPar(let scope, let object):
+            StorageParEditor(scope: scope, objectName: object, model: model)
         case .createBucket:
             createBucketSheet
         case .presigned:
@@ -139,6 +145,7 @@ struct StorageSheetHost: View {
                 if model.uploadFinished {
                     AppButton(title: "完成", kind: .primary) { model.closeUploadSheet() }
                 } else {
+                    AppButton(title: "暂停队列", kind: .secondary) { model.pauseUpload() }
                     AppButton(title: "取消", kind: .secondary) { model.cancelUpload() }
                 }
             }

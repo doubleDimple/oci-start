@@ -7,6 +7,17 @@ struct InstancesView: View {
     @EnvironmentObject private var appearance: AppearanceController
     @StateObject private var model = InstancesViewModel()
 
+    @ObservedObject private var language = LanguageManager.shared
+    @State private var query = ""
+    @State private var stateFilter = "ALL"
+    @State private var architecture = "ALL"
+    @State private var selected = Set<String>()
+    @State private var sort = "name"
+    @State private var ascending = true
+    @State private var showDisk = true
+    @State private var showIPv6 = true
+    @State private var showCreated = true
+    @State private var columnsOpen = false
     @State private var hoveredRowId: String?
 
     private var dark: Bool { appearance.isDarkEffective }
@@ -14,9 +25,8 @@ struct InstancesView: View {
     // 固定列宽；名称/IP 分剩余宽度
     private let wIndex: CGFloat = 40
     private let wTenant: CGFloat = 108
-    private let wRegion: CGFloat = 96
-    private let wCpu: CGFloat = 64
-    private let wArch: CGFloat = 68
+    private let wState: CGFloat = 88
+    private let wShape: CGFloat = 136
     private let wVol: CGFloat = 86
     private let wIpv6: CGFloat = 52
     private let wTime: CGFloat = 92
@@ -26,7 +36,7 @@ struct InstancesView: View {
     private let minIp: CGFloat = 100
 
     private var fixedColsWidth: CGFloat {
-        wIndex + wTenant + wRegion + wCpu + wArch + wVol + wIpv6 + wTime + wAction
+        wIndex + (model.hasActiveFilter ? 0 : wTenant) + wState + wShape + (showDisk ? wVol : 0) + (showIPv6 ? wIpv6 : 0) + (showCreated ? wTime : 0) + wAction
             + minName + minIp + hPad * 2
     }
 
@@ -34,14 +44,17 @@ struct InstancesView: View {
         Group {
             if let item = model.sshItem {
                 InstanceSSHView(item: item, onBack: { model.closeSSH() })
+                    .consolePageBack { model.closeSSH() }
                     .environmentObject(appearance)
                     .environmentObject(session)
             } else if let item = model.consoleItem {
                 InstanceConsoleView(item: item, onBack: { model.closeConsole() })
+                    .consolePageBack { model.closeConsole() }
                     .environmentObject(appearance)
                     .environmentObject(session)
             } else if let item = model.vnicItem {
                 InstanceVnicView(item: item, onBack: { model.closeVnic() })
+                    .consolePageBack { model.closeVnic() }
                     .environmentObject(appearance)
                     .environmentObject(session)
             } else {
@@ -50,6 +63,7 @@ struct InstancesView: View {
         }
         .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
         .onAppear { model.start() }
+        .onChange(of: model.rows.map(\.id)) { ids in selected.formIntersection(ids) }
         .onReceive(NotificationCenter.default.publisher(for: .ociReloadCurrentPage)) { _ in
             if model.sshItem != nil || model.consoleItem != nil || model.vnicItem != nil { return }
             Task { await model.reload() }
@@ -71,6 +85,18 @@ struct InstancesView: View {
                 content: {
                     VStack(spacing: 0) {
                         filterBar(width: proxy.size.width - AppTheme.pagePadding * 2)
+                        if !query.isEmpty || stateFilter != "ALL" || architecture != "ALL" {
+                            HStack(spacing: 8) {
+                                Text(language.text("当前筛选", "Active filters")).font(.caption)
+                                if !query.isEmpty { filterChip(query) { query = "" } }
+                                if stateFilter != "ALL" { filterChip(stateFilter) { stateFilter = "ALL" } }
+                                if architecture != "ALL" { filterChip(architecture) { architecture = "ALL" } }
+                                Button(language.text("清除全部", "Clear all")) { query = ""; stateFilter = "ALL"; architecture = "ALL" }
+                                    .buttonStyle(PlainButtonStyle()).foregroundColor(AppTheme.brand(dark))
+                                Spacer()
+                            }.padding(.horizontal, 16).padding(.vertical, 5)
+                        }
+                        if !selected.isEmpty { batchBar }
                         listBody
                         PaginationBar(state: $model.pageState, disabled: model.isLoading) {
                             model.onPageChange()
@@ -82,6 +108,26 @@ struct InstancesView: View {
             )
             .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
         }
+    }
+
+    private func filterChip(_ title: String, remove: @escaping () -> Void) -> some View {
+        Button(action: remove) {
+            HStack(spacing: 4) { Text(title).lineLimit(1); Image(systemName: "xmark") }
+                .font(.caption).padding(.horizontal, 6).padding(.vertical, 3)
+                .background(AppTheme.brand(dark).opacity(0.10)).cornerRadius(4)
+        }.buttonStyle(PlainButtonStyle())
+    }
+
+    private var batchBar: some View {
+        HStack(spacing: 10) {
+            Text(language.text("已选 \(selected.count) 项", "\(selected.count) selected")).font(.system(size: 13, weight: .semibold))
+            Button(language.text("复制 IP", "Copy IPs")) {
+                let ips = model.rows.filter { selected.contains($0.id) }.map(\.publicIps).filter { !$0.isEmpty }
+                if !ips.isEmpty { model.copyText(ips.joined(separator: "\n"), label: "IPv4") }
+            }
+            Spacer()
+            Button(language.text("清除选择", "Clear selection")) { selected.removeAll() }
+        }.padding(.horizontal, 16).padding(.vertical, 6).background(AppTheme.brand(dark).opacity(0.08))
     }
 
     private var filterSubtitle: String {
@@ -98,7 +144,15 @@ struct InstancesView: View {
             if let error = model.errorText, !error.isEmpty {
                 PageErrorIndicator(message: error, retry: { Task { await model.reload() } })
             }
-            AppButton(
+            AppButton(title: language.text("列", "Columns"), systemImage: "rectangle.split.3x1", kind: .secondary) { columnsOpen.toggle() }
+                .popover(isPresented: $columnsOpen) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Toggle(language.text("磁盘/VPU", "Volume/VPU"), isOn: $showDisk)
+                        Toggle("IPv6", isOn: $showIPv6)
+                        Toggle(language.text("创建时间", "Created"), isOn: $showCreated)
+                    }.toggleStyle(CheckboxToggleStyle()).padding(14)
+                }
+            if !model.hasActiveFilter { AppButton(
                 title: model.namesHidden ? "显示名称" : "隐藏名称",
                 systemImage: model.namesHidden ? "eye" : "eye.slash",
                 kind: .secondary
@@ -106,8 +160,8 @@ struct InstancesView: View {
                 withAnimation(.easeInOut(duration: 0.15)) {
                     model.namesHidden.toggle()
                 }
-            }
-            AppButton(title: "导出", systemImage: "square.and.arrow.down", kind: .secondary) {
+            } }
+            AppButton(title: language.text("导出", "Export"), systemImage: "square.and.arrow.down", kind: .secondary) {
                 model.exportInstances()
             }
             AppButton(
@@ -118,76 +172,64 @@ struct InstancesView: View {
             ) {
                 Task { await model.reload() }
             }
+            AppButton(title: language.text("创建开机", "Launch"), systemImage: "plus", kind: .primary) {
+                NavigationState.shared.select(.tenantCreateBoot)
+            }
+
         }
     }
 
     // MARK: - Filter
 
+    private var visibleRows: [InstanceItem] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let filtered = model.rows.filter { row in
+            let hardware = (row.architecture + " " + row.shape).uppercased()
+            let arm = ["ARM", "AARCH", "A1."].contains { hardware.contains($0) }
+            let amd = ["AMD", "X86", "E2.", "E3.", "E4."].contains { hardware.contains($0) }
+            let searchFields = [row.displayName, row.remark, row.publicIps, row.shape, row.tenancyName, row.userName, row.regionCode, row.regionName]
+            return (stateFilter == "ALL" || row.state.uppercased() == stateFilter)
+                && (architecture == "ALL" || (architecture == "ARM" ? arm : amd))
+                && (term.isEmpty || searchFields.contains { $0.localizedCaseInsensitiveContains(term) })
+        }
+        return filtered.sorted {
+            let order: ComparisonResult
+            switch sort {
+            case "cpu":
+                order = $0.ocpus == $1.ocpus ? .orderedSame : ($0.ocpus < $1.ocpus ? .orderedAscending : .orderedDescending)
+            case "date": order = $0.createTime.compare($1.createTime)
+            case "state": order = $0.state.localizedStandardCompare($1.state)
+            default: order = $0.displayName.localizedStandardCompare($1.displayName)
+            }
+            if order == .orderedSame { return $0.id < $1.id }
+            return ascending ? order == .orderedAscending : order == .orderedDescending
+        }
+    }
+
     private func filterBar(width: CGFloat) -> some View {
-        AdaptiveListToolbar(
-            compactBelow: 900,
-            availableWidth: width,
-            filters: {
-                HStack(spacing: 10) {
-                    SelectMenu(
-                        options: model.parentTenants.map { SelectOption(id: $0.id, title: parentLabel($0)) },
-                        selection: Binding(
-                            get: { model.selectedParentId.isEmpty ? nil : model.selectedParentId },
-                            set: { model.onParentChanged($0) }
-                        ),
-                        placeholder: "选择租户…",
-                        width: 160,
-                        allowClear: true,
-                        searchable: true
-                    )
-                    SelectMenu(
-                        options: model.regions.map { SelectOption(id: $0.id, title: regionLabel($0)) },
-                        selection: Binding(
-                            get: { model.selectedRegionId.isEmpty ? nil : model.selectedRegionId },
-                            set: { model.onRegionChanged($0) }
-                        ),
-                        placeholder: model.selectedParentId.isEmpty ? "先选租户" : "选择区域…",
-                        width: 160,
-                        enabled: !model.selectedParentId.isEmpty,
-                        allowClear: true,
-                        searchable: true
-                    )
-                }
-                HStack(spacing: 8) {
-                    if model.hasActiveFilter {
-                        AppButton(title: "重置", systemImage: "xmark", kind: .secondary) {
-                            model.resetFilter()
-                        }
-                    }
-                    AppButton(
-                        title: "查询",
-                        systemImage: "magnifyingglass",
-                        kind: .primary,
-                        enabled: model.canQuery || model.hasActiveFilter
-                    ) {
-                        model.applyFilter()
-                    }
-                }
-            },
-            actions: { toolbar }
-        )
+        AdaptiveListToolbar(compactBelow: 980, availableWidth: width, filters: {
+            SearchField(text: $query, placeholder: language.text("搜索实例、IP 或区域…", "Search instances, IP or region…"), maxWidth: 210)
+            Picker(language.text("状态", "Status"), selection: $stateFilter) {
+                Text(language.text("全部状态", "All states")).tag("ALL")
+                Text(language.text("运行中", "Running")).tag("RUNNING")
+                Text(language.text("已停止", "Stopped")).tag("STOPPED")
+                Text(language.text("创建中", "Provisioning")).tag("PROVISIONING")
+            }.labelsHidden().pickerStyle(SegmentedPickerStyle()).fixedSize()
+            Picker(language.text("架构", "Architecture"), selection: $architecture) {
+                Text(language.text("全部架构", "All shapes")).tag("ALL")
+                Text("ARM").tag("ARM")
+                Text("AMD").tag("AMD")
+            }.labelsHidden().pickerStyle(SegmentedPickerStyle()).fixedSize()
+        }, actions: { toolbar })
     }
 
-    /// 对齐 Web：`userName || tenancyName || id`
-    private func parentLabel(_ t: TenantRegionOption) -> String {
-        if !t.userName.isEmpty { return t.userName }
-        if !t.tenancyName.isEmpty { return t.tenancyName }
-        return t.id
+    private func sortHeader(_ title: String, key: String, width: CGFloat) -> some View {
+        Button(action: {
+            if sort == key { ascending.toggle() } else { sort = key; ascending = true }
+        }) {
+            colHeader(title + (sort == key ? (ascending ? " ↑" : " ↓") : " ⇅"), width)
+        }.buttonStyle(PlainButtonStyle())
     }
-
-    private func regionLabel(_ r: TenantRegionOption) -> String {
-        var s = r.region.isEmpty ? (r.tenancyName.isEmpty ? r.id : r.tenancyName) : r.region
-        if r.isHomeRegion { s += " · 主" }
-        return s
-    }
-
-    // MARK: - Summary
-
 
     // MARK: - Table
 
@@ -204,7 +246,7 @@ struct InstancesView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(tableCardBackground)
-        } else if model.rows.isEmpty {
+        } else if visibleRows.isEmpty {
             EmptyStateView(
                 icon: "server.rack",
                 title: "暂无实例",
@@ -226,7 +268,7 @@ struct InstancesView: View {
                     headerRow(wName: wName, wIp: wIp, width: totalW)
                     ScrollView {
                         LazyVStack(spacing: 0) {
-                            ForEach(Array(model.rows.enumerated()), id: \.element.id) { idx, row in
+                            ForEach(Array(visibleRows.enumerated()), id: \.element.id) { idx, row in
                                 dataRow(index: idx, item: row, wName: wName, wIp: wIp, width: totalW)
                             }
                         }
@@ -248,18 +290,22 @@ struct InstancesView: View {
     private func headerRow(wName: CGFloat, wIp: CGFloat, width: CGFloat) -> some View {
         HStack(spacing: 0) {
             HStack(spacing: 0) {
-                colHeader("#", wIndex)
-                colHeader("租户", wTenant)
-                colHeader("区域", wRegion)
-                colHeader("实例名称", wName)
-                colHeader("CPU/MEM", wCpu)
-                colHeader("架构", wArch)
+                Toggle(language.text("全选当前结果", "Select visible rows"), isOn: Binding(
+                    get: { !visibleRows.isEmpty && visibleRows.allSatisfy { selected.contains($0.id) } },
+                    set: { value in
+                        let ids = visibleRows.map(\.id)
+                        if value { selected.formUnion(ids) } else { selected.subtract(ids) }
+                    })).labelsHidden().toggleStyle(CheckboxToggleStyle()).frame(width: wIndex)
+                sortHeader(language.text("实例名称", "Instance"), key: "name", width: wName)
+                if !model.hasActiveFilter { colHeader(language.text("账号", "Account"), wTenant) }
+                sortHeader(language.text("状态", "State"), key: "state", width: wState)
+                sortHeader(language.text("规格", "Shape"), key: "cpu", width: wShape)
             }
             HStack(spacing: 0) {
-                colHeader("磁盘/VPU", wVol)
-                colHeader("公网 IPv4", wIp)
-                colHeader("IPv6", wIpv6, align: .center)
-                colHeader("创建时间", wTime)
+                if showDisk { colHeader(language.text("磁盘/VPU", "Volume/VPU"), wVol) }
+                colHeader(language.text("公网 IPv4", "Public IPv4"), wIp)
+                if showIPv6 { colHeader("IPv6", wIpv6, align: .center) }
+                if showCreated { sortHeader(language.text("创建时间", "Created"), key: "date", width: wTime) }
                 Color.clear.frame(width: wAction, height: 1)
             }
         }
@@ -268,7 +314,7 @@ struct InstancesView: View {
         .frame(width: width, alignment: .leading)
         .background(AppTheme.inputBg(dark))
         .modifier(NativeFixedTableActions(width: wAction, trailingPadding: hPad, background: AppTheme.inputBg(dark)) {
-            colHeader("操作", wAction, align: .center)
+            colHeader(language.text("操作", "Actions"), wAction, align: .center)
         })
         .overlay(
             Rectangle().frame(height: 1).foregroundColor(AppTheme.border(dark).opacity(0.5)),
@@ -277,22 +323,27 @@ struct InstancesView: View {
     }
 
     private func dataRow(index: Int, item: InstanceItem, wName: CGFloat, wIp: CGFloat, width: CGFloat) -> some View {
-        let grp = tenantGroupIndex(for: index)
+        let grp = index
         let hovered = hoveredRowId == item.id
         return HStack(spacing: 0) {
             HStack(spacing: 0) {
-                cellText("\(model.pageState.page * model.pageState.size + index + 1)", wIndex, muted: true)
-                tenantCell(item, width: wTenant)
-                cellText(item.regionName.isEmpty ? "—" : item.regionName, wRegion)
+                Toggle(item.displayName, isOn: Binding(get: { selected.contains(item.id) },
+                    set: { checked in if checked { selected.insert(item.id) } else { selected.remove(item.id) } }))
+                    .labelsHidden().toggleStyle(CheckboxToggleStyle()).frame(width: wIndex)
                 nameCell(item, width: wName)
-                cellText(item.cpuAndMem, wCpu)
-                cellText(item.architecture.isEmpty ? "—" : item.architecture, wArch)
+                if !model.hasActiveFilter { tenantCell(item, width: wTenant) }
+                StatusBadge(text: item.stateLabel, tone: .fromState(item.state)).frame(width: wState, alignment: .leading)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(item.cpuAndMem).font(.system(size: 13, weight: .medium, design: .monospaced))
+                    Text(item.shape.isEmpty ? item.architecture : item.shape)
+                        .font(.system(size: 11, design: .monospaced)).foregroundColor(AppTheme.textSecondary(dark))
+                }.lineLimit(1).frame(width: wShape, alignment: .leading)
             }
             HStack(spacing: 0) {
-                cellText(item.volumeText, wVol)
+                if showDisk { cellText(item.volumeText, wVol) }
                 ipCell(item, width: wIp)
-                ipv6Cell(item, width: wIpv6)
-                cellText(item.createDateText, wTime, muted: true)
+                if showIPv6 { ipv6Cell(item, width: wIpv6) }
+                if showCreated { cellText(item.createDateText, wTime, muted: true) }
                 Color.clear.frame(width: wAction, height: 26)
             }
         }
@@ -325,21 +376,6 @@ struct InstancesView: View {
             : Color.clear
     }
 
-    /// 同租户连续行分组（对齐 Web tgrp-a/b）
-    private func tenantGroupIndex(for index: Int) -> Int {
-        guard index < model.rows.count else { return 0 }
-        var grp = 0
-        var prev = model.rows[0].tenantId
-        for i in 0...index {
-            let tid = model.rows[i].tenantId
-            if i > 0, tid != prev {
-                grp += 1
-                prev = tid
-            }
-        }
-        return grp
-    }
-
     // MARK: - Cells
 
     private func colHeader(_ title: String, _ width: CGFloat, align: Alignment = .leading) -> some View {
@@ -366,12 +402,13 @@ struct InstancesView: View {
         Button(action: {
             withAnimation(.easeInOut(duration: 0.15)) { model.namesHidden.toggle() }
         }) {
-            Text(model.namesHidden ? item.maskedTenancyName : (item.tenancyName.isEmpty ? "—" : item.tenancyName))
-                .font(.system(size: 14, weight: .medium))
-                .foregroundColor(AppTheme.textPrimary(dark))
-                .lineLimit(1)
-                .frame(width: width, alignment: .leading)
-                .contentShape(Rectangle())
+            VStack(alignment: .leading, spacing: 3) {
+                Text(model.namesHidden ? item.maskedTenancyName : (item.tenancyName.isEmpty ? "—" : item.tenancyName))
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(AppTheme.textPrimary(dark))
+                Text(item.regionCode.isEmpty ? item.regionName : item.regionCode)
+                    .font(.system(size: 11, design: .monospaced)).foregroundColor(AppTheme.textSecondary(dark))
+            }.lineLimit(1).frame(width: width, alignment: .leading).contentShape(Rectangle())
         }
         .buttonStyle(PlainButtonStyle())
         .help(item.tenancyName)
@@ -380,38 +417,19 @@ struct InstancesView: View {
     private func nameCell(_ item: InstanceItem, width: CGFloat) -> some View {
         let remark = item.remark.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasRemark = !remark.isEmpty && remark != "未设置" && remark != "—"
-        return HStack(spacing: 6) {
-            Circle()
-                .fill(statusColor(item))
-                .frame(width: 7, height: 7)
-            VStack(alignment: .leading, spacing: 1) {
+        return VStack(alignment: .leading, spacing: 4) {
+            Button(action: { model.openResourceDetail(item) }) {
                 Text(item.displayName.isEmpty ? "—" : item.displayName)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundColor(AppTheme.textPrimary(dark))
-                    .lineLimit(1)
-                HStack(spacing: 6) {
-                    Text(item.stateLabel)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundColor(statusColor(item))
-                        .lineLimit(1)
-                    if hasRemark {
-                        Text(remark)
-                            .font(.system(size: 13))
-                            .foregroundColor(AppTheme.textSecondary(dark))
-                            .lineLimit(1)
-                    }
-                }
-            }
-            Spacer(minLength: 0)
+                    .font(.system(size: 14, weight: .semibold)).foregroundColor(AppTheme.brand(dark)).lineLimit(1)
+            }.buttonStyle(PlainButtonStyle())
+            Text(hasRemark ? remark : language.text("暂无备注", "No remark"))
+                .font(.system(size: 12)).foregroundColor(AppTheme.textSecondary(dark)).lineLimit(1)
         }
         .frame(width: width, alignment: .leading)
         .contentShape(Rectangle())
-        .onTapGesture(count: 2) {
-            model.openUpdateName(item)
-        }
         .help(hasRemark
-              ? "\(item.stateLabel) · \(item.displayName)\n备注：\(remark)\n双击修改名称"
-              : "\(item.stateLabel) · \(item.displayName)\n双击修改名称")
+              ? "\(item.stateLabel) · \(item.displayName)\n\(remark)"
+              : "\(item.stateLabel) · \(item.displayName)")
     }
 
     private func statusColor(_ item: InstanceItem) -> Color {
@@ -549,6 +567,7 @@ enum InstanceActionPanel {
             items.append(make("stop", "停止", "stop.fill") { model.confirmStop(row) })
         }
         items.append(contentsOf: [
+            make("detail", LanguageManager.shared.text("实例详情", "Instance details"), "info.circle") { model.openResourceDetail(row) },
             make("remark", "修改备注", "note.text") { model.openUpdateRemark(row) },
             make("name", "修改名称", "tag") { model.openUpdateName(row) },
             make("cfg", "修改配置", "cpu") { model.openUpdateConfig(row) },

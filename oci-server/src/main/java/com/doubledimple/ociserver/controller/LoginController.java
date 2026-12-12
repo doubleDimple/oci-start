@@ -14,6 +14,8 @@ import com.doubledimple.ociserver.service.login.LoginTenancyGateService;
 import com.doubledimple.ociserver.service.security.ExportVerificationGuard;
 import com.doubledimple.ociserver.config.annotations.CheckIpBan;
 import com.doubledimple.ociserver.config.exception.IpBannedException;
+import com.doubledimple.ociserver.config.exception.SecurityQuestionRequiredException;
+import com.doubledimple.ociserver.service.LoginAttemptService;
 import com.doubledimple.ociserver.service.mfa.OTPService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.i18n.LocaleContextHolder;
@@ -101,9 +103,12 @@ public class LoginController {
             boolean tenancyGateEnabled = loginTenancyGateService.isGateEnabled();
             boolean tenancyVerified = !tenancyGateEnabled || loginTenancyGateService.isSessionVerified(request);
             boolean revealAuthMethods = !tenancyGateEnabled || tenancyVerified;
+            LoginAttemptService.SecurityQuestionStatus questionStatus = loginFailureGuard.securityQuestionStatus(request);
+            boolean securityQuestionRequired = questionStatus != null && questionStatus.isRequired();
             TurnstileConfig turnstile = systemConfigService.getTurnstileConfig();
             MfaConfig mfa = systemConfigService.getMfaConfig();
             Map<String, Object> config = new LinkedHashMap<>();
+            config.put("authenticated", StpUtil.isLogin());
             config.put("siteLogoName", systemConfigService.getSiteLogoName());
             config.put("publicKey", publicKey);
             config.put("allowRegister", !loginUserService.existsAnyUser());
@@ -120,6 +125,10 @@ public class LoginController {
             config.put("tenancyGateEnabled", tenancyGateEnabled);
             config.put("tenancyVerified", tenancyVerified);
             config.put("verifiedTenancyName", tenancyGateEnabled && tenancyVerified ? loginTenancyGateService.getVerifiedTenancyDisplay(request) : "");
+            config.put("securityQuestionRequired", securityQuestionRequired);
+            config.put("securityQuestion", securityQuestionRequired ? questionStatus.getQuestion() : "");
+            config.put("securityQuestionRemainingAttempts", securityQuestionRequired ? questionStatus.getRemainingAttempts() : 0);
+            config.put("securityQuestionMaxAttempts", securityQuestionRequired ? questionStatus.getMaxAttempts() : 0);
             return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(config);
         } catch (Exception e) {
             log.error("登录页面初始化失败", e);
@@ -137,6 +146,7 @@ public class LoginController {
         try {
             globalLoginGuard.assertAllowed();
             String clientIp = loginFailureGuard.assertAllowed(request);
+            loginFailureGuard.assertNotSecurityQuestionLocked(clientIp);
             if (!loginTenancyGateService.isGateEnabled()) {
                 Map<String, Object> ok = new LinkedHashMap<>();
                 ok.put("success", true);
@@ -152,7 +162,7 @@ public class LoginController {
                 return ResponseEntity.badRequest().cacheControl(CacheControl.noStore()).body(err);
             }
             if (!loginTenancyGateService.verifyAndMarkSession(request, candidate)) {
-                loginFailureGuard.failed(clientIp, "tenancy-gate", true);
+                loginFailureGuard.tenancyFailed(clientIp, candidate);
                 Map<String, Object> err = new LinkedHashMap<>();
                 err.put("success", false);
                 err.put("message", "云账户（租户）名称无效，请核对后重试");
@@ -170,13 +180,63 @@ public class LoginController {
             error.put("loginBlocked", e.isBlocked());
             error.put("loginBlockedUntil", null);
             return ResponseEntity.status(e.isBlocked() ? 403 : 503).cacheControl(CacheControl.noStore()).body(error);
-        } catch (IpBannedException e) {
+        } catch (IpBannedException | SecurityQuestionRequiredException e) {
             throw e;
         } catch (Exception e) {
             log.warn("云账户租户门禁校验异常，异常类型：{}", e.getClass().getSimpleName());
             Map<String, Object> err = new LinkedHashMap<>();
             err.put("success", false);
             err.put("message", "云账户校验失败，请重试");
+            return ResponseEntity.status(500).cacheControl(CacheControl.noStore()).body(err);
+        }
+    }
+
+    /** 校验自定义安全问题答案，回答正确后解除当前来源 IP 的安全问题锁定 */
+    @RequestMapping(value = "/api/auth/verify-security-question", method = RequestMethod.POST)
+    @ResponseBody
+    public ResponseEntity<Map<String, Object>> verifySecurityQuestion(
+            @RequestBody(required = false) Map<String, String> body,
+            HttpServletRequest request) {
+        try {
+            globalLoginGuard.assertAllowed();
+            String clientIp = loginFailureGuard.assertAllowed(request);
+            String answer = body != null ? body.get("answer") : request.getParameter("answer");
+            if (!StringUtils.hasText(answer)) {
+                Map<String, Object> err = new LinkedHashMap<>();
+                err.put("success", false);
+                err.put("unlocked", false);
+                err.put("message", "请输入自定义安全问题答案");
+                return ResponseEntity.badRequest().cacheControl(CacheControl.noStore()).body(err);
+            }
+            LoginAttemptService.SecurityQuestionVerifyResult result = loginFailureGuard.verifySecurityQuestion(clientIp, answer);
+            if (result.isUnlocked()) {
+                Map<String, Object> ok = new LinkedHashMap<>();
+                ok.put("success", true);
+                ok.put("unlocked", true);
+                return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ok);
+            }
+            Map<String, Object> err = new LinkedHashMap<>();
+            err.put("success", false);
+            err.put("unlocked", false);
+            err.put("remainingAttempts", result.getRemainingAttempts());
+            err.put("maxAttempts", result.getThreshold());
+            err.put("message", "安全问题答案错误，还剩 " + result.getRemainingAttempts() + " 次机会");
+            return ResponseEntity.badRequest().cacheControl(CacheControl.noStore()).body(err);
+        } catch (GlobalLoginGuard.LoginGuardException e) {
+            Map<String, Object> error = new LinkedHashMap<>();
+            error.put("success", false);
+            error.put("message", e.getMessage());
+            error.put("loginBlocked", e.isBlocked());
+            error.put("loginBlockedUntil", null);
+            return ResponseEntity.status(e.isBlocked() ? 403 : 503).cacheControl(CacheControl.noStore()).body(error);
+        } catch (IpBannedException e) {
+            throw e;
+        } catch (Exception e) {
+            log.warn("自定义安全问题校验异常，异常类型：{}", e.getClass().getSimpleName());
+            Map<String, Object> err = new LinkedHashMap<>();
+            err.put("success", false);
+            err.put("unlocked", false);
+            err.put("message", "安全问题校验失败，请重试");
             return ResponseEntity.status(500).cacheControl(CacheControl.noStore()).body(err);
         }
     }
@@ -205,8 +265,9 @@ public class LoginController {
         try {
             globalLoginGuard.assertAllowed();
             String clientIp = loginFailureGuard.assertAllowed(request);
+            loginFailureGuard.assertNotSecurityQuestionLocked(clientIp);
             if (!loginTenancyGateService.isSessionVerified(request)) {
-                loginFailureGuard.failed(clientIp, "tenancy-gate", true);
+                loginFailureGuard.tenancyGateBlocked(clientIp, "POST /perform_login");
                 redirectError(response, request, isAjax, mobile, "请先完成云账户（租户）名称校验");
                 return;
             }
@@ -236,7 +297,7 @@ public class LoginController {
                 }
                 try {
                     loginFailureGuard.failed(clientIp, username, e.isUnknownUsername());
-                } catch (IpBannedException failure) {
+                } catch (IpBannedException | SecurityQuestionRequiredException failure) {
                     if (globalFailure != null) throw globalFailure;
                     throw failure;
                 }
@@ -259,7 +320,7 @@ public class LoginController {
                 }
                 try {
                     loginFailureGuard.failed(clientIp, username, false);
-                } catch (IpBannedException failure) {
+                } catch (IpBannedException | SecurityQuestionRequiredException failure) {
                     if (globalFailure != null) throw globalFailure;
                     throw failure;
                 }
@@ -307,7 +368,7 @@ public class LoginController {
             } else {
                 redirectError(response, request, false, mobile, e.getMessage());
             }
-        } catch (IpBannedException e) {
+        } catch (IpBannedException | SecurityQuestionRequiredException e) {
             throw e;
         } catch (Exception e) {
             log.warn("登录失败，异常类型：{}", e.getClass().getSimpleName());

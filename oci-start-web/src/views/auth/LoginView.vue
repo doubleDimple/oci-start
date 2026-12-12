@@ -14,6 +14,7 @@ import {
   resetLoginTenancy,
   sendLoginCode,
   signIn,
+  verifyLoginSecurityQuestion,
   verifyLoginTenancy,
   type AuthBootstrap,
 } from '@/api/auth'
@@ -45,10 +46,15 @@ const showPassword = ref(false)
 const tenancyInput = ref('')
 const tenancyBusy = ref(false)
 const verifiedTenancy = ref('')
+const securityQuestionAnswer = ref('')
+const securityQuestionBusy = ref(false)
 const tenancyGateEnabled = computed(() => config.value?.tenancyGateEnabled === true && !config.value?.allowRegister)
 const tenancyPassed = computed(() => !tenancyGateEnabled.value || !!verifiedTenancy.value || config.value?.tenancyVerified === true)
 const tenancyGateRequired = computed(() => tenancyGateEnabled.value && !tenancyPassed.value)
 const activeTenancyLabel = computed(() => verifiedTenancy.value || config.value?.verifiedTenancyName || '')
+const securityQuestionRequired = computed(() => config.value?.securityQuestionRequired === true && !!config.value?.securityQuestion)
+const securityQuestionText = computed(() => config.value?.securityQuestion || '')
+const securityQuestionRemaining = computed(() => config.value?.securityQuestionRemainingAttempts ?? 0)
 
 const form = reactive({
   username: '',
@@ -69,8 +75,9 @@ const notice = ref<{ type: 'success' | 'error'; key?: string; detail?: string }>
 const challenge = ref<InstanceType<typeof TurnstileChallenge>>()
 const allowed = computed(() => !!config.value && (!config.value.turnstileEnabled || !!form.turnstileToken))
 const loginBlocked = computed(() => config.value?.loginBlocked === true)
-const loginDisabled = computed(() => !allowed.value || loginBlocked.value || loginStateUnavailable.value || configRefreshing.value)
-const tenancyDisabled = computed(() => tenancyBusy.value || loginBlocked.value || loginStateUnavailable.value || configRefreshing.value)
+const loginDisabled = computed(() => !allowed.value || loginBlocked.value || securityQuestionRequired.value || loginStateUnavailable.value || configRefreshing.value)
+const tenancyDisabled = computed(() => tenancyBusy.value || loginBlocked.value || securityQuestionRequired.value || loginStateUnavailable.value || configRefreshing.value)
+const securityQuestionDisabled = computed(() => securityQuestionBusy.value || loginBlocked.value || loginStateUnavailable.value || configRefreshing.value)
 const messageVisible = computed(() => config.value?.messageEnabled && form.method === 'message')
 const mfaVisible = computed(() => config.value?.mfaEnabled && form.method === 'mfa')
 const sending = ref(false)
@@ -105,6 +112,14 @@ async function loadConfig(blocking = true) {
   try {
     const loaded = await fetchAuthBootstrap(language.value, controller.signal)
     if (disposed || controller.signal.aborted) return
+    if (loaded.authenticated === true) {
+      const { pathname, search } = window.location
+      const params = new URLSearchParams(search)
+      if (!params.has('error') && !params.has('tenant')) {
+        window.location.replace(pathname.startsWith('/m/') ? '/m/tenants' : '/index')
+        return
+      }
+    }
     if (!config.value || (form.method === 'message' && !loaded.messageEnabled) || (form.method === 'mfa' && !loaded.mfaEnabled)) {
       form.method = loaded.messageEnabled ? 'message' : 'mfa'
     }
@@ -122,7 +137,7 @@ async function loadConfig(blocking = true) {
     if (!loaded.allowRegister) tab.value = 'login'
   } catch (error) {
     if (!disposed && !controller.signal.aborted) {
-      if (error instanceof AuthError && error.status === 423) {
+      if (error instanceof AuthError && error.status === 423 && !error.securityQuestionRequired) {
         window.location.replace('/vault-unlock')
         return
       }
@@ -149,11 +164,52 @@ async function refreshAfterLoginError(error: unknown) {
   if (error instanceof AuthError && error.loginBlocked && config.value) {
     config.value = { ...config.value, loginBlocked: true, loginBlockedUntil: error.loginBlockedUntil, loginBlockedMessage: error.detail }
   }
+  if (error instanceof AuthError && error.securityQuestionRequired && config.value) {
+    config.value = {
+      ...config.value,
+      securityQuestionRequired: true,
+      securityQuestion: error.securityQuestion || config.value.securityQuestion || '',
+      securityQuestionRemainingAttempts: error.remainingAttempts,
+      securityQuestionMaxAttempts: error.maxAttempts,
+    }
+  }
   if (error instanceof AuthError && error.status === 503) loginStateUnavailable.value = true
   showError(error)
   const failureNotice = notice.value
   await loadConfig(false)
   if (!disposed) notice.value = failureNotice
+}
+
+async function submitSecurityQuestion() {
+  if (securityQuestionDisabled.value || !config.value) return
+  const answer = securityQuestionAnswer.value.trim()
+  if (!answer) {
+    notice.value = { type: 'error', detail: copy.value.securityAnswerRequired }
+    root.value?.querySelector<HTMLInputElement>('#securityQuestionAnswer')?.focus()
+    return
+  }
+  securityQuestionBusy.value = true
+  notice.value = undefined
+  try {
+    await verifyLoginSecurityQuestion(answer, lifetime.signal)
+    if (disposed) return
+    securityQuestionAnswer.value = ''
+    config.value = {
+      ...config.value,
+      securityQuestionRequired: false,
+      securityQuestion: '',
+      securityQuestionRemainingAttempts: 0,
+      securityQuestionMaxAttempts: 0,
+    }
+    notice.value = { type: 'success', detail: copy.value.securityQuestionUnlocked }
+    await loadConfig(false)
+  } catch (error) {
+    if (disposed) return
+    securityQuestionAnswer.value = ''
+    await refreshAfterLoginError(error)
+  } finally {
+    if (!disposed) securityQuestionBusy.value = false
+  }
 }
 
 function changeLocale(value: 'zh' | 'en') {
@@ -504,7 +560,35 @@ onBeforeUnmount(() => {
                   </button>
                 </section>
 
-                <form id="tenancyForm" class="auth-form active" novalidate @submit.prevent="submitTenancy">
+                <form v-if="securityQuestionRequired" id="securityQuestionForm" class="auth-form active" novalidate @submit.prevent="submitSecurityQuestion">
+                  <div class="field form-group">
+                    <label>{{ copy.securityQuestionLabel }}</label>
+                    <p class="auth-subtitle" style="margin: 4px 0 8px; font-weight: 600;">{{ securityQuestionText }}</p>
+                    <small v-if="securityQuestionRemaining > 0" class="auth-subtitle">{{ copy.securityQuestionRemainingPrefix }}{{ securityQuestionRemaining }}</small>
+                  </div>
+                  <div class="field form-group">
+                    <label for="securityQuestionAnswer">{{ copy.securityAnswerLabel }}</label>
+                    <div class="ctrl input-container">
+                      <input
+                        id="securityQuestionAnswer"
+                        v-model="securityQuestionAnswer"
+                        type="text"
+                        name="securityQuestionAnswer"
+                        class="form-control"
+                        autocomplete="off"
+                        maxlength="120"
+                        required
+                        :placeholder="copy.securityAnswerPlaceholder"
+                      />
+                    </div>
+                  </div>
+                  <button id="securityQuestionSubmitButton" type="submit" class="submit btn btn-primary" :class="{ busy: securityQuestionBusy }" :disabled="securityQuestionDisabled">
+                    <span class="spin" aria-hidden="true" />
+                    <span class="txt">{{ securityQuestionBusy ? copy.securityAnswerVerifying : copy.securityAnswerSubmit }}</span>
+                  </button>
+                </form>
+
+                <form v-else id="tenancyForm" class="auth-form active" novalidate @submit.prevent="submitTenancy">
                   <div class="field form-group">
                     <label for="tenancyName">{{ copy.tenancyLabel }}</label>
                     <div class="ctrl input-container has-prefix">
@@ -746,6 +830,35 @@ onBeforeUnmount(() => {
                 </button>
               </section>
 
+                <form v-if="securityQuestionRequired" id="securityQuestionForm" class="auth-form active" novalidate @submit.prevent="submitSecurityQuestion">
+                  <div class="field form-group">
+                    <label>{{ copy.securityQuestionLabel }}</label>
+                    <p class="auth-subtitle" style="margin: 4px 0 8px; font-weight: 600;">{{ securityQuestionText }}</p>
+                    <small v-if="securityQuestionRemaining > 0" class="auth-subtitle">{{ copy.securityQuestionRemainingPrefix }}{{ securityQuestionRemaining }}</small>
+                  </div>
+                  <div class="field form-group">
+                    <label for="securityQuestionAnswer">{{ copy.securityAnswerLabel }}</label>
+                    <div class="ctrl input-container">
+                      <input
+                        id="securityQuestionAnswer"
+                        v-model="securityQuestionAnswer"
+                        type="text"
+                        name="securityQuestionAnswer"
+                        class="form-control"
+                        autocomplete="off"
+                        maxlength="120"
+                        required
+                        :placeholder="copy.securityAnswerPlaceholder"
+                      />
+                    </div>
+                  </div>
+                  <button id="securityQuestionSubmitButton" type="submit" class="submit btn btn-primary" :class="{ busy: securityQuestionBusy }" :disabled="securityQuestionDisabled">
+                    <span class="spin" aria-hidden="true" />
+                    <span class="txt">{{ securityQuestionBusy ? copy.securityAnswerVerifying : copy.securityAnswerSubmit }}</span>
+                  </button>
+                </form>
+
+                <template v-else>
                 <div v-if="tenancyGateEnabled && activeTenancyLabel" id="tenancyContextBar" class="tenancy-context-bar">
                   <div class="tenancy-context-info">
                     <span class="tenancy-context-icon" aria-hidden="true">
@@ -1040,6 +1153,7 @@ onBeforeUnmount(() => {
                   </div>
                   <button type="submit" class="submit btn btn-primary" :disabled="busy || reservedRegistrationName">{{ busy ? t('login.input.sending') : t('login.register') }}</button>
                 </form>
+                </template>
             </template>
           </div>
         </div>

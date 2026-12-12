@@ -17,6 +17,28 @@ public sealed class SecuritySettingsView : UserControl
     private readonly TextBox _newUser = FormFieldFactory.TextField();
     private readonly PasswordBox _newPass = FormFieldFactory.PasswordField();
     private readonly TextBox _logo = FormFieldFactory.TextField();
+    private readonly TextBox _loginTenancy = FormFieldFactory.TextField(watermark: "留空即关闭租户门禁");
+    private readonly TextBox _tenancyMaxFail = FormFieldFactory.TextField("2");
+    private readonly TextBox _credMaxFail = FormFieldFactory.TextField("3");
+    private readonly TextBox _questionMaxFail = FormFieldFactory.TextField("3");
+    private readonly TextBox _globalLockMaxFail = FormFieldFactory.TextField("3");
+    private readonly TextBox _securityQuestion = FormFieldFactory.TextField(watermark: "留空即关闭自定义安全问题");
+    private readonly ComboBox _securityQuestionPreset = new()
+    {
+        Margin = new Thickness(0, 0, 0, 4),
+        Padding = new Thickness(8, 6, 8, 6)
+    };
+    private readonly TextBox _securityAnswer = FormFieldFactory.TextField(watermark: "支持中文；留空则保留原答案");
+    private bool _hasSavedSecurityAnswer;
+    private bool _updatingQuestionPreset;
+    private static readonly string[] SecurityQuestionPresets =
+    {
+        "我第一只宠物的名字是什么？",
+        "我最喜欢的城市是哪里？",
+        "我小学班主任的姓氏是什么？",
+        "对我最重要的一串纪念数字是什么？",
+        "我最常使用的一句专属暗号是什么？"
+    };
     private readonly TextBox _mfaIssuer = FormFieldFactory.TextField("OCI-Start Verify");
 
     private readonly TextBox _ghUser = FormFieldFactory.TextField();
@@ -34,6 +56,7 @@ public sealed class SecuritySettingsView : UserControl
     private readonly TextBox _tsSecret = FormFieldFactory.TextField(watermark: "服务端 Secret Key");
 
     private ModuleSettingsCard _accountCard = null!, _logoCard = null!, _mfaCard = null!;
+    private ModuleSettingsCard _tenancyCard = null!, _loginSecurityCard = null!;
     private ModuleSettingsCard _ghCard = null!, _ggCard = null!;
     private ModuleSettingsCard _tsCard = null!;
 
@@ -59,6 +82,42 @@ public sealed class SecuritySettingsView : UserControl
         _logoCard = new ModuleSettingsCard("站点 Logo", "显示名称", "🏷", accent, false);
         _logoCard.SetBody(FormFieldFactory.Labeled("Logo / 站点名", _logo));
         _logoCard.SetFooter(FormFieldFactory.Primary("保存 Logo", async (_, _) => await SaveLogoAsync()));
+
+        _tenancyCard = new ModuleSettingsCard("登录租户门禁", "两步登录校验", "🏢", accent, false, 460);
+        _tenancyCard.SetBody(
+            FormFieldFactory.Labeled("云账户（租户）名称（留空即关闭）", _loginTenancy),
+            new TextBlock
+            {
+                Text = "2–32 位字母、数字、点、下划线或连字符，以字母或数字开头。",
+                TextWrapping = TextWrapping.Wrap,
+                FontSize = 11,
+                Foreground = (Brush)Application.Current.FindResource("TextSecondaryBrush"),
+                Margin = new Thickness(0, 4, 0, 0)
+            });
+        _tenancyCard.SetFooter(FormFieldFactory.Primary("保存租户门禁", async (_, _) => await SaveLoginTenancyAsync()));
+
+        _securityQuestionPreset.Items.Add("自定义输入（下方自由填写）");
+        foreach (var preset in SecurityQuestionPresets)
+            _securityQuestionPreset.Items.Add(preset);
+        _securityQuestionPreset.SelectedIndex = 0;
+        _securityQuestionPreset.SelectionChanged += (_, _) =>
+        {
+            if (_updatingQuestionPreset) return;
+            if (_securityQuestionPreset.SelectedIndex > 0 && _securityQuestionPreset.SelectedItem is string chosen)
+                _securityQuestion.Text = chosen;
+        };
+        _securityQuestion.TextChanged += (_, _) => SyncQuestionPresetSelection();
+
+        _loginSecurityCard = new ModuleSettingsCard("登录保护策略", "全站封禁开关 · 错误阈值 · 密保解锁", "🛡", mfaAccent, true, 520);
+        _loginSecurityCard.SetBody(
+            FormFieldFactory.Labeled("租户名最大错误次数 (1–20)", _tenancyMaxFail),
+            FormFieldFactory.Labeled("用户名/密码最大错误次数 (1–20)", _credMaxFail),
+            FormFieldFactory.Labeled("安全问题最大答错次数 (1–10)", _questionMaxFail),
+            FormFieldFactory.Labeled("全站封禁失败阈值 (1–50，右上角开关控制全站封禁)", _globalLockMaxFail),
+            FormFieldFactory.Labeled("快捷问题模板", _securityQuestionPreset),
+            FormFieldFactory.Labeled("自定义安全问题（留空即关闭）", _securityQuestion),
+            FormFieldFactory.Labeled("安全问题答案（留空则保留原答案）", _securityAnswer));
+        _loginSecurityCard.SetFooter(FormFieldFactory.Primary("保存安全策略", async (_, _) => await SaveLoginSecurityAsync()));
 
         _mfaCard = new ModuleSettingsCard("MFA", "双因素认证", "🔒", mfaAccent, true);
         _mfaCard.SetBody(FormFieldFactory.Labeled("Issuer", _mfaIssuer));
@@ -106,6 +165,7 @@ public sealed class SecuritySettingsView : UserControl
                 Children =
                 {
                     new EqualHeightCardRow(_accountCard, _logoCard),
+                    new EqualHeightCardRow(_tenancyCard, _loginSecurityCard, 520),
                     new EqualHeightCardRow(_mfaCard, _ghCard, 420),
                     new EqualHeightCardRow(_ggCard, _tsCard, 420),
                 }
@@ -128,6 +188,19 @@ public sealed class SecuritySettingsView : UserControl
             _logo.Text = FirstNonEmpty(
                 JsonUtil.Str(root, "siteLogoName"),
                 JsonUtil.Str(root, "logoName"));
+            _loginTenancy.Text = JsonUtil.Str(root, "loginTenancyName");
+            ApplyObj(root, "loginSecurity", ls =>
+            {
+                _tenancyMaxFail.Text = Math.Max(1, JsonUtil.Int(ls, "tenancyMaxFailures")).ToString();
+                _credMaxFail.Text = Math.Max(1, JsonUtil.Int(ls, "credentialMaxFailures")).ToString();
+                _questionMaxFail.Text = Math.Max(1, JsonUtil.Int(ls, "securityQuestionMaxFailures")).ToString();
+                _loginSecurityCard.IsEnabledToggle = !ls.ContainsKey("globalLockEnabled") || JsonUtil.Bool(ls, "globalLockEnabled");
+                _globalLockMaxFail.Text = Math.Max(1, JsonUtil.Int(ls, "globalLockMaxFailures")).ToString();
+                _securityQuestion.Text = JsonUtil.Str(ls, "securityQuestion");
+                SyncQuestionPresetSelection();
+                _hasSavedSecurityAnswer = JsonUtil.Bool(ls, "hasSecurityAnswer");
+                _securityAnswer.Text = "";
+            });
             if (string.IsNullOrEmpty(_logo.Text) && root.TryGetValue("logo", out var logoEl)
                 && logoEl.ValueKind == System.Text.Json.JsonValueKind.Object)
                 _logo.Text = JsonUtil.Str(JsonUtil.ToDict(logoEl), "logoName");
@@ -180,6 +253,21 @@ public sealed class SecuritySettingsView : UserControl
         return "";
     }
 
+    private void SyncQuestionPresetSelection()
+    {
+        _updatingQuestionPreset = true;
+        try
+        {
+            var current = (_securityQuestion.Text ?? "").Trim();
+            var idx = Array.IndexOf(SecurityQuestionPresets, current);
+            _securityQuestionPreset.SelectedIndex = idx >= 0 ? idx + 1 : 0;
+        }
+        finally
+        {
+            _updatingQuestionPreset = false;
+        }
+    }
+
     private async Task SaveAccountAsync()
     {
         try
@@ -203,6 +291,58 @@ public sealed class SecuritySettingsView : UserControl
             if ((int)status is < 200 or >= 300) throw ApiError.Server("保存 Logo 失败");
             ApiClient.EnsureApiOk(data, "保存 Logo 失败");
             ToastService.Success("Logo 已保存");
+        }
+        catch (Exception ex) { ToastService.Error(ex is ApiError ae ? ae.Message : ex.Message); }
+    }
+
+    private async Task SaveLoginTenancyAsync()
+    {
+        try
+        {
+            var raw = await _api.PostJsonAsync("/api/system/settings/login-tenancy", new
+            {
+                tenancyName = (_loginTenancy.Text ?? "").Trim()
+            }).ConfigureAwait(true);
+            ApiClient.EnsureApiOk(raw, "登录租户门禁保存失败");
+            ToastService.Success("登录租户门禁已保存");
+        }
+        catch (Exception ex) { ToastService.Error(ex is ApiError ae ? ae.Message : ex.Message); }
+    }
+
+    private async Task SaveLoginSecurityAsync()
+    {
+        try
+        {
+            if (!int.TryParse((_tenancyMaxFail.Text ?? "").Trim(), out var tenancyMax) || tenancyMax < 1 || tenancyMax > 20)
+                throw ApiError.Server("租户名最大错误次数需在 1–20 之间。");
+            if (!int.TryParse((_credMaxFail.Text ?? "").Trim(), out var credMax) || credMax < 1 || credMax > 20)
+                throw ApiError.Server("用户名/密码最大错误次数需在 1–20 之间。");
+            if (!int.TryParse((_questionMaxFail.Text ?? "").Trim(), out var qMax) || qMax < 1 || qMax > 10)
+                throw ApiError.Server("安全问题最大答错次数需在 1–10 之间。");
+            if (!int.TryParse((_globalLockMaxFail.Text ?? "").Trim(), out var globalMax) || globalMax < 1 || globalMax > 50)
+                throw ApiError.Server("全站封禁阈值需在 1–50 之间。");
+
+            var question = (_securityQuestion.Text ?? "").Trim();
+            var answer = (_securityAnswer.Text ?? "").Trim();
+            var keepAnswer = !string.IsNullOrEmpty(question) && string.IsNullOrEmpty(answer) && _hasSavedSecurityAnswer;
+            if (!string.IsNullOrEmpty(question) && string.IsNullOrEmpty(answer) && !keepAnswer)
+                throw ApiError.Server("设置自定义安全问题时，必须同时设置安全问题答案。");
+
+            var raw = await _api.PostJsonAsync("/api/system/settings/login-security", new
+            {
+                tenancyMaxFailures = tenancyMax,
+                credentialMaxFailures = credMax,
+                securityQuestionMaxFailures = qMax,
+                globalLockEnabled = _loginSecurityCard.IsEnabledToggle != false,
+                globalLockMaxFailures = globalMax,
+                securityQuestion = question,
+                securityAnswer = string.IsNullOrEmpty(question) ? "" : answer,
+                keepAnswer
+            }).ConfigureAwait(true);
+            ApiClient.EnsureApiOk(raw, "登录安全策略保存失败");
+            _securityAnswer.Password = "";
+            ToastService.Success("登录安全策略已保存");
+            await LoadAsync();
         }
         catch (Exception ex) { ToastService.Error(ex is ApiError ae ? ae.Message : ex.Message); }
     }

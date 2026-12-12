@@ -116,8 +116,21 @@ public sealed class ApiClient
         return Encoding.UTF8.GetString(data);
     }
 
-    public sealed record LoginBootstrap(string? PublicKey, bool AllowRegister, bool GithubEnabled,
-        bool GoogleEnabled, bool UsesLegacyHtml = false, bool TurnstileEnabled = false);
+    public sealed record LoginBootstrap(
+        string? PublicKey,
+        bool AllowRegister,
+        bool GithubEnabled,
+        bool GoogleEnabled,
+        bool UsesLegacyHtml = false,
+        bool TurnstileEnabled = false,
+        bool TenancyGateEnabled = false,
+        bool TenancyVerified = false,
+        string VerifiedTenancyName = "",
+        bool LoginBlocked = false,
+        string? LoginBlockedMessage = null,
+        bool SecurityQuestionRequired = false,
+        string SecurityQuestion = "",
+        int SecurityQuestionRemainingAttempts = 0);
 
     public async Task<LoginBootstrap> GetLoginBootstrapAsync(CancellationToken ct = default)
     {
@@ -155,9 +168,20 @@ public sealed class ApiClient
                 || value.ValueKind is not (System.Text.Json.JsonValueKind.True or System.Text.Json.JsonValueKind.False))
                 throw ApiError.InvalidResponse();
         }
-        return new LoginBootstrap(publicKey.GetString(), JsonUtil.Bool(body, "allowRegister"),
-            JsonUtil.Bool(body, "githubEnabled"), JsonUtil.Bool(body, "googleEnabled"),
-            TurnstileEnabled: JsonUtil.Bool(body, "turnstileEnabled"));
+        return new LoginBootstrap(
+            publicKey.GetString(),
+            JsonUtil.Bool(body, "allowRegister"),
+            JsonUtil.Bool(body, "githubEnabled"),
+            JsonUtil.Bool(body, "googleEnabled"),
+            TurnstileEnabled: JsonUtil.Bool(body, "turnstileEnabled"),
+            TenancyGateEnabled: JsonUtil.Bool(body, "tenancyGateEnabled"),
+            TenancyVerified: JsonUtil.Bool(body, "tenancyVerified"),
+            VerifiedTenancyName: JsonUtil.Str(body, "verifiedTenancyName"),
+            LoginBlocked: JsonUtil.Bool(body, "loginBlocked"),
+            LoginBlockedMessage: JsonUtil.Str(body, "loginBlockedMessage"),
+            SecurityQuestionRequired: JsonUtil.Bool(body, "securityQuestionRequired"),
+            SecurityQuestion: JsonUtil.Str(body, "securityQuestion"),
+            SecurityQuestionRemainingAttempts: JsonUtil.Int(body, "securityQuestionRemainingAttempts"));
     }
 
     public async Task<byte[]> PostJsonAsync(
@@ -214,7 +238,7 @@ public sealed class ApiClient
         AttachCookie(req);
         using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
         var data = await resp.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
-        if (resp.StatusCode == HttpStatusCode.Unauthorized)
+        if (resp.StatusCode == HttpStatusCode.Unauthorized && !string.Equals(path, "/perform_login", StringComparison.Ordinal))
         {
             Unauthorized?.Invoke();
             throw ApiError.Unauthorized();
@@ -409,7 +433,7 @@ public sealed class ApiClient
 
     private void EnsureSuccess(HttpResponseMessage resp, byte[] data)
     {
-        if (resp.StatusCode == HttpStatusCode.Unauthorized)
+        if (resp.StatusCode == HttpStatusCode.Unauthorized && !string.Equals(path, "/perform_login", StringComparison.Ordinal))
         {
             Unauthorized?.Invoke();
             throw ApiError.Unauthorized();

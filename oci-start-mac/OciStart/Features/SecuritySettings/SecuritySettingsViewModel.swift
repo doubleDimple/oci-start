@@ -4,6 +4,8 @@ import AppKit
 
 @MainActor
 final class SecuritySettingsViewModel: ObservableObject {
+    @Published var loginTenancyName = ""
+    @Published var loginSecurity = LoginSecurityForm()
     @Published var currentUsername = ""
     @Published var siteLogoName = "OCI-START"
     @Published var currentPassword = ""
@@ -36,7 +38,7 @@ final class SecuritySettingsViewModel: ObservableObject {
         guard let baseline = baseline else { return false }
         var currentMfa = mfa
         currentMfa.secretKey = ""; currentMfa.qrCodeBase64 = ""; currentMfa.verifyCode = ""
-        return siteLogoName != baseline.siteLogoName || github != baseline.github || google != baseline.google
+        return loginTenancyName != baseline.loginTenancyName || loginSecurity != baseline.loginSecurity || siteLogoName != baseline.siteLogoName || github != baseline.github || google != baseline.google
             || currentMfa != baseline.mfa || turnstile != baseline.turnstile
             || !currentPassword.isEmpty || !newUsername.isEmpty || !newPassword.isEmpty || !confirmPassword.isEmpty
     }
@@ -62,6 +64,8 @@ final class SecuritySettingsViewModel: ObservableObject {
         do {
             let snapshot = try await service.fetchConfigs()
             guard active, current == generation else { return }
+            loginTenancyName = snapshot.loginTenancyName
+            loginSecurity = snapshot.loginSecurity
             currentUsername = snapshot.currentUsername; siteLogoName = snapshot.siteLogoName
             github = snapshot.github; google = snapshot.google; mfa = snapshot.mfa
             turnstile = snapshot.turnstile
@@ -81,7 +85,7 @@ final class SecuritySettingsViewModel: ObservableObject {
     func clearAccount() { currentPassword = ""; newUsername = ""; newPassword = ""; confirmPassword = "" }
     func hideMfa() { mfa.secretKey = ""; mfa.qrCodeBase64 = ""; mfa.verifyCode = "" }
     private func clearSecrets() {
-        clearAccount(); github.clientSecret = ""; google.clientSecret = ""; turnstile.secretKey = ""; hideMfa()
+        clearAccount(); github.clientSecret = ""; google.clientSecret = ""; turnstile.secretKey = ""; loginSecurity.securityAnswer = ""; hideMfa()
     }
     func setMfaVerifyCode(_ raw: String) { mfa.verifyCode = String(raw.filter { $0.isASCII && $0.isNumber }.prefix(6)) }
     func copyMfaSecret() {
@@ -109,6 +113,40 @@ final class SecuritySettingsViewModel: ObservableObject {
         let name = siteLogoName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard validation({ try require(!name.isEmpty && name.count <= 15, "站点名称应为 1–15 个字符。") }) else { return }
         submit("logo", confirmation: "将站点名称修改为「\(name)」。") { try await self.service.updateLogoName(name) }
+    }
+
+    func saveLoginTenancy() {
+        let name = loginTenancyName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let language = LanguageManager.shared
+        guard validation({
+            try require(name.isEmpty || name.range(of: #"^[A-Za-z0-9][A-Za-z0-9._-]{1,31}$"#, options: .regularExpression) != nil,
+                        language.text("请输入 2–32 位租户名称。", "Enter a tenancy name of 2–32 characters."))
+        }) else { return }
+        let message = name.isEmpty ? language.text("停用登录租户门禁。", "Disable the login tenancy gate.")
+            : language.text("登录时将要求输入此租户名称。", "Require this tenancy name at sign-in.")
+        submit("tenancy", confirmation: message) { try await self.service.updateLoginTenancy(name) }
+    }
+
+    func saveLoginSecurity() {
+        let language = LanguageManager.shared
+        loginSecurity.securityQuestion = loginSecurity.securityQuestion.trimmingCharacters(in: .whitespacesAndNewlines)
+        let question = loginSecurity.securityQuestion
+        let answer = loginSecurity.securityAnswer.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard validation({
+            try require((1...20).contains(loginSecurity.tenancyMaxFailures), language.text("租户名最大错误次数需在 1–20 之间。", "Tenancy max failures must be 1–20."))
+            try require((1...20).contains(loginSecurity.credentialMaxFailures), language.text("用户名/密码最大错误次数需在 1–20 之间。", "Credential max failures must be 1–20."))
+            try require((1...10).contains(loginSecurity.securityQuestionMaxFailures), language.text("安全问题最大答错次数需在 1–10 之间。", "Security question max failures must be 1–10."))
+            try require((1...50).contains(loginSecurity.globalLockMaxFailures), language.text("全站封禁阈值需在 1–50 之间。", "Global lock threshold must be 1–50."))
+            try require(question.count <= 120, language.text("自定义安全问题长度不能超过 120 个字符。", "Security question must be 120 characters or fewer."))
+            if !question.isEmpty {
+                let keepExisting = loginSecurity.answerMode == .keep && loginSecurity.hasSecurityAnswer
+                try require(!answer.isEmpty || keepExisting, language.text("设置自定义安全问题时，必须同时设置安全问题答案。", "An answer is required when configuring a security question."))
+            }
+        }) else { return }
+        let form = loginSecurity
+        submit("loginSecurity", confirmation: language.text("保存登录防爆破阈值、全站封禁开关与自定义安全问题配置。", "Save login failure limits, global lock switch, and custom security question.")) {
+            try await self.service.updateLoginSecurity(form)
+        }
     }
 
     func updateAccount() {

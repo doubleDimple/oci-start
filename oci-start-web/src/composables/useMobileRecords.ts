@@ -1,5 +1,5 @@
 import type { ComputedRef, InjectionKey } from 'vue'
-import type { LocationQuery, LocationQueryRaw, RouteLocationNormalized } from 'vue-router'
+import type { LocationQuery, LocationQueryRaw, RouteLocationNormalized, Router } from 'vue-router'
 
 export interface MobileRecordsContext {
   enabled: ComputedRef<boolean>
@@ -53,6 +53,36 @@ export function mobileRecordCloseQuery(query: LocationQuery, listId: string): Lo
 export function mobileRecordBackMethod(current: string, target: string, previous: unknown): 'back' | 'replace' | 'none' {
   if (target === current) return 'none'
   return previous === target ? 'back' : 'replace'
+}
+
+export function backFromMobileRecord(router: Router, route: RouteLocationNormalized, listId: string): boolean {
+  const query = mobileRecordBackQuery(route.query, listId)
+  if (!query) return false
+  const location = { path: route.path, hash: route.hash, query }
+  const method = mobileRecordBackMethod(route.fullPath, router.resolve(location).fullPath, window.history.state?.back)
+  if (method === 'back') router.back()
+  else if (method === 'replace') void router.replace(location)
+  return true
+}
+
+/** List data belongs to its page, account and filters. A selected row only changes its presentation. */
+export function mobileRecordPageLocation(route: RouteLocationNormalized) {
+  const query = { ...route.query }
+  delete query.mobileRecord
+  delete query.mobileRecordParents
+  if (route.meta.canonicalPath === '/tenants/list' && !route.meta.mobileTenantTool) delete query.detail
+  return { path: route.path, hash: route.hash, query }
+}
+
+export function mobileListScrollPositions(root: HTMLElement | null) {
+  const positions: Array<{ element: HTMLElement; top: number; left: number }> = []
+  for (let element = root; element; element = element.parentElement) {
+    const style = getComputedStyle(element)
+    if (/(auto|scroll)/.test(`${style.overflowY} ${style.overflowX}`) || element === document.scrollingElement) {
+      positions.push({ element, top: element.scrollTop, left: element.scrollLeft })
+    }
+  }
+  return positions
 }
 
 /** A record drilldown keeps the business page and its account/filter context. */

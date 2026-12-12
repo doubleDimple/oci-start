@@ -158,7 +158,7 @@ enum DashboardFormat {
     static func size(_ bytes: Double) -> String {
         if bytes <= 0 { return "0 B" }
         let k = 1024.0
-        let sizes = ["B", "KB", "MB", "GB", "TB"]
+        let sizes = ["B", "KiB", "MiB", "GiB", "TiB"]
         let i = max(0, min(sizes.count - 1, Int(floor(log(bytes) / log(k)))))
         let value = bytes / pow(k, Double(i))
         return String(format: "%.2f %@", value, sizes[i])
@@ -172,9 +172,9 @@ enum DashboardFormat {
     /// uploadSpeed / downloadSpeed are KB/s
     static func speed(_ kbps: Double) -> String {
         if kbps < 1024 {
-            return String(format: "%.2f KB/s", kbps)
+            return String(format: "%.2f KiB/s", kbps)
         }
-        return String(format: "%.2f MB/s", kbps / 1024)
+        return String(format: "%.2f MiB/s", kbps / 1024)
     }
 
     static func uptime(_ seconds: Double) -> String {
@@ -199,7 +199,40 @@ enum DashboardFormat {
 
 struct NetworkSample: Identifiable, Equatable {
     let id = UUID()
+    let sampledAt: Date
     let timeLabel: String
-    let upload: Double
-    let download: Double
+    let upload, download: Double
+    let cpu, memory, disk, processes, threads: Double
+}
+
+/// Current OCI inventory and period-scoped activity from /api/dashboard/business.
+struct DashboardBusinessSnapshot: Decodable {
+    struct Bucket: Decodable, Identifiable {
+        let key: String
+        let label: String
+        let count: Int
+        var id: String { key }
+    }
+
+    struct Activity: Decodable {
+        struct Day: Decodable, Identifiable {
+            let date: String
+            let success, failed, unknown: Int
+            var id: String { date }
+            var total: Int { success + failed + unknown }
+        }
+        let total, success, failed, unknown: Int
+        let daily: [Day]
+    }
+
+    let days: Int
+    let startDate, endDate, timeZone: String
+    let generatedAt: Double
+    let accounts, instances, regions, ocpus, memoryGiB, bootVolumeGiB: Int
+    let knownCpuInstances, knownMemoryInstances, knownVolumeInstances: Int
+    let accountStates, instanceStates, architectures, monitoring: [Bucket]
+    let regionRanking, tenantRanking: [Bucket]
+    let planTypes, entityTypes, accountAges, regionSpans: [Bucket]?
+    let operations, email: Activity
+    let launch: DashboardStats
 }

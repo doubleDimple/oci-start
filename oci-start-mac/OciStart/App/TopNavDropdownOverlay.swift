@@ -36,7 +36,7 @@ struct TopNavDropdownOverlay: View {
                 if chrome.open == .search && !header.showMessages {
                     searchPanel
                         .padding(.top, topBarHeight + 4)
-                        .padding(.leading, (navigation.sidebarCollapsed ? AppTheme.sidebarCollapsedWidth : AppTheme.sidebarWidth) + AppTheme.pagePadding + 48)
+                        .padding(.leading, AppTheme.pagePadding + 36 + 24 + TopNavView.brandWidth)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
@@ -60,6 +60,7 @@ struct TopNavDropdownOverlay: View {
                         levelTitle: header.levelBadgeTitle,
                         level: header.levelBadgeLevel,
                         cloudProvider: session.cloudProvider,
+                        onProvider: { id in chrome.close(); session.setCloudProvider(id) },
                         onAsset: {
                             chrome.close()
                             header.openAssetAnalysis()
@@ -68,7 +69,8 @@ struct TopNavDropdownOverlay: View {
                             chrome.close()
                             navigation.select(.auditLogs)
                         },
-                        onAbout: {
+                        onAbout: { chrome.close(); navigation.select(.author) },
+                        onVersion: {
                             chrome.close()
                             header.showAbout = true
                             Task { await header.checkVersion() }
@@ -99,7 +101,7 @@ struct TopNavDropdownOverlay: View {
     }
 
     private var searchPanel: some View {
-        let results = NavigationCatalog.filtered(search: navigation.searchText, cloudType: 1).flatMap { $0.1 }
+        let results = NavigationCatalog.filtered(search: navigation.searchText, cloudType: session.cloudProvider).flatMap { $0.1 }
         return VStack(alignment: .leading, spacing: 0) {
             Text(language.text("找到 \(results.count) 个页面", "\(results.count) matching pages"))
                 .font(.system(size: AppTheme.secondarySize))

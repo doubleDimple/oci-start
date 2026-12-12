@@ -17,6 +17,7 @@ import com.doubledimple.ociserver.pojo.request.FeishuConfig;
 import com.doubledimple.ociserver.pojo.request.FeishuConfigRequest;
 import com.doubledimple.ociserver.pojo.request.GoogleConfig;
 import com.doubledimple.ociserver.pojo.request.GoogleConfigRequest;
+import com.doubledimple.ociserver.pojo.request.LoginSecurityConfig;
 import com.doubledimple.ociserver.pojo.request.MfaConfig;
 import com.doubledimple.ociserver.pojo.request.MfaConfigRequest;
 import com.doubledimple.ociserver.pojo.request.ProxyConfig;
@@ -42,6 +43,7 @@ import com.doubledimple.ociserver.pojo.request.VPSConfig;
 import com.doubledimple.ociserver.pojo.request.VPSConfigRequest;
 import com.doubledimple.ociserver.config.task.DynamicIpCheckTask;
 import com.doubledimple.ociserver.service.mfa.QRCodeService;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.context.annotation.Lazy;
@@ -1145,6 +1147,179 @@ public class SystemConfigService {
         }
         saveOrUpdateConfig("security.login.tenancy.name", trimmed);
         return trimmed;
+    }
+
+    public static final String KEY_LOGIN_TENANCY_MAX_FAILURES = "security.login.tenancy.max-failures";
+    public static final String KEY_LOGIN_CREDENTIAL_MAX_FAILURES = "security.login.credential.max-failures";
+    public static final String KEY_LOGIN_QUESTION_MAX_FAILURES = "security.login.question.max-failures";
+    public static final String KEY_LOGIN_GLOBAL_LOCK_ENABLED = "security.login.global-lock.enabled";
+    public static final String KEY_LOGIN_GLOBAL_LOCK_MAX_FAILURES = "security.login.global-lock.max-failures";
+    public static final String KEY_LOGIN_QUESTION_TEXT = "security.login.question.text";
+    public static final String KEY_LOGIN_QUESTION_ANSWER_HASH = "security.login.question.answer-hash";
+
+    private static final BCryptPasswordEncoder SECURITY_ANSWER_ENCODER = new BCryptPasswordEncoder();
+
+    public LoginSecurityConfig getLoginSecurityConfig() {
+        LoginSecurityConfig config = new LoginSecurityConfig();
+        config.setTenancyMaxFailures(readIntConfig(
+                KEY_LOGIN_TENANCY_MAX_FAILURES, LoginSecurityConfig.DEFAULT_TENANCY_MAX_FAILURES, 1, 20));
+        config.setCredentialMaxFailures(readIntConfig(
+                KEY_LOGIN_CREDENTIAL_MAX_FAILURES, LoginSecurityConfig.DEFAULT_CREDENTIAL_MAX_FAILURES, 1, 20));
+        config.setSecurityQuestionMaxFailures(readIntConfig(
+                KEY_LOGIN_QUESTION_MAX_FAILURES, LoginSecurityConfig.DEFAULT_SECURITY_QUESTION_MAX_FAILURES, 1, 10));
+        config.setGlobalLockEnabled(systemConfigRepository.findByKey(KEY_LOGIN_GLOBAL_LOCK_ENABLED)
+                .map(SystemConfig::isEnabled)
+                .orElse(LoginSecurityConfig.DEFAULT_GLOBAL_LOCK_ENABLED));
+        config.setGlobalLockMaxFailures(readIntConfig(
+                KEY_LOGIN_GLOBAL_LOCK_MAX_FAILURES, LoginSecurityConfig.DEFAULT_GLOBAL_LOCK_MAX_FAILURES, 1, 50));
+        String question = systemConfigRepository.findByKey(KEY_LOGIN_QUESTION_TEXT)
+                .map(SystemConfig::getValue)
+                .map(String::trim)
+                .orElse("");
+        String answerHash = systemConfigRepository.findByKey(KEY_LOGIN_QUESTION_ANSWER_HASH)
+                .map(SystemConfig::getValue)
+                .map(String::trim)
+                .orElse("");
+        config.setSecurityQuestion(question);
+        config.setHasSecurityAnswer(StringUtils.isNotBlank(answerHash));
+        config.setSecurityAnswer("");
+        config.setKeepAnswer(true);
+        return config;
+    }
+
+    public boolean isCredentialMaxFailuresConfigured() {
+        return systemConfigRepository.findByKey(KEY_LOGIN_CREDENTIAL_MAX_FAILURES)
+                .map(SystemConfig::getValue)
+                .map(String::trim)
+                .filter(StringUtils::isNotBlank)
+                .isPresent();
+    }
+
+    public LoginSecurityConfig updateLoginSecurityConfig(LoginSecurityConfig request) {
+        if (request == null) {
+            throw new IllegalArgumentException("登录安全策略参数不能为空");
+        }
+        int tenancyMax = validateRange(request.getTenancyMaxFailures(), 1, 20, "租户名最大错误次数需在 1–20 之间");
+        int credentialMax = validateRange(request.getCredentialMaxFailures(), 1, 20, "用户名/密码最大错误次数需在 1–20 之间");
+        int questionMax = validateRange(request.getSecurityQuestionMaxFailures(), 1, 10, "安全问题最大答错次数需在 1–10 之间");
+        int globalMax = validateRange(request.getGlobalLockMaxFailures(), 1, 50, "全站封禁阈值需在 1–50 之间");
+
+        String question = request.getSecurityQuestion() == null ? "" : request.getSecurityQuestion().trim();
+        if (question.length() > 120) {
+            throw new IllegalArgumentException("自定义安全问题长度不能超过 120 个字符");
+        }
+        if (containsControlChars(question)) {
+            throw new IllegalArgumentException("自定义安全问题包含非法控制字符");
+        }
+
+        String existingHash = systemConfigRepository.findByKey(KEY_LOGIN_QUESTION_ANSWER_HASH)
+                .map(SystemConfig::getValue)
+                .map(String::trim)
+                .orElse("");
+        String rawAnswer = request.getSecurityAnswer() == null ? "" : request.getSecurityAnswer().trim();
+        if (rawAnswer.length() > 120) {
+            throw new IllegalArgumentException("安全问题答案长度不能超过 120 个字符");
+        }
+        if (containsControlChars(rawAnswer)) {
+            throw new IllegalArgumentException("安全问题答案包含非法控制字符");
+        }
+
+        String nextHash;
+        if (question.isEmpty()) {
+            nextHash = "";
+        } else if (StringUtils.isNotBlank(rawAnswer)) {
+            nextHash = SECURITY_ANSWER_ENCODER.encode(sha256HexUtf8(rawAnswer));
+        } else if (request.isKeepAnswer() && StringUtils.isNotBlank(existingHash)) {
+            nextHash = existingHash;
+        } else {
+            throw new IllegalArgumentException("设置自定义安全问题时，必须同时设置安全问题答案");
+        }
+
+        saveOrUpdateConfig(KEY_LOGIN_TENANCY_MAX_FAILURES, String.valueOf(tenancyMax));
+        saveOrUpdateConfig(KEY_LOGIN_CREDENTIAL_MAX_FAILURES, String.valueOf(credentialMax));
+        saveOrUpdateConfig(KEY_LOGIN_QUESTION_MAX_FAILURES, String.valueOf(questionMax));
+        saveOrUpdateConfig(KEY_LOGIN_GLOBAL_LOCK_MAX_FAILURES, String.valueOf(globalMax));
+        saveOrUpdateConfig(KEY_LOGIN_QUESTION_TEXT, question);
+        saveOrUpdateConfig(KEY_LOGIN_QUESTION_ANSWER_HASH, nextHash);
+
+        SystemConfig globalEnabled = systemConfigRepository.findByKey(KEY_LOGIN_GLOBAL_LOCK_ENABLED)
+                .orElse(new SystemConfig());
+        globalEnabled.setKey(KEY_LOGIN_GLOBAL_LOCK_ENABLED);
+        globalEnabled.setEnabled(request.isGlobalLockEnabled());
+        globalEnabled.setValue(String.valueOf(request.isGlobalLockEnabled()));
+        systemConfigRepository.save(globalEnabled);
+
+        return getLoginSecurityConfig();
+    }
+
+    public boolean verifySecurityQuestionAnswer(String rawAnswer) {
+        if (StringUtils.isBlank(rawAnswer)) {
+            return false;
+        }
+        String storedHash = systemConfigRepository.findByKey(KEY_LOGIN_QUESTION_ANSWER_HASH)
+                .map(SystemConfig::getValue)
+                .map(String::trim)
+                .orElse("");
+        if (StringUtils.isBlank(storedHash)) {
+            return false;
+        }
+        String trimmed = rawAnswer.trim();
+        try {
+            if (SECURITY_ANSWER_ENCODER.matches(sha256HexUtf8(trimmed), storedHash)) {
+                return true;
+            }
+            if (trimmed.getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= 72) {
+                return SECURITY_ANSWER_ENCODER.matches(trimmed, storedHash);
+            }
+            return false;
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
+    private static String sha256HexUtf8(String input) {
+        try {
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+            byte[] digest = md.digest(input.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder(digest.length * 2);
+            for (byte b : digest) {
+                sb.append(String.format("%02x", b));
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            throw new IllegalStateException("SHA-256 unavailable", e);
+        }
+    }
+
+    private int readIntConfig(String key, int defaultValue, int min, int max) {
+        return systemConfigRepository.findByKey(key)
+                .map(SystemConfig::getValue)
+                .map(String::trim)
+                .map(value -> {
+                    try {
+                        int parsed = Integer.parseInt(value);
+                        return (parsed >= min && parsed <= max) ? parsed : defaultValue;
+                    } catch (NumberFormatException e) {
+                        return defaultValue;
+                    }
+                })
+                .orElse(defaultValue);
+    }
+
+    private static int validateRange(int value, int min, int max, String message) {
+        if (value < min || value > max) {
+            throw new IllegalArgumentException(message);
+        }
+        return value;
+    }
+
+    private static boolean containsControlChars(String value) {
+        for (int i = 0; i < value.length(); i++) {
+            if (Character.isISOControl(value.charAt(i))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

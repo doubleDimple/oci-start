@@ -11,6 +11,7 @@ import com.doubledimple.ociserver.service.login.LoginFailureGuard;
 import com.doubledimple.ociserver.service.login.GlobalLoginGuard;
 import com.doubledimple.ociserver.service.login.LoginTenancyGateService;
 import com.doubledimple.ociserver.config.exception.IpBannedException;
+import com.doubledimple.ociserver.config.exception.SecurityQuestionRequiredException;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import cn.dev33.satoken.stp.StpUtil;
@@ -96,8 +97,9 @@ public class GithubLoginController extends BaseController {
         try {
             globalLoginGuard.assertAllowed();
             String clientIp = loginFailureGuard.assertAllowed(request);
+            loginFailureGuard.assertNotSecurityQuestionLocked(clientIp);
             if (loginTenancyGateService != null && !loginTenancyGateService.isSessionVerified(request)) {
-                loginFailureGuard.failed(clientIp, "tenancy-gate", true);
+                loginFailureGuard.tenancyGateBlocked(clientIp, "GET /api/github/login/url");
                 return ResponseEntity.status(HttpStatus.FORBIDDEN)
                         .cacheControl(CacheControl.noStore()).body("请先完成云账户（租户）名称校验");
             }
@@ -121,7 +123,7 @@ public class GithubLoginController extends BaseController {
         } catch (GlobalLoginGuard.LoginGuardException e) {
             return ResponseEntity.status(e.isBlocked() ? HttpStatus.FORBIDDEN : HttpStatus.SERVICE_UNAVAILABLE)
                     .cacheControl(CacheControl.noStore()).body(e.getMessage());
-        } catch (IpBannedException e) {
+        } catch (IpBannedException | SecurityQuestionRequiredException e) {
             throw e;
         } catch (Exception e) {
             log.error("获取GitHub登录URL失败", e);
@@ -187,7 +189,7 @@ public class GithubLoginController extends BaseController {
         } catch (GlobalLoginGuard.LoginGuardException e) {
             String loginUrl = isMobileRequest(request) ? "/m/login" : "/login";
             response.sendRedirect(loginUrl + "?error=" + URLEncoder.encode(e.getMessage(), StandardCharsets.UTF_8.name()));
-        } catch (IpBannedException e) {
+        } catch (IpBannedException | SecurityQuestionRequiredException e) {
             throw e;
         } catch (Exception e) {
             log.error("GitHub Login fail", e);

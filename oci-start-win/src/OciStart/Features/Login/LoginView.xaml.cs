@@ -189,6 +189,7 @@ public partial class LoginView : UserControl
 
         var user = (UserBox.Text ?? "").Trim();
         var pass = PassBox.Password ?? "";
+        var tenancy = (TenancyBox.Text ?? "").Trim();
         if (string.IsNullOrEmpty(user) || string.IsNullOrEmpty(pass))
         {
             ShowError("请输入用户名和密码。");
@@ -200,9 +201,23 @@ public partial class LoginView : UserControl
         EnterButton.IsEnabled = false;
         try
         {
-            await _auth.LoginAsync(user, pass).ConfigureAwait(true);
+            await _auth.LoginAsync(user, pass, tenancyName: string.IsNullOrEmpty(tenancy) ? null : tenancy).ConfigureAwait(true);
+            SecurityQuestionPanel.Visibility = Visibility.Collapsed;
             _session.MarkLoggedIn(user);
             LoginSucceeded?.Invoke(this, EventArgs.Empty);
+        }
+        catch (SecurityQuestionChallengeException sqe)
+        {
+            ShowSecurityQuestionChallenge(sqe.Question, sqe.RemainingAttempts);
+            ShowError(sqe.Message);
+            RefreshStatusAndBootState();
+        }
+        catch (TenancyGateRequiredException tge)
+        {
+            TenancyPanel.Visibility = Visibility.Visible;
+            TenancyBox.Focus();
+            ShowError(tge.Message);
+            RefreshStatusAndBootState();
         }
         catch (Exception ex)
         {
@@ -214,6 +229,53 @@ public partial class LoginView : UserControl
             _session.SetBusy(false);
             EnterButton.IsEnabled = true;
         }
+    }
+
+    private async void OnVerifySecurityQuestion(object sender, RoutedEventArgs e)
+    {
+        ErrorText.Visibility = Visibility.Collapsed;
+        var answer = (SecurityAnswerBox.Text ?? "").Trim();
+        if (string.IsNullOrEmpty(answer))
+        {
+            ShowError("请输入自定义安全问题答案。");
+            return;
+        }
+
+        VerifyQuestionButton.IsEnabled = false;
+        EnterButton.IsEnabled = false;
+        StatusText.Text = "正在校验安全问题…";
+        try
+        {
+            await _auth.VerifySecurityQuestionAsync(answer).ConfigureAwait(true);
+            SecurityAnswerBox.Text = "";
+            SecurityQuestionPanel.Visibility = Visibility.Collapsed;
+            StatusText.Text = "安全问题验证通过，已解除锁定，请继续登录。";
+        }
+        catch (Exception ex)
+        {
+            SecurityAnswerBox.Text = "";
+            ShowError(ex is ApiError ae ? ae.Message : ex.Message);
+            try
+            {
+                var latest = await _auth.GetBootstrapAsync().ConfigureAwait(true);
+                if (latest.SecurityQuestionRequired)
+                    ShowSecurityQuestionChallenge(latest.SecurityQuestion, latest.SecurityQuestionRemainingAttempts);
+            }
+            catch { }
+        }
+        finally
+        {
+            VerifyQuestionButton.IsEnabled = true;
+            EnterButton.IsEnabled = true;
+        }
+    }
+
+    private void ShowSecurityQuestionChallenge(string question, int remainingAttempts)
+    {
+        SecurityQuestionText.Text = question;
+        SecurityQuestionRemainingText.Text = remainingAttempts > 0 ? $"剩余验证次数：{remainingAttempts}" : "";
+        SecurityQuestionPanel.Visibility = Visibility.Visible;
+        SecurityAnswerBox.Focus();
     }
 
     private void ShowError(string msg)

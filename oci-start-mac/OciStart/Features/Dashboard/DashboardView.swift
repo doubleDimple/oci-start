@@ -2,21 +2,42 @@ import SwiftUI
 
 /// Native system monitor using the Vue console's shared visual tokens.
 struct DashboardView: View {
-    @EnvironmentObject private var session: AppSession
     @EnvironmentObject private var appearance: AppearanceController
     @StateObject private var model = DashboardViewModel()
+    @ObservedObject private var language = LanguageManager.shared
+    @State private var showHost = false
+    @State private var panelWidth: CGFloat = 0
+    @State private var selectedMetrics: Set<String> = ["cpu", "memory", "disk"]
 
     private var dark: Bool { appearance.isDarkEffective }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                pageHeader
-                if let err = model.errorText, !err.isEmpty {
-                    errorBanner(err)
+                HStack(spacing: 4) {
+                    viewTab(language.text("业务总览", "Business overview"), icon: "chart.bar", host: false)
+                    viewTab(language.text("主机监控", "Host monitoring"), icon: "cpu", host: true)
                 }
-                statsGrid
-                monitorGrid
+                Divider()
+                if showHost {
+                    VStack(alignment: .leading, spacing: 16) {
+                        pageHeader
+                        if let err = model.errorText, !err.isEmpty {
+                            errorBanner(err)
+                        }
+                        if !model.history.isEmpty {
+                            statsGrid
+                            monitorGrid
+                        } else if model.isLoading {
+                            ProgressView(language.text("正在读取主机指标", "Loading host metrics"))
+                                .frame(maxWidth: .infinity).padding(32)
+                        }
+                    }
+                    .onAppear { model.start() }
+                    .onDisappear { model.stop() }
+                } else {
+                    DashboardBusinessView()
+                }
             }
             .padding(.horizontal, 24)
             .padding(.top, 8)
@@ -25,30 +46,61 @@ struct DashboardView: View {
         }
         .background(DashboardTheme.bg(dark).ignoresSafeArea())
         .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
-        .onAppear { model.start() }
-        .onDisappear { model.stop() }
         .onReceive(NotificationCenter.default.publisher(for: .ociReloadCurrentPage)) { _ in
-            Task { await model.refreshAll() }
+            if showHost { model.refresh() }
         }
+    }
+
+    private func viewTab(_ title: String, icon: String, host: Bool) -> some View {
+        Button { showHost = host } label: {
+            Label(title, systemImage: icon)
+                .font(.system(size: 14, weight: .semibold))
+                .padding(.horizontal, 14).padding(.vertical, 8)
+                .foregroundColor(showHost == host ? AppTheme.sidebarActive : DashboardTheme.muted(dark))
+                .background(showHost == host ? AppTheme.statusBg(AppTheme.sidebarActive, dark) : Color.clear)
+                .cornerRadius(AppTheme.controlRadius)
+        }
+        .buttonStyle(PlainButtonStyle())
+        .accessibility(addTraits: showHost == host ? .isSelected : [])
     }
 
     // MARK: - Header
 
     private var pageHeader: some View {
-        HStack(alignment: .center) {
-            Spacer()
-            HStack(spacing: 7) {
-                Circle()
-                    .fill(DashboardTheme.green(dark))
-                    .frame(width: 7, height: 7)
-                Text(model.lastUpdateText)
-                    .font(.system(size: 13))
-                    .foregroundColor(DashboardTheme.muted(dark))
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Image(systemName: "desktopcomputer")
+                Text(model.metrics.hostname.isEmpty ? language.text("服务器", "Server") : model.metrics.hostname)
+                    .font(.system(size: 18, weight: .semibold))
+                Spacer()
+                if !model.history.isEmpty {
+                    Circle().fill(model.paused || model.errorText != nil ? DashboardTheme.orange(dark) : DashboardTheme.green(dark))
+                        .frame(width: 7, height: 7)
+                    Text(model.lastUpdateText)
+                        .font(.caption).foregroundColor(DashboardTheme.muted(dark))
+                }
             }
-            AppButton(title: "刷新", systemImage: "arrow.clockwise", kind: .secondary) {
-                Task { await model.refreshAll() }
+            HStack(spacing: 10) {
+                Picker(language.text("时间范围", "Time range"), selection: $model.windowMinutes) {
+                    ForEach([5, 15, 60], id: \.self) { minutes in
+                        Text("\(minutes) min").tag(minutes)
+                    }
+                }
+                .labelsHidden().pickerStyle(SegmentedPickerStyle()).frame(width: 170)
+                Picker(language.text("采样间隔", "Interval"), selection: Binding(get: { model.interval }, set: { model.selectInterval($0) })) {
+                    ForEach([5, 10, 30], id: \.self) { seconds in Text("\(seconds) s").tag(seconds) }
+                }.frame(maxWidth: 145)
+                Spacer()
+                AppButton(title: model.paused ? language.text("继续", "Resume") : language.text("暂停", "Pause"),
+                          systemImage: model.paused ? "play.fill" : "pause.fill", kind: .secondary) {
+                    model.togglePause()
+                }
+                AppButton(title: language.text("刷新", "Refresh"), systemImage: "arrow.clockwise", kind: .secondary) {
+                    model.refresh()
+                }.disabled(model.isLoading)
             }
         }
+        .foregroundColor(DashboardTheme.text(dark))
     }
 
     private func errorBanner(_ text: String) -> some View {
@@ -57,440 +109,242 @@ struct DashboardView: View {
             Text(text)
                 .font(.system(size: 14))
             Spacer()
-            Button("重试") {
-                Task { await model.refreshAll() }
+            Button(language.text("重试", "Retry")) {
+                model.refresh()
             }
             .buttonStyle(PlainButtonStyle())
         }
         .foregroundColor(DashboardTheme.red(dark))
         .padding(12)
         .background(DashboardTheme.red(dark).opacity(0.1))
-        .cornerRadius(10)
+        .cornerRadius(AppTheme.cardRadius)
     }
-
-    // MARK: - Stats (5 cards)
 
     private var statsGrid: some View {
-        // 5 equal columns, equal height
-        HStack(alignment: .top, spacing: 14) {
-            statCard(icon: "slider.horizontal.3", iconBg: Color(hex: "3b82f6"), title: "总API数",
-                     value: "\(model.stats.totalApiCalls)", valueColor: nil)
-            statCard(icon: "cpu", iconBg: Color(hex: "22c55e"), title: "总Boot实例数",
-                     value: "\(model.stats.totalBootInstances)", valueColor: nil)
-            statCard(icon: "arrow.triangle.2.circlepath", iconBg: Color(hex: "f97316"), title: "总抢机次数",
-                     value: "\(model.stats.totalAttempts)", valueColor: nil)
-            statCard(icon: "checkmark.circle.fill", iconBg: Color(hex: "06b6d4"), title: "抢机成功次数",
-                     value: "\(model.stats.successfulAttempts)", valueColor: nil)
-            statCard(icon: "xmark.circle.fill", iconBg: Color(hex: "ef4444"), title: "抢机失败次数",
-                     value: "\(model.stats.failCounts)", valueColor: DashboardTheme.red(dark))
+        let data = model.metrics
+        let samples = model.visibleSamples
+        return LazyVGrid(columns: [GridItem(.adaptive(minimum: 145), spacing: 12)], spacing: 12) {
+            hostMetric("CPU", String(format: "%.1f%%", data.cpuUsage), data.cpuModel,
+                       color: DashboardTheme.blue(dark), samples: samples.map(\.cpu))
+            hostMetric(language.text("内存", "Memory"), String(format: "%.1f%%", data.memoryUsage), DashboardFormat.memoryMB(data.usedMemory),
+                       color: DashboardTheme.purple(dark), samples: samples.map(\.memory))
+            hostMetric(language.text("磁盘", "Disk"), String(format: "%.1f%%", data.diskUsage), DashboardFormat.size(data.diskUsed),
+                       color: DashboardTheme.orange(dark), samples: samples.map(\.disk))
+            hostMetric(language.text("网络吞吐", "Network throughput"), DashboardFormat.speed(data.uploadSpeed + data.downloadSpeed),
+                       language.text("上传 + 下载", "Upload + download"), color: DashboardTheme.cyan(dark),
+                       samples: samples.map { $0.upload + $0.download })
         }
-        .frame(height: 118)
     }
 
-    private func statCard(icon: String, iconBg: Color, title: String, value: String, valueColor: Color?) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 10)
-                        .fill(iconBg.opacity(0.14))
-                        .frame(width: 40, height: 40)
-                    Image(systemName: icon)
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(iconBg)
-                }
-                Spacer(minLength: 4)
-                Text(title)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundColor(DashboardTheme.muted(dark))
-                    .multilineTextAlignment(.trailing)
-                    .lineLimit(2)
-                    .frame(height: 28, alignment: .topTrailing)
-            }
-            Spacer(minLength: 0)
-            Text(value)
-                .font(.system(size: 28, weight: .bold))
-                .foregroundColor(valueColor ?? DashboardTheme.text(dark))
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
-                .frame(maxWidth: .infinity, alignment: .leading)
+    private func hostMetric(_ title: String, _ value: String, _ detail: String, color: Color, samples: [Double]) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text(title).font(.system(size: 13, weight: .semibold)).foregroundColor(DashboardTheme.muted(dark))
+            Text(value).font(.system(size: 23, weight: .bold).monospacedDigit())
+                .foregroundColor(DashboardTheme.text(dark)).lineLimit(1).minimumScaleFactor(0.65)
+            Text(detail.isEmpty ? "—" : detail).font(.caption).foregroundColor(DashboardTheme.muted(dark)).lineLimit(1)
+            GeometryReader { geometry in
+                Path { line in
+                    guard samples.count >= 2 else { return }
+                    let ceiling = max(1, samples.max() ?? 1)
+                    for (index, value) in samples.enumerated() {
+                        let x = geometry.size.width * CGFloat(index) / CGFloat(samples.count - 1)
+                        let y = geometry.size.height * CGFloat(1 - max(0, value) / ceiling)
+                        let point = CGPoint(x: x, y: y)
+                        if index == 0 { line.move(to: point) } else { line.addLine(to: point) }
+                    }
+                }.stroke(color, lineWidth: 1.5)
+            }.frame(height: 22).accessibility(hidden: true)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 14)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(DashboardTheme.surface(dark))
-        .overlay(
-            RoundedRectangle(cornerRadius: 18)
-                .stroke(DashboardTheme.border(dark), lineWidth: 1)
-        )
-        .cornerRadius(18)
+        .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+        .background(DashboardTheme.surface(dark)).cornerRadius(AppTheme.cardRadius)
+        .overlay(RoundedRectangle(cornerRadius: AppTheme.cardRadius).stroke(DashboardTheme.border(dark), lineWidth: 1))
     }
-
-    // MARK: - Monitor grid
 
     private var monitorGrid: some View {
-        // Web layout: 3 columns; network spans 2. Equal height per row.
-        VStack(spacing: 16) {
-            HStack(alignment: .top, spacing: 16) {
-                equalCard { cpuCard }
-                equalCard { memoryCard }
-                equalCard { systemCard }
-            }
-            .frame(minHeight: 420)
-
-            HStack(alignment: .top, spacing: 16) {
-                equalCard { networkCard }
-                    .layoutPriority(2)
-                equalCard { diskCard }
-                    .layoutPriority(1)
-            }
-            .frame(minHeight: 420)
-        }
-    }
-
-    /// Stretch card to fill the row height (same size as siblings).
-    private func equalCard<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        content()
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-    }
-
-    // MARK: Cards
-
-    private var cpuCard: some View {
-        monitorCard(
-            icon: "cpu",
-            iconColor: DashboardTheme.blue(dark),
-            title: "CPU信息",
-            subtitle: model.metrics.cpuModel.isEmpty ? "加载中..." : model.metrics.cpuModel,
-            gaugeValue: min(100, model.metrics.cpuUsage),
-            gaugeLabel: "\(Int(min(100, model.metrics.cpuUsage.rounded())))%",
-            details: [
-                ("物理核心", "\(model.metrics.cpuPhysicalCount) C"),
-                ("逻辑核心", "\(model.metrics.cpuLogicalCount) C"),
-                ("CPU温度", model.metrics.cpuTemperature > 0
-                    ? String(format: "%.1f°C", model.metrics.cpuTemperature) : "N/A"),
-                ("主频", String(format: "%.2f GHz", model.metrics.cpuFrequency))
-            ]
-        )
-    }
-
-    private var memoryCard: some View {
-        let totalGB = model.metrics.totalMemory / 1024
-        return monitorCard(
-            icon: "rectangle.stack.fill",
-            iconColor: DashboardTheme.purple(dark),
-            title: "内存使用",
-            subtitle: model.metrics.totalMemory > 0
-                ? String(format: "总内存: %.1f GB", totalGB) : "加载中...",
-            gaugeValue: min(100, model.metrics.memoryUsage),
-            gaugeLabel: "\(Int(model.metrics.memoryUsage.rounded()))%",
-            details: [
-                ("总内存", DashboardFormat.memoryMB(model.metrics.totalMemory)),
-                ("已用内存", DashboardFormat.memoryMB(model.metrics.usedMemory)),
-                ("可用内存", DashboardFormat.memoryMB(model.metrics.availableMemory)),
-                ("交换空间", String(format: "%.0fMB / %.0fMB",
-                                   model.metrics.swapUsed, model.metrics.swapTotal))
-            ]
-        )
-    }
-
-    private var systemCard: some View {
-        // web: uptime gauge vs half of 10 years
-        let maxUptime = 315_360_000.0 / 2
-        let uptimePct = min((model.metrics.systemUptime / maxUptime) * 100, 100)
-        return monitorCard(
-            icon: "desktopcomputer",
-            iconColor: DashboardTheme.green(dark),
-            title: "系统信息",
-            subtitle: model.metrics.hostname.isEmpty ? "加载中..." : model.metrics.hostname,
-            gaugeValue: uptimePct,
-            gaugeLabel: DashboardFormat.uptimeDays(model.metrics.systemUptime),
-            details: [
-                ("操作系统", model.metrics.osName.isEmpty ? "-" : model.metrics.osName),
-                ("系统架构", model.metrics.osArch.isEmpty ? "-" : model.metrics.osArch),
-                ("运行时间", DashboardFormat.uptime(model.metrics.systemUptime)),
-                ("进程数", "\(model.metrics.totalProcesses)"),
-                ("线程数", "\(model.metrics.threadCount)")
-            ]
-        )
-    }
-
-    private var diskCard: some View {
-        monitorCard(
-            icon: "externaldrive.fill",
-            iconColor: DashboardTheme.orange(dark),
-            title: "磁盘使用",
-            subtitle: "存储状态监控",
-            gaugeValue: min(100, model.metrics.diskUsage),
-            gaugeLabel: "\(Int(model.metrics.diskUsage.rounded()))%",
-            details: [
-                ("总容量", DashboardFormat.size(model.metrics.diskTotal)),
-                ("已用空间", DashboardFormat.size(model.metrics.diskUsed)),
-                ("可用空间", DashboardFormat.size(model.metrics.diskFree)),
-                ("读写速度", "-")
-            ]
-        )
-    }
-
-    private var networkCard: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            cardHeader(
-                icon: "network",
-                iconColor: DashboardTheme.cyan(dark),
-                title: "网络流量",
-                subtitle: "实时流量监控"
-            )
-
-            NetworkTrafficChart(samples: model.networkHistory, dark: dark)
-                .frame(maxWidth: .infinity)
-                .frame(height: 168)
-                .padding(.bottom, 12)
-
-            Spacer(minLength: 0)
-
-            detailList([
-                ("上传速度", DashboardFormat.speed(model.metrics.uploadSpeed)),
-                ("下载速度", DashboardFormat.speed(model.metrics.downloadSpeed)),
-                ("总发送", DashboardFormat.size(model.metrics.totalUploadBytes)),
-                ("总接收", DashboardFormat.size(model.metrics.totalDownloadBytes))
-            ], fixedRows: 5)
-        }
-        .padding(22)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(DashboardTheme.surface(dark))
-        .overlay(
-            RoundedRectangle(cornerRadius: 18)
-                .stroke(DashboardTheme.border(dark), lineWidth: 1)
-        )
-        .cornerRadius(18)
-    }
-
-    private func monitorCard(
-        icon: String,
-        iconColor: Color,
-        title: String,
-        subtitle: String,
-        gaugeValue: Double,
-        gaugeLabel: String,
-        details: [(String, String)]
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            cardHeader(icon: icon, iconColor: iconColor, title: title, subtitle: subtitle)
-            DashboardGauge(value: gaugeValue, label: gaugeLabel, dark: dark)
-                .frame(width: 148, height: 148)
-                .frame(maxWidth: .infinity)
-                .padding(.bottom, 16)
-            Spacer(minLength: 0)
-            // Always 5 rows so CPU / 内存 / 系统 / 磁盘 cards share identical detail area height
-            detailList(details, fixedRows: 5)
-        }
-        .padding(22)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(DashboardTheme.surface(dark))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12)
-                .stroke(DashboardTheme.border(dark), lineWidth: 1)
-        )
-        .cornerRadius(12)
-    }
-
-    private func cardHeader(icon: String, iconColor: Color, title: String, subtitle: String) -> some View {
-        HStack(spacing: 14) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 12)
-                    .fill(iconColor.opacity(0.12))
-                    .frame(width: 44, height: 44)
-                Image(systemName: icon)
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundColor(iconColor)
-            }
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundColor(DashboardTheme.text(dark))
-                    .lineLimit(1)
-                Text(subtitle)
-                    .font(.system(size: 13))
-                    .foregroundColor(DashboardTheme.muted(dark))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Spacer(minLength: 0)
-        }
-        .frame(height: 52, alignment: .center)
-        .padding(.bottom, 16)
-    }
-
-    /// Fixed-height detail rows so all cards in a row share the same content box size.
-    private func detailList(_ items: [(String, String)], fixedRows: Int = 5) -> some View {
-        let rowH: CGFloat = 34
-        var rows = items
-        while rows.count < fixedRows {
-            rows.append(("", ""))
-        }
-        if rows.count > fixedRows {
-            rows = Array(rows.prefix(fixedRows))
-        }
-
-        return VStack(spacing: 0) {
-            Rectangle()
-                .fill(DashboardTheme.border(dark))
-                .frame(height: 1)
-            ForEach(Array(rows.enumerated()), id: \.offset) { idx, item in
-                HStack(alignment: .center) {
-                    Text(item.0.isEmpty ? " " : item.0)
-                        .font(.system(size: 13))
-                        .foregroundColor(DashboardTheme.muted(dark))
-                        .lineLimit(1)
-                    Spacer(minLength: 8)
-                    Text(item.1.isEmpty ? " " : item.1)
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundColor(DashboardTheme.text(dark))
-                        .multilineTextAlignment(.trailing)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                .frame(height: rowH)
-                .opacity(item.0.isEmpty && item.1.isEmpty ? 0 : 1)
-                if idx < rows.count - 1 {
-                    Rectangle()
-                        .fill(DashboardTheme.border(dark))
-                        .frame(height: 1)
-                }
-            }
-        }
-        .frame(height: 1 + CGFloat(fixedRows) * rowH + CGFloat(fixedRows - 1) * 1)
-    }
-}
-
-// MARK: - Gauge (web conic-gradient style)
-
-struct DashboardGauge: View {
-    let value: Double
-    let label: String
-    let dark: Bool
-
-    private var clamped: Double { min(100, max(0, value)) }
-
-    private var color: Color {
-        if clamped <= 60 { return Color(hex: "22c55e") }
-        if clamped <= 80 { return Color(hex: "f97316") }
-        return Color(hex: "ef4444")
-    }
-
-    var body: some View {
-        ZStack {
-            Circle()
-                .stroke(DashboardTheme.gaugeTrack(dark), lineWidth: 14)
-            Circle()
-                .trim(from: 0, to: CGFloat(clamped / 100))
-                .stroke(color, style: StrokeStyle(lineWidth: 14, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-            Circle()
-                .fill(DashboardTheme.gaugeCenter(dark))
-                .padding(22)
-                .shadow(color: Color.black.opacity(dark ? 0.4 : 0.08), radius: 6, y: 2)
-            Text(label)
-                .font(.system(size: 20, weight: .bold))
-                .foregroundColor(color)
-                .lineLimit(1)
-                .minimumScaleFactor(0.5)
-                .padding(.horizontal, 28)
-        }
-    }
-}
-
-// MARK: - Network chart
-
-struct NetworkTrafficChart: View {
-    let samples: [NetworkSample]
-    let dark: Bool
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 16) {
-                legendDot(Color(hex: "3b82f6"), "上传")
-                legendDot(Color(hex: "22c55e"), "下载")
+        VStack(alignment: .leading, spacing: 16) {
+            panelRow { resourcePanel } right: { capacityPanel }
+            panelRow { networkPanel } right: { systemPanel }
+            HStack {
+                Text(language.text("\(model.visibleSamples.count) 个采样点", "\(model.visibleSamples.count) samples"))
                 Spacer()
-                Text("KB/s")
-                    .font(.system(size: 11))
-                    .foregroundColor(DashboardTheme.muted(dark))
-            }
-            GeometryReader { geo in
-                let w = geo.size.width
-                let h = geo.size.height
-                let maxY = max(1, samples.map { max($0.upload, $0.download) }.max() ?? 1) * 1.15
+                Text(model.lastUpdateText)
+            }.font(.caption).foregroundColor(DashboardTheme.muted(dark))
+        }
+        .background(GeometryReader { proxy in
+            Color.clear.onAppear { panelWidth = proxy.size.width }.onChange(of: proxy.size.width) { panelWidth = $0 }
+        })
+    }
 
-                ZStack {
-                    // grid
-                    Path { p in
-                        for i in 0..<4 {
-                            let y = h * CGFloat(i) / 3
-                            p.move(to: CGPoint(x: 0, y: y))
-                            p.addLine(to: CGPoint(x: w, y: y))
-                        }
-                    }
-                    .stroke(DashboardTheme.border(dark).opacity(0.5), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
+    @ViewBuilder private func panelRow<L: View, R: View>(@ViewBuilder left: () -> L, @ViewBuilder right: () -> R) -> some View {
+        if panelWidth >= 770 {
+            HStack(alignment: .top, spacing: 16) { left(); right().frame(width: (panelWidth - 16) * 0.365) }
+        } else { VStack(spacing: 16) { left(); right() } }
+    }
 
-                    if samples.count >= 2 {
-                        areaPath(samples.map(\.upload), maxY: maxY, size: geo.size, color: Color(hex: "3b82f6"))
-                        areaPath(samples.map(\.download), maxY: maxY, size: geo.size, color: Color(hex: "22c55e"))
-                    } else {
-                        Text("等待流量数据…")
-                            .font(.system(size: 12))
-                            .foregroundColor(DashboardTheme.muted(dark))
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+    private var resourceSeries: [HostPlotSeries] {
+        let samples = model.visibleSamples
+        return [
+            HostPlotSeries(id: "cpu", title: "CPU", color: DashboardTheme.blue(dark), values: samples.map(\.cpu)),
+            HostPlotSeries(id: "memory", title: language.text("内存", "Memory"), color: DashboardTheme.green(dark), values: samples.map(\.memory)),
+            HostPlotSeries(id: "disk", title: language.text("磁盘", "Disk"), color: DashboardTheme.orange(dark), values: samples.map(\.disk))
+        ]
+    }
+
+    private var resourcePanel: some View {
+        let series = resourceSeries
+        return SectionCard(title: language.text("资源使用趋势", "Resource utilization")) {
+            HStack {
+                ForEach(series) { metric in
+                    Button {
+                        if selectedMetrics.contains(metric.id) {
+                            if selectedMetrics.count > 1 { selectedMetrics.remove(metric.id) }
+                        } else { selectedMetrics.insert(metric.id) }
+                    } label: {
+                        HStack(spacing: 4) { Circle().fill(metric.color).frame(width: 7, height: 7); Text(metric.title) }
+                            .font(.caption).padding(5).opacity(selectedMetrics.contains(metric.id) ? 1 : 0.45)
                     }
+                    .buttonStyle(PlainButtonStyle())
+                    .accessibility(addTraits: selectedMetrics.contains(metric.id) ? [.isSelected] : [])
                 }
             }
-        }
-        .padding(10)
-        .background(DashboardTheme.bg(dark).opacity(0.35))
-        .cornerRadius(10)
-    }
-
-    private func legendDot(_ color: Color, _ title: String) -> some View {
-        HStack(spacing: 6) {
-            Circle().fill(color).frame(width: 8, height: 8)
-            Text(title)
-                .font(.system(size: 12))
-                .foregroundColor(DashboardTheme.muted(dark))
-        }
-    }
-
-    private func areaPath(_ values: [Double], maxY: Double, size: CGSize, color: Color) -> some View {
-        let n = values.count
-        guard n > 1 else { return AnyView(EmptyView()) }
-        let w = size.width
-        let h = size.height
-
-        func pt(_ i: Int) -> CGPoint {
-            let x = w * CGFloat(i) / CGFloat(n - 1)
-            let y = h - h * CGFloat(values[i] / maxY)
-            return CGPoint(x: x, y: y)
-        }
-
-        var line = Path()
-        line.move(to: pt(0))
-        for i in 1..<n { line.addLine(to: pt(i)) }
-
-        var fill = Path()
-        fill.move(to: CGPoint(x: pt(0).x, y: h))
-        fill.addLine(to: pt(0))
-        for i in 1..<n { fill.addLine(to: pt(i)) }
-        fill.addLine(to: CGPoint(x: pt(n - 1).x, y: h))
-        fill.closeSubpath()
-
-        return AnyView(
-            ZStack {
-                fill.fill(color.opacity(0.08))
-                line.stroke(color, style: StrokeStyle(lineWidth: 2, lineJoin: .round))
+            timeline(series.filter { selectedMetrics.contains($0.id) }, ceiling: 100).frame(height: 175)
+            Divider()
+            HStack {
+                stat(language.text("CPU 平均", "Average CPU"), pct(average(series[0].values)))
+                stat(language.text("内存峰值", "Peak memory"), pct(series[1].values.max()))
+                stat(language.text("磁盘峰值", "Peak disk"), pct(series[2].values.max()))
             }
-        )
+        }
+    }
+
+    private var capacityPanel: some View {
+        let m = model.metrics
+        return SectionCard(title: language.text("容量分布", "Capacity")) {
+            HStack(spacing: 12) {
+                capacityRing(language.text("内存", "Memory"), m.memoryUsage, DashboardTheme.green(dark),
+                             total: DashboardFormat.memoryMB(m.totalMemory), used: DashboardFormat.memoryMB(m.usedMemory), free: DashboardFormat.memoryMB(m.availableMemory))
+                capacityRing(language.text("磁盘", "Disk"), m.diskUsage, DashboardTheme.orange(dark),
+                             total: DashboardFormat.size(m.diskTotal), used: DashboardFormat.size(m.diskUsed), free: DashboardFormat.size(m.diskFree))
+            }.padding(.vertical, 12)
+            Divider()
+            fact(language.text("交换空间", "Swap"), m.swapTotal == 0 ? language.text("未配置", "No swap") : "\(DashboardFormat.memoryMB(m.swapUsed)) / \(DashboardFormat.memoryMB(m.swapTotal))")
+        }
+    }
+
+    private func capacityRing(_ title: String, _ percent: Double, _ color: Color, total: String, used: String, free: String) -> some View {
+        VStack(spacing: 6) {
+            ZStack {
+                Circle().stroke(AppTheme.inputBg(dark), lineWidth: 9)
+                Circle().trim(from: 0, to: CGFloat(min(100, max(0, percent)) / 100))
+                    .stroke(color, lineWidth: 9).rotationEffect(.degrees(-90))
+                VStack { Text(pct(percent)).font(.headline); Text(title).font(.caption) }
+            }.frame(width: 86, height: 86).padding(.vertical, 10)
+            Text(total).fontWeight(.semibold)
+            Text(language.text("已用 ", "Used ") + used)
+            Text(language.text("可用 ", "Free ") + free)
+        }.font(.caption).frame(maxWidth: .infinity)
+    }
+
+    private var networkPanel: some View {
+        let m = model.metrics, samples = model.visibleSamples
+        let up = HostPlotSeries(id: "up", title: language.text("上传", "Upload"), color: DashboardTheme.blue(dark), values: samples.map(\.upload))
+        let down = HostPlotSeries(id: "down", title: language.text("下载", "Download"), color: DashboardTheme.green(dark), values: samples.map(\.download))
+        return SectionCard(title: language.text("网络流量趋势", "Network throughput")) {
+            HStack {
+                stat(language.text("累计上传", "Total upload"), DashboardFormat.size(m.totalUploadBytes))
+                stat(language.text("累计下载", "Total download"), DashboardFormat.size(m.totalDownloadBytes))
+                Text("KiB/s").font(.caption)
+            }
+            HStack(spacing: 12) {
+                ForEach([up, down]) { metric in Label(metric.title, systemImage: "circle.fill").font(.caption).foregroundColor(metric.color) }
+            }
+            timeline([up, down]).frame(height: 155)
+            Divider()
+            HStack {
+                stat(language.text("平均下载", "Average download"), speed(average(down.values)))
+                stat(language.text("上传峰值", "Peak upload"), speed(up.values.max()))
+                stat(language.text("下载峰值", "Peak download"), speed(down.values.max()))
+            }
+        }
+    }
+
+    private var systemPanel: some View {
+        let m = model.metrics, samples = model.visibleSamples
+        let procs = HostPlotSeries(id: "processes", title: language.text("进程", "Processes"), color: DashboardTheme.green(dark), values: samples.map(\.processes))
+        let threads = HostPlotSeries(id: "threads", title: language.text("线程", "Threads"), color: DashboardTheme.orange(dark), values: samples.map(\.threads))
+        return SectionCard(title: language.text("系统信息", "Host information")) {
+            HStack {
+                Image(systemName: "clock")
+                stat(language.text("运行时间", "Uptime"), DashboardFormat.uptime(m.systemUptime))
+            }.padding(10).background(AppTheme.statusBg(AppTheme.sidebarActive, dark)).cornerRadius(AppTheme.controlRadius)
+            fact(language.text("操作系统", "Operating system"), m.osName)
+            fact(language.text("架构", "Architecture"), m.osArch)
+            fact(language.text("处理器", "CPU model"), m.cpuModel)
+            fact(language.text("物理 / 逻辑核心", "Physical / logical cores"), "\(m.cpuPhysicalCount) / \(m.cpuLogicalCount)")
+            fact(language.text("频率 / 温度", "Frequency / temperature"), String(format: "%.2f GHz / %.1f °C", m.cpuFrequency, m.cpuTemperature))
+            Divider()
+            HStack { stat(procs.title, String(m.totalProcesses)); stat(threads.title, String(m.threadCount)) }
+            timeline([procs, threads], labels: false).frame(height: 42)
+        }
+    }
+
+    private func stat(_ title: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.caption).foregroundColor(DashboardTheme.muted(dark))
+            Text(value).font(.system(size: 14, weight: .semibold).monospacedDigit()).lineLimit(1).minimumScaleFactor(0.7)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+    private func fact(_ title: String, _ value: String) -> some View {
+        HStack {
+            Text(title).font(.caption).foregroundColor(DashboardTheme.muted(dark))
+            Spacer(minLength: 5)
+            Text(value.isEmpty ? "—" : value).font(.caption).lineLimit(1).truncationMode(.middle).help(value)
+        }
+    }
+    private func average(_ values: [Double]) -> Double? { values.isEmpty ? nil : values.reduce(0, +) / Double(values.count) }
+    private func pct(_ value: Double?) -> String { value.map { String(format: "%.1f%%", $0) } ?? "—" }
+    private func speed(_ value: Double?) -> String { value.map(DashboardFormat.speed) ?? "—" }
+
+    private func timeline(_ series: [HostPlotSeries], ceiling: Double? = nil, labels: Bool = true) -> some View {
+        let samples = model.visibleSamples
+        let maxY = ceiling ?? max(1, series.compactMap { $0.values.max() }.max() ?? 1) * 1.08
+        return VStack(spacing: 4) {
+            ZStack {
+                GeometryReader { geo in
+                    Path { path in
+                        for i in 0...3 {
+                            let y = geo.size.height * CGFloat(i) / 3
+                            path.move(to: CGPoint(x: 0, y: y)); path.addLine(to: CGPoint(x: geo.size.width, y: y))
+                        }
+                    }.stroke(AppTheme.border(dark), style: StrokeStyle(lineWidth: 0.7, dash: [3, 4]))
+                    ForEach(series) { metric in
+                        Path { path in
+                            guard let first = samples.first?.sampledAt, let last = samples.last?.sampledAt,
+                                  last > first, metric.values.count == samples.count else { return }
+                            for (index, value) in metric.values.enumerated() {
+                                let x = samples[index].sampledAt.timeIntervalSince(first) / last.timeIntervalSince(first)
+                                let p = CGPoint(x: geo.size.width * CGFloat(x), y: geo.size.height * CGFloat(1 - min(1, max(0, value / maxY))))
+                                if index == 0 { path.move(to: p) } else { path.addLine(to: p) }
+                            }
+                        }.stroke(metric.color, lineWidth: 2)
+                    }
+                }
+                if samples.count < 2 && labels {
+                    Text(language.text("正在收集采样数据", "Collecting samples")).font(.caption).foregroundColor(DashboardTheme.muted(dark))
+                }
+            }
+            if labels, let first = samples.first, let last = samples.last {
+                HStack { Text(first.timeLabel); Spacer(); Text(last.timeLabel) }.font(.caption).foregroundColor(DashboardTheme.muted(dark))
+            }
+        }
     }
 }
 
-// MARK: - Theme tokens from dashboard.css
+private struct HostPlotSeries: Identifiable {
+    let id, title: String
+    let color: Color
+    let values: [Double]
+}
 
 enum DashboardTheme {
     static func bg(_ dark: Bool) -> Color { AppTheme.pageBg(dark) }
@@ -498,12 +352,265 @@ enum DashboardTheme {
     static func border(_ dark: Bool) -> Color { AppTheme.border(dark) }
     static func text(_ dark: Bool) -> Color { AppTheme.textPrimary(dark) }
     static func muted(_ dark: Bool) -> Color { AppTheme.textSecondary(dark) }
-    static func blue(_ dark: Bool) -> Color { dark ? Color(hex: "4d9eff") : Color(hex: "2563eb") }
-    static func green(_ dark: Bool) -> Color { dark ? Color(hex: "3fb950") : Color(hex: "16a34a") }
-    static func orange(_ dark: Bool) -> Color { dark ? Color(hex: "f78166") : Color(hex: "ea580c") }
-    static func red(_ dark: Bool) -> Color { dark ? Color(hex: "ff6b6b") : Color(hex: "dc2626") }
-    static func purple(_ dark: Bool) -> Color { dark ? Color(hex: "bc8cff") : Color(hex: "7c3aed") }
-    static func cyan(_ dark: Bool) -> Color { dark ? Color(hex: "39c5cf") : Color(hex: "0891b2") }
+    static func blue(_ dark: Bool) -> Color { AppTheme.sidebarActive }
+    static func green(_ dark: Bool) -> Color { AppTheme.success }
+    static func orange(_ dark: Bool) -> Color { AppTheme.warning(dark) }
+    static func red(_ dark: Bool) -> Color { Color(hex: dark ? "ff9a93" : "b3261e") }
+    static func purple(_ dark: Bool) -> Color { AppTheme.success }
+    static func cyan(_ dark: Bool) -> Color { AppTheme.sidebarActive }
     static func gaugeTrack(_ dark: Bool) -> Color { AppTheme.inputBg(dark) }
     static func gaugeCenter(_ dark: Bool) -> Color { AppTheme.cardBg(dark) }
+}
+
+private struct DashboardBusinessView: View {
+    typealias Snapshot = DashboardBusinessSnapshot
+    @StateObject private var model = DashboardBusinessModel()
+    @ObservedObject private var language = LanguageManager.shared
+    @EnvironmentObject private var appearance: AppearanceController
+    @EnvironmentObject private var navigation: NavigationState
+    @State private var distribution = 0
+
+    private var dark: Bool { appearance.isDarkEffective }
+    private var columns: [GridItem] { [GridItem(.adaptive(minimum: 258), spacing: 12, alignment: .top)] }
+    private func tr(_ zh: String, _ en: String) -> String { language.text(zh, en) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 12) {
+                Text(tr("业务总览", "Business overview")).font(.system(size: 24, weight: .bold))
+                Spacer()
+                Picker(tr("统计周期", "Period"), selection: Binding(get: { model.days }, set: { model.selectPeriod($0) })) {
+                    Text(tr("近 7 天", "Last 7 days")).tag(7)
+                    Text(tr("近 30 天", "Last 30 days")).tag(30)
+                }
+                .labelsHidden().pickerStyle(SegmentedPickerStyle()).frame(maxWidth: 190)
+                AppButton(title: tr("刷新", "Refresh"), systemImage: "arrow.clockwise", kind: .secondary) { model.refresh() }
+                    .disabled(model.loading)
+            }
+            if model.failed {
+                Text(model.snapshot == nil ? tr("业务统计暂时不可用，请重试。", "Business statistics are unavailable. Try refreshing.")
+                     : tr("更新失败，当前显示上次成功读取的数据。", "Refresh failed. Showing the last successful snapshot."))
+                    .foregroundColor(DashboardTheme.red(dark))
+            }
+            if let data = model.snapshot {
+                snapshotContent(data)
+            } else if model.loading {
+                ProgressView(tr("正在读取业务统计", "Loading business statistics"))
+                    .frame(maxWidth: .infinity).padding(40)
+            }
+        }
+        .foregroundColor(AppTheme.textPrimary(dark))
+        .onAppear { model.start() }
+        .onDisappear { model.stop() }
+        .onReceive(NotificationCenter.default.publisher(for: .ociReloadCurrentPage)) { _ in model.refresh() }
+    }
+
+    @ViewBuilder private func snapshotContent(_ data: Snapshot) -> some View {
+        let online = data.monitoring.first { $0.key == "online" }?.count ?? 0
+        let installed = online + (data.monitoring.first { $0.key == "stale" }?.count ?? 0)
+        let active = data.accountStates.first { $0.key == "active" }?.count ?? 0
+        let running = data.instanceStates.first { $0.key == "running" }?.count ?? 0
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 155), spacing: 12)], alignment: .leading, spacing: 12) {
+            kpi(tr("OCI 租户", "OCI accounts"), value: data.accounts, detail: tr("有效", "Active") + " · \(active)", icon: "person.2", nav: .tenants)
+            kpi(tr("OCI 实例", "OCI instances"), value: data.instances, detail: tr("运行中", "Running") + " · \(running)", icon: "server.rack", nav: .instances)
+            kpi(tr("探针覆盖", "Probe coverage"), value: installed, detail: tr("在线", "Online") + " · \(online)", icon: "antenna.radiowaves.left.and.right", nav: .vpsList)
+            kpi(tr("控制台操作", "Console operations"), value: data.operations.total, detail: tr("近 \(data.days) 天", "Last \(data.days) days"), icon: "list.bullet.rectangle", nav: .auditLogs)
+        }
+        SectionCard(title: tr("当前资源", "Current resources")) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 135), spacing: 12)], alignment: .leading, spacing: 12) {
+                measure(tr("已用区域", "Regions in use"), value: String(data.regions))
+                capacity("OCPU", value: data.ocpus, known: data.knownCpuInstances, total: data.instances)
+                capacity(tr("内存 (GiB)", "Memory (GiB)"), value: data.memoryGiB, known: data.knownMemoryInstances, total: data.instances)
+                capacity(tr("启动卷 (GiB)", "Boot volumes (GiB)"), value: data.bootVolumeGiB, known: data.knownVolumeInstances, total: data.instances)
+            }
+        }
+        if let plans = data.planTypes {
+            SectionCard(title: tr("租户画像", "Account profile")) {
+                LazyVGrid(columns: columns, alignment: .leading, spacing: 16) {
+                    breakdown(tr("账号类型", "Plan type"), buckets: plans)
+                    if let entities = data.entityTypes { breakdown(tr("账号主体", "Entity type"), buckets: entities) }
+                    if let ages = data.accountAges { breakdown(tr("存活天数分布", "Account age"), buckets: ages) }
+                    if let spans = data.regionSpans { breakdown(tr("订阅区域数", "Subscribed regions"), buckets: spans) }
+                }
+            }
+        }
+        LazyVGrid(columns: columns, alignment: .leading, spacing: 12) {
+            SectionCard(title: tr("实例分布", "Instance distribution")) {
+                Picker(tr("分布维度", "Distribution"), selection: $distribution) {
+                    Text(tr("状态", "State")).tag(0)
+                    Text(tr("架构", "Architecture")).tag(1)
+                    Text(tr("探针", "Monitoring")).tag(2)
+                }.labelsHidden().pickerStyle(SegmentedPickerStyle())
+                distributionChart([data.instanceStates, data.architectures, data.monitoring][distribution], center: String(data.instances))
+                sectionLink(distribution == 2 ? tr("查看探针", "View probes") : tr("查看实例", "View instances"),
+                            nav: distribution == 2 ? .vpsList : .instances)
+            }
+            SectionCard(title: tr("租户健康", "Account health")) {
+                distributionChart(data.accountStates, center: data.accounts > 0 ? String(format: "%.0f%%", Double(active) * 100 / Double(data.accounts)) : "—")
+                sectionLink(tr("查看租户", "View accounts"), nav: .tenants)
+            }
+            SectionCard(title: tr("区域排行", "Regions by instance count")) {
+                bucketRows(data.regionRanking, literalLabels: true)
+                sectionLink(tr("查看区域", "View regions"), nav: .regions)
+            }
+            SectionCard(title: tr("租户排行", "Accounts by instance count")) {
+                bucketRows(data.tenantRanking, literalLabels: true)
+                sectionLink(tr("查看租户", "View accounts"), nav: .tenants)
+            }
+            activity(tr("操作趋势", "Console operations"), data.operations, nav: .auditLogs)
+            activity(tr("邮件趋势", "Email activity"), data.email, nav: .email)
+        }
+        SectionCard(title: tr("开机统计", "Launch statistics")) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 128), spacing: 12)], alignment: .leading, spacing: 12) {
+                measure(tr("API 调用", "API calls"), value: String(data.launch.totalApiCalls))
+                measure(tr("Boot 实例", "Boot instances"), value: String(data.launch.totalBootInstances))
+                measure(tr("尝试", "Attempts"), value: String(data.launch.totalAttempts))
+                measure(tr("成功", "Successful"), value: String(data.launch.successfulAttempts))
+                measure(tr("失败", "Failed"), value: String(data.launch.failCounts))
+            }
+        }
+        Text("\(data.startDate) – \(data.endDate) · \(data.timeZone) · " +
+             tr("更新于 ", "Updated ") + DateFormatter.localizedString(from: Date(timeIntervalSince1970: data.generatedAt / 1000),
+                                                                       dateStyle: .short, timeStyle: .short))
+            .font(.system(size: 13)).foregroundColor(AppTheme.textSecondary(dark))
+    }
+
+    private func kpi(_ title: String, value: Int, detail: String, icon: String, nav: NavID) -> some View {
+        Button(action: { navigation.select(nav) }) {
+            SectionCard {
+                HStack {
+                    Label(title, systemImage: icon).font(.system(size: 14, weight: .semibold))
+                    Spacer(minLength: 2)
+                    Image(systemName: "arrow.up.right").font(.system(size: 12))
+                }.foregroundColor(AppTheme.sidebarActive)
+                Text(String(value)).font(.system(size: 28, weight: .semibold).monospacedDigit())
+                Text(detail).font(.system(size: 13)).foregroundColor(AppTheme.textSecondary(dark))
+            }
+        }.buttonStyle(PlainButtonStyle())
+    }
+
+    private func measure(_ title: String, value: String, note: String? = nil) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.system(size: 13)).foregroundColor(AppTheme.textSecondary(dark))
+            Text(value).font(.system(size: 21, weight: .semibold).monospacedDigit())
+            if let note = note { Text(note).font(.system(size: 12)).foregroundColor(AppTheme.textSecondary(dark)) }
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func capacity(_ title: String, value: Int, known: Int, total: Int) -> some View {
+        measure(title, value: known == 0 && total > 0 ? "—" : String(value),
+                note: known < total ? tr("已知 \(known) / \(total)", "Known: \(known) / \(total)") : nil)
+    }
+
+    private func breakdown(_ title: String, buckets: [Snapshot.Bucket]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.system(size: 14, weight: .semibold))
+            bucketRows(buckets)
+        }
+    }
+
+    private func sectionLink(_ title: String, nav: NavID) -> some View {
+        Button(action: { navigation.select(nav) }) {
+            HStack(spacing: 5) { Text(title); Image(systemName: "arrow.right") }
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(AppTheme.sidebarActive)
+        }.buttonStyle(PlainButtonStyle())
+    }
+
+    private func distributionChart(_ buckets: [Snapshot.Bucket], center: String) -> some View {
+        let total = CGFloat(max(1, buckets.reduce(0) { $0 + $1.count }))
+        let colors = [AppTheme.sidebarActive, AppTheme.success, DashboardTheme.orange(dark), AppTheme.textMuted(dark)]
+        return HStack(spacing: 16) {
+            ZStack {
+                Circle().stroke(AppTheme.border(dark), lineWidth: 9)
+                ForEach(buckets.indices, id: \.self) { index in
+                    let start = CGFloat(buckets.prefix(index).reduce(0) { $0 + $1.count }) / total
+                    Circle().trim(from: start, to: min(1, start + CGFloat(buckets[index].count) / total))
+                        .stroke(colors[index % colors.count], lineWidth: 9)
+                        .rotationEffect(.degrees(-90))
+                }
+                Text(center).font(.system(size: 19, weight: .semibold)).minimumScaleFactor(0.65).lineLimit(1).padding(9)
+            }.frame(width: 76, height: 76)
+            VStack(spacing: 7) {
+                ForEach(buckets.indices, id: \.self) { index in
+                    HStack(spacing: 5) {
+                        Circle().fill(colors[index % colors.count]).frame(width: 7, height: 7)
+                        Text(bucketName(buckets[index]))
+                        Spacer(minLength: 2)
+                        Text(String(buckets[index].count)).font(.system(size: 13).monospacedDigit())
+                    }
+                }
+            }.font(.system(size: 13))
+        }.padding(.vertical, 6)
+    }
+
+    private func bucketRows(_ buckets: [Snapshot.Bucket], literalLabels: Bool = false) -> some View {
+        let maximum = max(1, buckets.map(\.count).max() ?? 0)
+        return VStack(alignment: .leading, spacing: 7) {
+            if buckets.isEmpty { Text(tr("暂无数据", "No data")).foregroundColor(AppTheme.textSecondary(dark)) }
+            ForEach(buckets) { bucket in
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack {
+                        Text(literalLabels ? bucket.label : bucketName(bucket))
+                        Spacer(minLength: 4)
+                        Text(String(bucket.count)).font(.system(size: 13).monospacedDigit())
+                    }.font(.system(size: 13))
+                    GeometryReader { proxy in
+                        Rectangle().fill(AppTheme.sidebarActive)
+                            .frame(width: proxy.size.width * CGFloat(bucket.count) / CGFloat(maximum))
+                    }
+                    .frame(height: 3).background(AppTheme.border(dark)).accessibility(hidden: true)
+                }
+            }
+        }
+    }
+
+    private func bucketName(_ bucket: Snapshot.Bucket) -> String {
+        let names: [String: (String, String)] = [
+            "active": ("有效", "Active"), "inactive": ("失效", "Inactive"), "unknown": ("未知", "Unknown"),
+            "running": ("运行中", "Running"), "stopped": ("已停止", "Stopped"), "transitioning": ("变更中", "Transitioning"),
+            "arm": ("Arm", "Arm"), "x86": ("x86", "x86"), "online": ("在线", "Online"), "stale": ("离线", "Stale"),
+            "uninstalled": ("未安装", "Not installed"), "free": ("普通号", "Free tier"), "upgrade": ("升级号", "Upgraded"),
+            "personal": ("个人", "Personal"), "corporate": ("公司", "Corporate"), "under1m": ("不足 1 月", "Under 1 month"),
+            "m1to3": ("1–3 月", "1–3 months"), "m3to6": ("3–6 月", "3–6 months"), "m6to12": ("6–12 月", "6–12 months"),
+            "over1y": ("一年以上", "Over a year"), "r1": ("1 区", "1 region"), "r2": ("2 区", "2 regions"),
+            "r3": ("3 区", "3 regions"), "r4plus": ("4 区以上", "4+ regions")
+        ]
+        guard let pair = names[bucket.key] else { return bucket.label }
+        return tr(pair.0, pair.1)
+    }
+
+    private func activity(_ title: String, _ activity: Snapshot.Activity, nav: NavID) -> some View {
+        let maximum = max(1, activity.daily.map(\.total).max() ?? 0)
+        return SectionCard(title: title) {
+            HStack {
+                Text(String(activity.total)).font(.system(size: 23, weight: .semibold).monospacedDigit())
+                Spacer()
+                Text(tr("近 \(activity.daily.count) 天", "Last \(activity.daily.count) days")).foregroundColor(AppTheme.textSecondary(dark))
+            }
+            HStack(alignment: .bottom, spacing: 2) {
+                ForEach(activity.daily) { day in
+                    VStack(spacing: 0) {
+                        Rectangle().fill(AppTheme.textMuted(dark)).frame(height: 72 * CGFloat(day.unknown) / CGFloat(maximum))
+                        Rectangle().fill(DashboardTheme.red(dark)).frame(height: 72 * CGFloat(day.failed) / CGFloat(maximum))
+                        Rectangle().fill(AppTheme.sidebarActive).frame(height: 72 * CGFloat(day.success) / CGFloat(maximum))
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                    .contentShape(Rectangle())
+                    .help("\(day.date) · \(day.total)")
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(Text("\(day.date) · \(day.total)"))
+                }
+            }.frame(height: 72)
+            HStack {
+                Text(activity.daily.first?.date ?? "")
+                Spacer()
+                Text(activity.daily.last?.date ?? "")
+            }.font(.system(size: 12)).foregroundColor(AppTheme.textSecondary(dark))
+            Text(tr("成功 \(activity.success)   失败 \(activity.failed)   未知 \(activity.unknown)",
+                    "Successful \(activity.success)   Failed \(activity.failed)   Unknown \(activity.unknown)"))
+                .font(.system(size: 13)).foregroundColor(AppTheme.textSecondary(dark))
+            sectionLink(nav == .email ? tr("查看邮件", "View email") : tr("查看审计日志", "View audit log"), nav: nav)
+        }
+    }
 }

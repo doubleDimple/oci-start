@@ -24,14 +24,14 @@ struct InstancesService {
     func listParentTenants() async throws -> [TenantRegionOption] {
         let url = try client.makeURL(baseURL, path: "/tenants/listParentTenants")
         let raw = try await client.getJSON(url)
-        return (try? JSONDecoder().decode([TenantRegionOption].self, from: raw)) ?? []
+        return try JSONDecoder().decode([TenantRegionOption].self, from: raw)
     }
 
     /// 区域 / 子租户（筛选第二级，tenantId 过滤实例用这个 id）
     func listRegions(parentId: String) async throws -> [TenantRegionOption] {
         let url = try client.makeURL(baseURL, path: "/tenants/listRegions", query: ["parentId": parentId])
         let raw = try await client.getJSON(url)
-        return (try? JSONDecoder().decode([TenantRegionOption].self, from: raw)) ?? []
+        return try JSONDecoder().decode([TenantRegionOption].self, from: raw)
     }
 
     func exportAll() async throws -> (Data, String?) {

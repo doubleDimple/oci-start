@@ -185,8 +185,9 @@ struct AppButton: View {
     private var background: Color {
         switch kind {
         case .primary:
-            if !available { return AppTheme.mix(AppTheme.sidebarActive, fraction: 0.5, with: AppTheme.cardBg(dark)) }
-            return hovering ? AppTheme.brandHover : AppTheme.sidebarActive
+            let solid = AppTheme.solid(dark)
+            if !available { return AppTheme.mix(solid, fraction: 0.5, with: AppTheme.cardBg(dark)) }
+            return hovering ? AppTheme.mix(solid, fraction: 0.90, with: AppTheme.textPrimary(dark)) : solid
         case .danger:
             return AppTheme.mix(AppTheme.danger, fraction: available ? (hovering ? 0.7 : 1) : 0.5, with: AppTheme.cardBg(dark))
         case .secondary:
@@ -198,7 +199,8 @@ struct AppButton: View {
 
     private var foreground: Color {
         switch kind {
-        case .primary, .danger: return .white
+        case .primary: return AppTheme.onSolid(dark)
+        case .danger: return .white
         case .secondary: return !available ? AppTheme.textMuted(dark) : (hovering ? AppTheme.sidebarActive : AppTheme.textPrimary(dark))
         case .plain: return available ? AppTheme.sidebarActive : AppTheme.textMuted(dark)
         }

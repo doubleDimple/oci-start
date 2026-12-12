@@ -33,7 +33,7 @@ public class GlobalLoginLockNotifier {
                             .withZone(event.getZone()).format(event.getBlockedUntil());
                     String message = "———— 全站登录安全告警 ————\n"
                             + "站点：" + site + "\n"
-                            + "检测到连续 3 次异常登录，可能正在遭受攻击。所有账号现已暂停新登录。\n"
+                            + "检测到连续 " + event.getFailureLimit() + " 次异常登录，可能正在遭受攻击。所有账号现已暂停新登录。\n"
                             + "本次封禁时长：" + event.getHours() + " 小时\n"
                             + "恢复时间：" + deadline + "（" + event.getZone().getId() + "）\n\n"
                             + (event.getRecoveryCode() == null ? ""

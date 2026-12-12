@@ -90,7 +90,7 @@ final class BootViewModel: ObservableObject {
     func start() {
         Task {
             await loadParentTenants()
-            if let pending = NavigationState.shared.takePendingBootFilter() {
+            if let pending = NavigationState.shared.takePendingBootFilter() ?? NavigationState.shared.workspaceScope {
                 await applyPendingFilter(pending)
             } else {
                 await reload()
@@ -178,6 +178,8 @@ final class BootViewModel: ObservableObject {
     }
 
     func applyFilter() {
+        NavigationState.shared.setWorkspaceScope(selectedParentId.isEmpty ? nil : PendingTenantListFilter(
+            parentTenantId: selectedParentId, regionTenantId: selectedRegionId))
         if !selectedRegionId.isEmpty {
             filterTenantId = selectedRegionId
         } else if !selectedParentId.isEmpty {
@@ -190,6 +192,7 @@ final class BootViewModel: ObservableObject {
     }
 
     func resetFilter() {
+        NavigationState.shared.setWorkspaceScope(nil)
         selectedParentId = ""
         selectedRegionId = ""
         regions = []
@@ -352,7 +355,10 @@ final class BootViewModel: ObservableObject {
         detailLoading = true
         defer { detailLoading = false }
         do {
-            detailItems = try await service.bootDetail(tenantId: item.tenantId, architecture: item.architecture)
+            let details = try await service.bootDetail(tenantId: item.tenantId, architecture: item.architecture,
+                                                       taskType: item.taskType, targetInstanceId: item.targetInstanceId)
+            guard detailParent?.id == item.id else { return }
+            detailItems = details
         } catch {
             detailItems = []
             ToastCenter.shared.error(error.localizedDescription)

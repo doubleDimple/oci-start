@@ -5,7 +5,19 @@ struct StorageView: View {
     @EnvironmentObject private var session: AppSession
     @EnvironmentObject private var appearance: AppearanceController
     @StateObject private var model = StorageViewModel()
+    @ObservedObject private var language = LanguageManager.shared
 
+    @State private var bucketTab = BucketWorkspaceTab.objects
+    @State private var objectSearch = ""
+    private var scope: StorageBucketScope? {
+        guard let item = model.selectedBucket, !model.selectedTenantId.isEmpty else { return nil }
+        let namespace = item.namespace.isEmpty ? model.namespace : item.namespace
+        return namespace.isEmpty ? nil : StorageBucketScope(tenantID: model.selectedTenantId, namespace: namespace, name: item.name)
+    }
+    private var visibleObjects: [StorageObjectItem] {
+        let query = objectSearch.trimmingCharacters(in: .whitespacesAndNewlines)
+        return query.isEmpty ? model.objects : model.objects.filter { $0.name.localizedCaseInsensitiveContains(query) }
+    }
     private var dark: Bool { appearance.isDarkEffective }
 
     var body: some View {
@@ -19,6 +31,20 @@ struct StorageView: View {
                 VStack(spacing: 0) {
                     filterBar
                         .padding(.horizontal, 8)
+                    HStack(spacing: 10) {
+                        ConsoleMetric(title: language.text("已加载存储桶", "Loaded buckets"),
+                                      value: model.selectedTenantId.isEmpty || model.bucketsLoading ? "—" : String(model.buckets.count),
+                                      detail: model.hasMoreBuckets ? language.text("可加载更多", "More available") : language.text("当前租户", "Selected tenant"), tone: .info)
+                        ConsoleMetric(title: language.text("公开访问桶", "Public buckets"),
+                                      value: model.selectedTenantId.isEmpty || model.bucketsLoading ? "—" : String(model.buckets.filter { ["ObjectRead", "ObjectReadWithoutList"].contains($0.publicAccess) }.count),
+                                      detail: language.text("允许匿名读取", "Allow public reads"), tone: .warning)
+                        ConsoleMetric(title: language.text("当前页对象数", "Current page objects"),
+                                      value: model.selectedBucket == nil || model.objectsLoading ? "—" : String(model.objects.count),
+                                      detail: model.selectedBucket?.name ?? language.text("选择存储桶", "Select a bucket"), tone: .success)
+                        ConsoleMetric(title: language.text("断点续传任务", "Resumable uploads"),
+                                      value: model.resumableCount.map(String.init) ?? "—",
+                                      detail: language.text("未完成的分片上传", "In-progress uploads"), tone: .neutral)
+                    }.padding(.horizontal, AppTheme.pagePadding).padding(.top, 4)
                     HStack(alignment: .top, spacing: 14) {
                         bucketPanel
                             .frame(minWidth: 260, idealWidth: 320, maxWidth: 380)
@@ -34,6 +60,7 @@ struct StorageView: View {
         )
         .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
         .onAppear { model.start() }
+        .onChange(of: scope) { _ in bucketTab = .objects; objectSearch = "" }
         .onReceive(NotificationCenter.default.publisher(for: .ociReloadCurrentPage)) { _ in
             Task { await model.reloadAll() }
         }
@@ -197,7 +224,7 @@ struct StorageView: View {
                 title: objectTitle,
                 systemImage: "folder",
                 trailing: {
-                    if model.selectedBucket != nil {
+                    if model.selectedBucket != nil && bucketTab == .objects {
                         HStack(spacing: 6) {
                             AppButton(title: "上传", systemImage: "arrow.up", kind: .primary) {
                                 model.pickAndUpload()
@@ -210,6 +237,29 @@ struct StorageView: View {
                 }
             )
 
+            if scope != nil {
+                Picker("", selection: $bucketTab) {
+                    Text(language.text("对象", "Objects")).tag(BucketWorkspaceTab.objects)
+                    Text(language.text("预认证外链", "PAR links")).tag(BucketWorkspaceTab.links)
+                    Text(language.text("属性与配额", "Settings and quota")).tag(BucketWorkspaceTab.settings)
+                }.pickerStyle(SegmentedPickerStyle()).labelsHidden()
+                if bucketTab == .objects {
+                    if let context = scope {
+                        HStack {
+                            if let count = model.resumableCount {
+                                Text(language.text("未完成的分片上传 · \(count)", "In-progress multipart uploads · \(count)"))
+                                    .font(.caption).foregroundColor(.secondary)
+                            }
+                            Spacer()
+                            AppButton(title: language.text("续传任务", "Resumable uploads"), kind: .secondary, enabled: !model.uploadRunning) {
+                                model.activeSheet = .uploadHistory(context)
+                            }
+                        }
+                    }
+                    SearchField(text: $objectSearch, placeholder: language.text("搜索当前页对象", "Search objects on this page"), fillsWidth: true)
+                }
+            }
+
             Group {
                 if model.selectedBucket == nil {
                     EmptyStateView(
@@ -218,6 +268,9 @@ struct StorageView: View {
                         subtitle: "查看并管理桶中的对象"
                     )
                     .frame(minHeight: 220)
+                } else if let context = scope, bucketTab != .objects {
+                    StorageBucketWorkspace(scope: context, tab: bucketTab, model: model)
+                        .id([context.tenantID, context.namespace, context.name, bucketTab.rawValue])
                 } else if model.objectsLoading && model.objects.isEmpty {
                     loadingBox
                 } else if model.objects.isEmpty {
@@ -234,7 +287,10 @@ struct StorageView: View {
                         objectHeader
                         ScrollView {
                             VStack(spacing: 0) {
-                                ForEach(model.objects) { o in
+                                if visibleObjects.isEmpty {
+                                    Text(language.text("当前页没有匹配的对象", "No matching objects on this page")).foregroundColor(.secondary).padding()
+                                }
+                                ForEach(visibleObjects) { o in
                                     objectRow(o)
                                     Divider().opacity(0.3)
                                 }
@@ -293,6 +349,9 @@ struct StorageView: View {
                     iconBtn("eye", help: "预览") { model.previewObject(o) }
                 }
                 iconBtn("arrow.down", help: "下载") { model.downloadObject(o) }
+                if let context = scope {
+                    iconBtn("link.badge.plus", help: language.text("创建对象外链", "Create object PAR")) { model.activeSheet = .createPar(context, o.name) }
+                }
                 iconBtn("link", help: "预签名链接") { model.openPresigned(o) }
                 iconBtn("trash", help: "删除", danger: true) { model.deleteObject(o) }
             }

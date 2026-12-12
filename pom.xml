@@ -31,7 +31,7 @@
         <security.version>2.3.12.RELEASE</security.version>
         <netflix-eureka-server.version>2.2.9.RELEASE</netflix-eureka-server.version>
         <circuitbreaker-reactor-resilience4j.version>1.0.6.RELEASE</circuitbreaker-reactor-resilience4j.version>
-        <oci-java-sdk.version>3.92.0</oci-java-sdk.version>
+        <oci-java-sdk.version>3.104.0</oci-java-sdk.version>
         <caffeine.version>2.9.2</caffeine.version>
         <disruptor.version>3.4.4</disruptor.version>
         <frontend-maven-plugin.version>1.15.1</frontend-maven-plugin.version>
@@ -112,14 +112,6 @@
                 <version>${mybatis.spring.version}</version>
             </dependency>
 
-            <!-- https://mvnrepository.com/artifact/org.projectlombok/lombok -->
-            <dependency>
-                <groupId>org.projectlombok</groupId>
-                <artifactId>lombok</artifactId>
-                <version>1.18.32</version>
-                <scope>provided</scope>
-            </dependency>
-
             <!-- spring security -->
             <dependency>
                 <groupId>org.springframework.boot</groupId>
@@ -141,11 +133,6 @@
             <dependency>
                 <groupId>com.fasterxml.jackson.core</groupId>
                 <artifactId>jackson-annotations</artifactId>
-                <version>2.13.3</version>
-            </dependency>
-            <dependency>
-                <groupId>com.fasterxml.jackson.core</groupId>
-                <artifactId>jackson-databind</artifactId>
                 <version>2.13.3</version>
             </dependency>
 
@@ -183,12 +170,6 @@
             <dependency>
                 <groupId>com.oracle.oci.sdk</groupId>
                 <artifactId>oci-java-sdk-common-httpclient</artifactId>
-                <version>${oci-java-sdk.version}</version>
-            </dependency>
-
-            <dependency>
-                <groupId>com.oracle.oci.sdk</groupId>
-                <artifactId>oci-java-sdk-core</artifactId>
                 <version>${oci-java-sdk.version}</version>
             </dependency>
 
@@ -323,6 +304,84 @@
             </dependency>
 
             <dependency>
+                <groupId>com.oracle.oci.sdk</groupId>
+                <artifactId>oci-java-sdk-budget</artifactId>
+                <version>${oci-java-sdk.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>com.oracle.oci.sdk</groupId>
+                <artifactId>oci-java-sdk-resourcesearch</artifactId>
+                <version>${oci-java-sdk.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>com.oracle.oci.sdk</groupId>
+                <artifactId>oci-java-sdk-optimizer</artifactId>
+                <version>${oci-java-sdk.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>com.oracle.oci.sdk</groupId>
+                <artifactId>oci-java-sdk-ons</artifactId>
+                <version>${oci-java-sdk.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>com.oracle.oci.sdk</groupId>
+                <artifactId>oci-java-sdk-events</artifactId>
+                <version>${oci-java-sdk.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>com.oracle.oci.sdk</groupId>
+                <artifactId>oci-java-sdk-cloudguard</artifactId>
+                <version>${oci-java-sdk.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>com.oracle.oci.sdk</groupId>
+                <artifactId>oci-java-sdk-cims</artifactId>
+                <version>${oci-java-sdk.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>com.oracle.oci.sdk</groupId>
+                <artifactId>oci-java-sdk-vnmonitoring</artifactId>
+                <version>${oci-java-sdk.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>com.oracle.oci.sdk</groupId>
+                <artifactId>oci-java-sdk-resourcescheduler</artifactId>
+                <version>${oci-java-sdk.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>com.oracle.oci.sdk</groupId>
+                <artifactId>oci-java-sdk-emaildataplane</artifactId>
+                <version>${oci-java-sdk.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>com.oracle.oci.sdk</groupId>
+                <artifactId>oci-java-sdk-loadbalancer</artifactId>
+                <version>${oci-java-sdk.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>com.oracle.oci.sdk</groupId>
+                <artifactId>oci-java-sdk-dns</artifactId>
+                <version>${oci-java-sdk.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>com.oracle.oci.sdk</groupId>
+                <artifactId>oci-java-sdk-database</artifactId>
+                <version>${oci-java-sdk.version}</version>
+            </dependency>
+
+            <dependency>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-configuration-processor</artifactId>
                 <version>2.4.13</version>
@@ -413,13 +472,6 @@
                 <groupId>com.hierynomus</groupId>
                 <artifactId>sshj</artifactId>
                 <version>0.35.0</version>
-            </dependency>
-
-            <!-- JSch SSH客户端 -->
-            <dependency>
-                <groupId>com.jcraft</groupId>
-                <artifactId>jsch</artifactId>
-                <version>0.1.55</version>
             </dependency>
 
             <dependency>

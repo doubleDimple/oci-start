@@ -101,6 +101,20 @@ test('record navigation never bypasses a changed account, filter, path or hash',
   assert.equal(isMobileRecordNavigation({ ...child, hash: '#other' }, initial), false)
 })
 
+test('a selected mobile row keeps the same view key, while account, filters and unrelated details keep their own keys', () => {
+  const pageKey = (query, meta = {}) => router.resolve(helpers.mobileRecordPageLocation({ ...resolve(query), meta })).fullPath
+  const tenantList = { canonicalPath: '/tenants/list' }
+  const summary = pageKey(base)
+  const parent = normalize(open(base, 'instances', 'alpha'))
+  assert.equal(pageKey(parent), summary)
+  assert.equal(pageKey(open(parent, 'volumes', 'beta', ['volumes'])), summary)
+  assert.equal(pageKey({ ...base, detail: '123' }, tenantList), summary)
+  assert.notEqual(pageKey({ ...base, detail: '123' }, { ...tenantList, mobileTenantTool: 'volumes' }), summary)
+  assert.notEqual(pageKey({ ...base, detail: '123' }), summary)
+  assert.notEqual(pageKey({ ...parent, tenantId: '72' }), summary)
+  assert.notEqual(pageKey({ ...parent, page: '2' }), summary)
+})
+
 test('record keys retain colons, spaces and serialized identity rather than row indices', () => {
   const key = JSON.stringify(['71', 'ocid1.model.alpha:revision 2'])
   const current = normalize(open(base, 'models', key))

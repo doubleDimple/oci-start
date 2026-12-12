@@ -60,9 +60,17 @@ import { mobileShellMessages } from './mobileShell'
 import { mobileRecordsMessages } from './mobileRecords'
 import { pageLayoutMessages } from './pageLayout'
 import { redwoodMessages } from './redwood'
+import healthGuard from './healthGuard'
+import securityEvents from './securityEvents'
+import opsTools from './opsTools'
+import cloudServices from './cloudServices'
 
 export default {
   redwood: redwoodMessages.en,
+  healthGuard: healthGuard.en,
+  securityEvents: securityEvents.en,
+  opsTools: opsTools.en,
+  cloudServices: cloudServices.en,
   dashboardMonitor: dashboardMonitor.en,
   dashboardBusiness: dashboardBusiness.en,
   pageLayout: pageLayoutMessages.en,
@@ -229,6 +237,10 @@ export default {
     storage: 'OCI Object Storage',
     boot: 'OCI Boot',
     ai: 'OCI AI',
+    healthGuard: 'OCI Health & Budgets',
+    securityEvents: 'OCI Security & Events',
+    opsTools: 'OCI Ops Tools',
+    cloudServices: 'OCI Cloud Services',
     speed: 'OCI Latency Test',
     openLog: 'OCI boot logs',
     gcpAccounts: 'GCP Accounts',

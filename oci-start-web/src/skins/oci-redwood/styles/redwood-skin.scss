@@ -275,6 +275,13 @@ html[data-ui-skin='oci-redwood'] {
   }
   .el-drawer__body {
     padding: 16px 20px;
+    overscroll-behavior: contain;
+  }
+  .el-drawer__footer {
+    margin: 0 !important;
+    padding: 12px 20px !important;
+    background: var(--rw-banner);
+    border-top: 1px solid var(--rw-divider);
   }
 
   .el-dropdown-menu {

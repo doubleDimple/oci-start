@@ -15,6 +15,7 @@ struct SearchField: View {
     var focusRequest = 0
     var blurRequest = 0
     var shortcutHint: String? = nil
+    var inTopBar = false
 
     @EnvironmentObject private var appearance: AppearanceController
     @Environment(\.colorScheme) private var colorScheme
@@ -27,14 +28,15 @@ struct SearchField: View {
         AppInputChrome(
             dark: dark,
             focused: focused,
-            height: AppInputStyle.height,
+            height: inTopBar ? 32 : AppInputStyle.height,
+            inTopBar: inTopBar,
             leading: AnyView(
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: AppInputStyle.iconSize, weight: .medium))
-                    .foregroundColor(focused ? AppInputStyle.border(dark, focused: true) : AppInputStyle.icon(dark))
+                    .foregroundColor(inTopBar ? AppTheme.topNavMuted : (focused ? AppInputStyle.border(dark, focused: true) : AppInputStyle.icon(dark)))
             ),
             trailing: text.isEmpty ? shortcutHint.map {
-                AnyView(Text($0).font(.system(size: AppTheme.captionSize)).foregroundColor(AppTheme.textMuted(dark)).fixedSize())
+                AnyView(Text($0).font(.system(size: AppTheme.captionSize)).foregroundColor(inTopBar ? AppTheme.topNavMuted : AppTheme.textMuted(dark)).fixedSize())
             } : AnyView(
                 Button(action: {
                     text = ""
@@ -42,7 +44,7 @@ struct SearchField: View {
                 }) {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: AppInputStyle.iconSize))
-                        .foregroundColor(AppInputStyle.icon(dark).opacity(0.9))
+                        .foregroundColor(inTopBar ? AppTheme.topNavMuted : AppInputStyle.icon(dark).opacity(0.9))
                 }
                 .buttonStyle(PlainButtonStyle())
             )
@@ -60,7 +62,8 @@ struct SearchField: View {
                 onCancel: onCancel,
                 onFocusChange: onFocusChange,
                 focusRequest: focusRequest,
-                blurRequest: blurRequest
+                blurRequest: blurRequest,
+                inTopBar: inTopBar
             )
             .frame(maxWidth: .infinity)
             .frame(height: 20)

@@ -5,6 +5,27 @@ enum PageScaffoldLayout {
     case card, workspace
 }
 
+struct ConsoleMetric: View {
+    let title: String
+    let value: String
+    let detail: String
+    let tone: StatusTone
+    @EnvironmentObject private var appearance: AppearanceController
+    var body: some View {
+        let dark = appearance.isDarkEffective
+        return VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.system(size: 12, weight: .semibold)).foregroundColor(AppTheme.textSecondary(dark))
+            Text(value).font(.system(size: 22, weight: .semibold, design: .monospaced)).foregroundColor(AppTheme.textPrimary(dark))
+            Text(detail).font(.system(size: 11)).foregroundColor(AppTheme.textSecondary(dark))
+        }
+        .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).padding(12)
+        .background(AppTheme.cardBg(dark))
+        .overlay(Rectangle().fill(tone.color(dark: dark)).frame(height: 3), alignment: .top)
+        .cornerRadius(6).overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(AppTheme.border(dark)))
+        .accessibilityElement(children: .combine).help(title + " · " + value + " · " + detail)
+    }
+}
+
 struct PageScaffold<Toolbar: View, Content: View, Footer: View>: View {
     let title: String
     var subtitle: String? = nil
@@ -21,12 +42,9 @@ struct PageScaffold<Toolbar: View, Content: View, Footer: View>: View {
     var body: some View {
         VStack(spacing: 0) {
             if Toolbar.self != EmptyView.self {
-                SingleLineToolbar {
-                    Spacer(minLength: 0)
-                    toolbar()
-                }
-                .padding(.horizontal, layout == .card ? 20 : AppTheme.pagePadding)
-                .padding(.vertical, 12)
+                SingleLineToolbar(alignment: .trailing) { toolbar() }
+                    .padding(.horizontal, layout == .card ? 20 : AppTheme.pagePadding)
+                    .padding(.vertical, 12)
             }
             content()
                 .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)

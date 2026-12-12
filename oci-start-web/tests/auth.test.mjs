@@ -137,10 +137,10 @@ test('disabled password recovery has no callable API client exports', () => {
 test('bootstrap supports legacy payloads and validates optional server-wide login status fields', async t => {
   const fetch = t.mock.method(globalThis, 'fetch', async () => json(config))
   assert.equal((await auth.fetchAuthBootstrap('zh')).loginBlocked, undefined)
-  const locked = { ...config, loginBlocked: true, loginBlockedUntil: '2026-10-25T00:00+08:00', loginBlockedMessage: 'New logins paused' }
+  const locked = { ...config, authenticated: false, loginBlocked: true, loginBlockedUntil: '2026-10-25T00:00+08:00', loginBlockedMessage: 'New logins paused' }
   fetch.mock.mockImplementation(async () => json(locked))
   assert.deepEqual(await auth.fetchAuthBootstrap('en'), locked)
-  for (const invalid of [{ loginBlocked: 'false' }, { loginBlockedUntil: 123 }, { loginBlockedMessage: {} }]) {
+  for (const invalid of [{ authenticated: 'true' }, { loginBlocked: 'false' }, { loginBlockedUntil: 123 }, { loginBlockedMessage: {} }]) {
     fetch.mock.mockImplementation(async () => json({ ...locked, ...invalid }))
     await assert.rejects(auth.fetchAuthBootstrap('zh'), { key: 'invalidResponse' })
   }
@@ -190,4 +190,39 @@ test('verifyLoginTenancy, resetLoginTenancy and loginPayload handle tenancy gate
   assert.equal(payloadWithoutTenancy.has('tenancyName'), false)
   const payloadWithTenancy = auth.loginPayload({ ...values, tenancyName: ' my-cloud-prod ' }, config, () => 'encrypted')
   assert.equal(payloadWithTenancy.get('tenancyName'), 'my-cloud-prod')
+})
+
+test('bootstrap and verifyLoginSecurityQuestion handle custom security question challenge cleanly', async t => {
+  const locked = {
+    ...config,
+    securityQuestionRequired: true,
+    securityQuestion: '我的第一只宠物叫什么？',
+    securityQuestionRemainingAttempts: 2,
+    securityQuestionMaxAttempts: 3,
+  }
+  const fetch = t.mock.method(globalThis, 'fetch', async () => json(locked))
+  assert.deepEqual(await auth.fetchAuthBootstrap('zh'), locked)
+
+  fetch.mock.mockImplementation(async () => json({
+    success: false,
+    code: 423,
+    securityQuestionRequired: true,
+    securityQuestion: '我的第一只宠物叫什么？',
+    remainingAttempts: 2,
+    maxAttempts: 3,
+    message: '请先回答自定义安全问题',
+  }, 423))
+  await assert.rejects(auth.verifyLoginTenancy('bad'), {
+    key: 'failed',
+    status: 423,
+    securityQuestionRequired: true,
+    securityQuestion: '我的第一只宠物叫什么？',
+    remainingAttempts: 2,
+    maxAttempts: 3,
+  })
+
+  fetch.mock.mockImplementation(async () => json({ success: true, unlocked: true }))
+  assert.deepEqual(await auth.verifyLoginSecurityQuestion('  旺财  '), { unlocked: true })
+  assert.equal(fetch.mock.calls.at(-1).arguments[0], '/api/auth/verify-security-question')
+  assert.equal(JSON.parse(fetch.mock.calls.at(-1).arguments[1].body).answer, '旺财')
 })

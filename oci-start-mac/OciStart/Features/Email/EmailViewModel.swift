@@ -13,9 +13,24 @@ final class EmailViewModel: ObservableObject {
     @Published private(set) var records: [EmailBodyItem] = []
     @Published private(set) var detailRecipients: [EmailSendRecordItem] = []
 
-    @Published var mainSection: EmailMainSection = .tenants
+    @Published var mainSection: EmailMainSection = .records
     @Published var tenantTab: EmailTenantTab = .enabled
     @Published var tenantSearch = ""
+    @Published var useWorkspaceFilter = true
+    private let workspaceScope = NavigationState.shared.workspaceScope
+    @Published private(set) var workspaceConfigs: [TenantEmailConfigItem]?
+    var workspaceTenant: DisabledTenantItem? {
+        guard let scope = workspaceScope, let id = Int64(scope.effectiveTenantId), id > 0 else { return nil }
+        return DisabledTenantItem(id: id, name: workspaceConfigs?.first?.tenantName ?? "#\(id)", region: "")
+    }
+    var hasWorkspace: Bool { workspaceScope != nil }
+    private func includesTenant(_ id: Int64) -> Bool {
+        guard useWorkspaceFilter, let filter = workspaceScope else { return true }
+        return String(id) == filter.effectiveTenantId || String(id) == filter.parentTenantId
+    }
+    var visibleConfigs: [TenantEmailConfigItem] { enabledConfigs.filter { includesTenant($0.tenantId) } }
+    var visibleTenants: [DisabledTenantItem] { disabledTenants.filter { includesTenant($0.id) } }
+    var visibleRecords: [EmailBodyItem] { records.filter { includesTenant($0.tenantId) } }
     /// 开启邮件服务时填写的域名（Sheet）
     @Published var enableDomainInput = ""
     @Published private(set) var enableTargetTenant: DisabledTenantItem?
@@ -81,7 +96,19 @@ final class EmailViewModel: ObservableObject {
         async let badge: Void = refreshOtherTenantBadge()
         async let c: Void = loadContacts()
         async let r: Void = loadRecords()
-        _ = await (t, badge, c, r)
+        async let scope: Void = loadWorkspaceConfigs()
+        _ = await (t, badge, c, r, scope)
+    }
+
+    private func loadWorkspaceConfigs() async {
+        guard let scope = workspaceScope else { return }
+        do {
+            var configs = try await service.tenantConfigs(scope.effectiveTenantId)
+            if configs.isEmpty && scope.effectiveTenantId != scope.parentTenantId {
+                configs = try await service.tenantConfigs(scope.parentTenantId)
+            }
+            workspaceConfigs = configs
+        } catch { workspaceConfigs = nil }
     }
 
     /// Keep both tab badges roughly accurate without switching tabs.
@@ -190,6 +217,7 @@ final class EmailViewModel: ObservableObject {
                     $0.displaySender.lowercased().contains(kw)
                         || $0.tenantName.lowercased().contains(kw)
                         || $0.domainName.lowercased().contains(kw)
+                        || String($0.tenantId).contains(kw)
                 }
             }
             enabledPage.apply(totalElements: resp.totalElements, totalPages: resp.totalPages)
@@ -252,6 +280,7 @@ final class EmailViewModel: ObservableObject {
                 tenantTab = .enabled
                 enabledPage.page = 0
                 await loadEnabledConfigs()
+                await loadWorkspaceConfigs()
                 await refreshOtherTenantBadge()
             } catch {
                 formError = error.localizedDescription
@@ -272,6 +301,8 @@ final class EmailViewModel: ObservableObject {
             do {
                 try await service.disableEmail(configId: item.id)
                 await loadEnabledConfigs()
+                await loadWorkspaceConfigs()
+                await refreshOtherTenantBadge()
                 if tenantTab == .disabled {
                     await loadDisabledTenants()
                 }
@@ -365,15 +396,20 @@ final class EmailViewModel: ObservableObject {
         composeConfigId = 0
         composeSelectedIds = []
         composeContacts = []
-        composeConfigs = enabledConfigs
+        composeConfigs = useWorkspaceFilter ? (workspaceConfigs ?? visibleConfigs) : enabledConfigs
         formError = nil
         formBusy = false
         activeSheet = .compose
         Task {
             do {
-                let configs = try await service.listEnabledConfigs(pageNum: 1, pageSize: 100)
-                composeConfigs = configs.content
-                if composeConfigId == 0, let first = configs.content.first {
+                if hasWorkspace && useWorkspaceFilter {
+                    await loadWorkspaceConfigs()
+                    composeConfigs = workspaceConfigs ?? []
+                } else {
+                    let configs = try await service.listEnabledConfigs(pageNum: 1, pageSize: 100)
+                    composeConfigs = configs.content
+                }
+                if composeConfigId == 0, let first = composeConfigs.first {
                     composeConfigId = first.id
                 }
             } catch {
@@ -413,7 +449,7 @@ final class EmailViewModel: ObservableObject {
             formError = "请填写主题与内容"
             return
         }
-        guard composeConfigId > 0 else {
+        guard composeConfigId > 0, composeConfigs.contains(where: { $0.id == composeConfigId }) else {
             formError = "请选择发件租户"
             return
         }
@@ -436,6 +472,7 @@ final class EmailViewModel: ObservableObject {
                 activeSheet = nil
                 await loadRecords()
                 await loadEnabledConfigs()
+                await loadWorkspaceConfigs()
             } catch {
                 formError = error.localizedDescription
                 ToastCenter.shared.error(error.localizedDescription)

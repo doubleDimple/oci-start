@@ -4,6 +4,7 @@ import PageErrorNotice from '@/components/PageErrorNotice.vue'
 import MobileRecordList from '@/components/MobileRecordList.vue'
 import MobileRecordCard from '@/components/MobileRecordCard.vue'
 import { useCompactViewport } from '@/composables/useCompactViewport'
+import { backFromMobileRecord } from '@/composables/useMobileRecords'
 import PageBackButton from '@/components/PageBackButton.vue'
 import PagePagination from '@/components/PagePagination.vue'
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -166,6 +167,7 @@ function closeDialog() {
 }
 function changed() { void loadRows() }
 function goBack() {
+  if (compact.value && backFromMobileRecord(router, route, 'oci-instances')) return
   if (typeof window.history.state?.back === 'string') router.back()
   else void router.push('/tenants/list')
 }

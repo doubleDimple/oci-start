@@ -5,6 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { isCancel } from 'axios'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import PageErrorNotice from '@/components/PageErrorNotice.vue'
+import { useCompactViewport } from '@/composables/useCompactViewport'
 import GhostBtn from '@/components/GhostBtn.vue'
 import PrimaryBtn from '@/components/PrimaryBtn.vue'
 import {
@@ -36,6 +37,8 @@ type SecuritySubView = 'securityLists' | 'nsgs'
 const { t, locale } = useI18n()
 const route = useRoute()
 const scope = useRedwoodScopeStore()
+const compact = useCompactViewport()
+const expandedRecords = reactive(new Set<string>())
 const isEn = computed(() => locale.value === 'en')
 
 const tenantId = computed(() => {
@@ -324,6 +327,11 @@ async function loadVcnDetail(vcnId = activeVcnId.value) {
   } finally {
     if (!disposed && detailCtrl === ctrl) detailLoading.value = false
   }
+}
+
+function toggleRecord(id: string) {
+  if (expandedRecords.has(id)) expandedRecords.delete(id)
+  else expandedRecords.add(id)
 }
 
 function openVcnDetail(vcnId: string, initialTab: VcnDetailTab = 'subnets') {
@@ -845,6 +853,7 @@ async function handleDeletePublicIp(ip: OciPublicIpItem) {
 }
 
 watch(tenantId, () => {
+  expandedRecords.clear()
   activeVcnId.value = ''
   detail.value = null
   topTab.value = 'vcns'
@@ -995,7 +1004,7 @@ onBeforeUnmount(() => {
               <span>{{ isEn ? 'Create VCN' : '创建 VCN' }}</span>
             </button>
           </div>
-          <div v-else class="rw-table-wrap" tabindex="0" role="region" :aria-label="isEn ? 'Virtual cloud networks table' : '虚拟云网络列表'">
+          <div v-else class="rw-table-wrap" :tabindex="compact ? undefined : 0" role="region" :aria-label="isEn ? 'Virtual cloud networks table' : '虚拟云网络列表'">
             <table class="rw-table">
               <thead>
                 <tr>
@@ -1011,35 +1020,35 @@ onBeforeUnmount(() => {
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="vcn in filteredVcns" :key="vcn.id">
-                  <td>
+                <tr v-for="vcn in filteredVcns" :key="vcn.id" :class="{ 'is-expanded': expandedRecords.has(vcn.id) }">
+                  <td class="rw-card-heading">
                     <button type="button" class="rw-entity-link" @click="openVcnDetail(vcn.id, 'subnets')">
                       {{ vcn.displayName || vcn.id }}
                     </button>
                     <div v-if="vcn.vcnDomainName" class="rw-cell-sub rw-mono">{{ vcn.vcnDomainName }}</div>
                   </td>
-                  <td class="rw-nowrap">
+                  <td class="rw-card-extra rw-nowrap" :data-label="isEn ? 'VCN OCID' : 'VCN ID'">
                     <RedwoodCopyValue :value="vcn.id" compact />
                   </td>
-                  <td class="rw-nowrap">
+                  <td class="rw-card-status rw-nowrap">
                     <span class="rw-status-tag" :class="stateTone(vcn.lifecycleState)">
                       <span class="rw-dot" aria-hidden="true" />
                       {{ vcn.lifecycleState }}
                     </span>
                   </td>
-                  <td class="rw-mono rw-nowrap">
+                  <td class="rw-mono rw-nowrap" :data-label="isEn ? 'CIDR Blocks' : 'CIDR 网段'">
                     <div class="rw-cidr-primary">{{ vcn.cidrBlocks?.join(', ') || vcn.cidrBlock || '—' }}</div>
                     <div v-if="vcn.ipv6CidrBlocks?.length" class="rw-cell-sub rw-nowrap">
                       <span class="rw-mini-tag">IPv6</span>
                       {{ vcn.ipv6CidrBlocks.join(', ') }}
                     </div>
                   </td>
-                  <td class="rw-mono rw-nowrap">
+                  <td class="rw-mono rw-nowrap" :data-label="isEn ? 'Subnets' : '子网'">
                     <button type="button" class="rw-count-link" @click="openVcnDetail(vcn.id, 'subnets')">
                       {{ vcn.subnetCount ?? 0 }}
                     </button>
                   </td>
-                  <td class="rw-mono rw-nowrap">
+                  <td class="rw-card-extra rw-mono rw-nowrap" :data-label="isEn ? 'Gateways' : '网关'">
                     <button type="button" class="rw-count-link" @click="openVcnDetail(vcn.id, 'gateways')">
                       {{ vcn.gatewayCount ?? 0 }}
                     </button>
@@ -1047,7 +1056,7 @@ onBeforeUnmount(() => {
                       IGW {{ vcn.internetGatewayCount ?? 0 }} · NAT {{ vcn.natGatewayCount ?? 0 }} · SGW {{ vcn.serviceGatewayCount ?? 0 }}
                     </div>
                   </td>
-                  <td class="rw-muted-cell rw-nowrap">
+                  <td class="rw-card-extra rw-muted-cell rw-nowrap" :data-label="isEn ? 'Routing & Security' : '路由与安全'">
                     <div class="rw-stack-links">
                       <button type="button" class="rw-inline-link rw-nowrap" @click="openVcnDetail(vcn.id, 'routing')">
                         {{ isEn ? `${vcn.routeTableCount ?? 0} Route Tables` : `${vcn.routeTableCount ?? 0} 路由表` }}
@@ -1057,9 +1066,19 @@ onBeforeUnmount(() => {
                       </button>
                     </div>
                   </td>
-                  <td class="rw-mono rw-muted rw-nowrap">{{ vcn.timeCreated || '—' }}</td>
+                  <td class="rw-card-extra rw-mono rw-muted rw-nowrap" :data-label="isEn ? 'Created' : '创建时间'">{{ vcn.timeCreated || '—' }}</td>
                   <td class="rw-col-act">
                     <div class="rw-inline-acts">
+                      <button
+                        v-if="compact"
+                        type="button"
+                        class="rw-btn rw-btn-xs rw-card-disclosure"
+                        :aria-expanded="expandedRecords.has(vcn.id)"
+                        @click="toggleRecord(vcn.id)"
+                      >
+                        {{ isEn ? 'More fields' : '更多字段' }}
+                        <i :class="expandedRecords.has(vcn.id) ? 'i-mdi-chevron-up' : 'i-mdi-chevron-down'" aria-hidden="true" />
+                      </button>
                       <button type="button" class="rw-btn rw-btn-xs" @click="openVcnDetail(vcn.id, 'subnets')">
                         <span>{{ isEn ? 'Inspect' : '进入详情' }}</span>
                         <i class="i-mdi-chevron-right" aria-hidden="true" />
@@ -1121,7 +1140,7 @@ onBeforeUnmount(() => {
               <span>{{ isEn ? 'Reserve Public IP' : '申请保留公网 IP' }}</span>
             </button>
           </div>
-          <div v-else class="rw-table-wrap" tabindex="0" role="region" :aria-label="isEn ? 'Reserved public IPs table' : '保留公网 IP 列表'">
+          <div v-else class="rw-table-wrap" :tabindex="compact ? undefined : 0" role="region" :aria-label="isEn ? 'Reserved public IPs table' : '保留公网 IP 列表'">
             <table class="rw-table">
               <thead>
                 <tr>
@@ -1133,65 +1152,77 @@ onBeforeUnmount(() => {
                   <th>{{ isEn ? 'Target Type' : '绑定类型' }}</th>
                   <th>{{ isEn ? 'Target OCID' : '绑定目标 ID' }}</th>
                   <th>{{ isEn ? 'Created' : '创建时间' }}</th>
-                  <th v-if="canManage" class="rw-col-act">{{ isEn ? 'Actions' : '操作' }}</th>
+                  <th v-if="canManage || compact" class="rw-col-act">{{ isEn ? 'Actions' : '操作' }}</th>
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="ip in filteredPublicIps" :key="ip.id">
-                  <td class="rw-nowrap">
+                <tr v-for="ip in filteredPublicIps" :key="ip.id" :class="{ 'is-expanded': expandedRecords.has(ip.id) }">
+                  <td class="rw-card-heading rw-nowrap">
                     <div class="rw-ip-primary"><RedwoodCopyValue :value="ip.ipAddress" compact :head-chars="20" :tail-chars="6" /></div>
                   </td>
-                  <td class="rw-mono rw-muted rw-nowrap">
+                  <td class="rw-card-extra rw-mono rw-muted rw-nowrap" :data-label="isEn ? 'Lifetime' : '类型'">
                     {{ ip.lifetime || 'RESERVED' }}
                   </td>
-                  <td class="rw-nowrap">
+                  <td class="rw-nowrap" :data-label="isEn ? 'Name' : '名称'">
                     <RedwoodCopyValue v-if="ip.displayName" :value="ip.displayName" compact plain :head-chars="14" :tail-chars="8" />
                     <span v-else>—</span>
                   </td>
-                  <td class="rw-nowrap">
+                  <td class="rw-card-extra rw-nowrap" :data-label="isEn ? 'Public IP ID' : 'IP OCID'">
                     <RedwoodCopyValue :value="ip.id" compact :head-chars="10" :tail-chars="6" />
                   </td>
-                  <td class="rw-nowrap">
+                  <td class="rw-card-status rw-nowrap">
                     <span class="rw-status-tag" :class="stateTone(ip.lifecycleState)">
                       <span class="rw-dot" aria-hidden="true" />
                       {{ ip.lifecycleState }}
                     </span>
                   </td>
-                  <td class="rw-nowrap">
+                  <td class="rw-nowrap" :data-label="isEn ? 'Target Type' : '绑定类型'">
                     <span v-if="ip.assignedEntityId" class="rw-pill is-public">{{ ip.assignedEntityType || 'PRIVATE_IP' }}</span>
                     <span v-else class="rw-muted">{{ isEn ? 'Unassigned' : '未绑定' }}</span>
                   </td>
-                  <td class="rw-nowrap">
+                  <td class="rw-card-extra rw-nowrap" :data-label="isEn ? 'Target OCID' : '绑定目标 ID'">
                     <RedwoodCopyValue v-if="ip.assignedEntityId" :value="ip.assignedEntityId" compact :head-chars="10" :tail-chars="6" />
                     <span v-else class="rw-muted">—</span>
                   </td>
-                  <td class="rw-mono rw-muted rw-nowrap">{{ ip.timeCreated || '—' }}</td>
-                  <td v-if="canManage" class="rw-col-act">
+                  <td class="rw-card-extra rw-mono rw-muted rw-nowrap" :data-label="isEn ? 'Created' : '创建时间'">{{ ip.timeCreated || '—' }}</td>
+                  <td v-if="canManage || compact" class="rw-col-act">
                     <div class="rw-inline-acts">
-                      <button type="button" class="rw-btn rw-btn-xs" :disabled="submitting" @click="openEditPublicIp(ip)">
-                        <i class="i-mdi-pencil-outline" aria-hidden="true" />
-                        <span>{{ isEn ? 'Edit / Bind' : '编辑/绑定' }}</span>
-                      </button>
-                      <el-dropdown
-                        trigger="click"
-                        placement="bottom-end"
-                        @command="cmd => cmd === 'unassign' ? handleUnassignPublicIp(ip) : handleDeletePublicIp(ip)"
+                      <button
+                        v-if="compact"
+                        type="button"
+                        class="rw-btn rw-btn-xs rw-card-disclosure"
+                        :aria-expanded="expandedRecords.has(ip.id)"
+                        @click="toggleRecord(ip.id)"
                       >
-                        <button type="button" class="rw-btn rw-btn-xs" :disabled="submitting">
-                          <span>{{ isEn ? 'More' : '更多' }}</span>
-                          <i class="i-mdi-chevron-down" aria-hidden="true" />
+                        {{ isEn ? 'More fields' : '更多字段' }}
+                        <i :class="expandedRecords.has(ip.id) ? 'i-mdi-chevron-up' : 'i-mdi-chevron-down'" aria-hidden="true" />
+                      </button>
+                      <template v-if="canManage">
+                        <button type="button" class="rw-btn rw-btn-xs" :disabled="submitting" @click="openEditPublicIp(ip)">
+                          <i class="i-mdi-pencil-outline" aria-hidden="true" />
+                          <span>{{ isEn ? 'Edit / Bind' : '编辑/绑定' }}</span>
                         </button>
-                        <template #dropdown>
-                          <el-dropdown-menu>
-                            <el-dropdown-item v-if="ip.assignedEntityId" command="unassign">
-                              {{ isEn ? 'Unassign' : '解绑' }}
-                            </el-dropdown-item>
-                            <el-dropdown-item command="delete" :divided="Boolean(ip.assignedEntityId)">
-                              <span style="color: #c43625;">{{ isEn ? 'Release IP' : '释放保留 IP' }}</span>
-                            </el-dropdown-item>
-                          </el-dropdown-menu>
-                        </template>
-                      </el-dropdown>
+                        <el-dropdown
+                          trigger="click"
+                          placement="bottom-end"
+                          @command="cmd => cmd === 'unassign' ? handleUnassignPublicIp(ip) : handleDeletePublicIp(ip)"
+                        >
+                          <button type="button" class="rw-btn rw-btn-xs" :disabled="submitting">
+                            <span>{{ isEn ? 'More' : '更多' }}</span>
+                            <i class="i-mdi-chevron-down" aria-hidden="true" />
+                          </button>
+                          <template #dropdown>
+                            <el-dropdown-menu>
+                              <el-dropdown-item v-if="ip.assignedEntityId" command="unassign">
+                                {{ isEn ? 'Unassign' : '解绑' }}
+                              </el-dropdown-item>
+                              <el-dropdown-item command="delete" :divided="Boolean(ip.assignedEntityId)">
+                                <span style="color: #c43625;">{{ isEn ? 'Release IP' : '释放保留 IP' }}</span>
+                              </el-dropdown-item>
+                            </el-dropdown-menu>
+                          </template>
+                        </el-dropdown>
+                      </template>
                     </div>
                   </td>
                 </tr>
@@ -1497,7 +1528,7 @@ onBeforeUnmount(() => {
             <div v-if="!filteredSubnets.length" class="rw-empty-state">
               <span>{{ isEn ? 'No subnets match the current filter.' : '暂无匹配的子网记录。' }}</span>
             </div>
-            <div v-else class="rw-table-wrap" tabindex="0" role="region" :aria-label="isEn ? 'Subnets table' : '子网列表'">
+            <div v-else class="rw-table-wrap" :tabindex="compact ? undefined : 0" role="region" :aria-label="isEn ? 'Subnets table' : '子网列表'">
               <table class="rw-table">
                 <thead>
                   <tr>
@@ -1508,42 +1539,42 @@ onBeforeUnmount(() => {
                     <th>{{ isEn ? 'Type' : '访问类型' }}</th>
                     <th>{{ isEn ? 'Route Table' : '关联路由表' }}</th>
                     <th>{{ isEn ? 'Security Lists' : '关联安全列表' }}</th>
-                    <th v-if="canManage" class="rw-col-act">{{ isEn ? 'Actions' : '操作' }}</th>
+                    <th v-if="canManage || compact" class="rw-col-act">{{ isEn ? 'Actions' : '操作' }}</th>
                   </tr>
                 </thead>
                 <tbody>
-                  <tr v-for="sub in filteredSubnets" :key="sub.id">
-                    <td>
+                  <tr v-for="sub in filteredSubnets" :key="sub.id" :class="{ 'is-expanded': expandedRecords.has(sub.id) }">
+                    <td class="rw-card-heading">
                       <div class="rw-cell-title">{{ sub.displayName || sub.id }}</div>
                       <div v-if="sub.subnetDomainName" class="rw-cell-sub rw-mono">{{ sub.subnetDomainName }}</div>
                     </td>
-                    <td class="rw-nowrap">
+                    <td class="rw-card-extra rw-nowrap" :data-label="isEn ? 'Subnet ID' : '子网 ID'">
                       <RedwoodCopyValue :value="sub.id" compact />
                     </td>
-                    <td>
+                    <td class="rw-card-status">
                       <span class="rw-status-tag" :class="stateTone(sub.lifecycleState)">
                         <span class="rw-dot" aria-hidden="true" />
                         {{ sub.lifecycleState }}
                       </span>
                     </td>
-                    <td class="rw-mono rw-nowrap">
+                    <td class="rw-mono rw-nowrap" :data-label="isEn ? 'IPv4 / IPv6 CIDR' : 'CIDR 网段'">
                       <div class="rw-cidr-primary">{{ sub.cidrBlock }}</div>
                       <div v-if="sub.ipv6CidrBlock" class="rw-cell-sub">{{ sub.ipv6CidrBlock }}</div>
                       <div v-if="sub.virtualRouterIp" class="rw-cell-sub">GW: {{ sub.virtualRouterIp }}</div>
                     </td>
-                    <td class="rw-nowrap">
+                    <td class="rw-nowrap" :data-label="isEn ? 'Type' : '访问类型'">
                       <span class="rw-pill" :class="sub.accessType === 'PUBLIC' ? 'is-public' : 'is-private'">
                         {{ sub.accessType === 'PUBLIC' ? (isEn ? 'Public' : '公有') : (isEn ? 'Private' : '私有') }}
                       </span>
                       <div class="rw-cell-sub">{{ sub.availabilityDomain || (isEn ? 'Regional' : '区域级') }}</div>
                     </td>
-                    <td>
+                    <td class="rw-card-extra" :data-label="isEn ? 'Route Table' : '关联路由表'">
                       <button v-if="sub.routeTableId" type="button" class="rw-inline-link" @click="jumpToRouteTable(sub.routeTableId)">
                         {{ sub.routeTableName || sub.routeTableId.slice(-10) }}
                       </button>
                       <span v-else class="rw-muted">—</span>
                     </td>
-                    <td>
+                    <td class="rw-card-extra" :data-label="isEn ? 'Security Lists' : '关联安全列表'">
                       <div class="rw-sl-links">
                         <button
                           v-for="(slId, idx) in sub.securityListIds"
@@ -1556,16 +1587,29 @@ onBeforeUnmount(() => {
                         </button>
                       </div>
                     </td>
-                    <td v-if="canManage" class="rw-col-act">
-                      <button
-                        type="button"
-                        class="rw-btn rw-btn-xs rw-btn-danger-outline"
-                        :disabled="submitting"
-                        :title="isEn ? 'Delete Subnet' : '删除子网'"
-                        @click="handleDeleteSubnet(sub.id, sub.displayName)"
-                      >
-                        <i class="i-mdi-trash-can-outline" aria-hidden="true" />
-                      </button>
+                    <td v-if="canManage || compact" class="rw-col-act">
+                      <div class="rw-inline-acts">
+                        <button
+                          v-if="compact"
+                          type="button"
+                          class="rw-btn rw-btn-xs rw-card-disclosure"
+                          :aria-expanded="expandedRecords.has(sub.id)"
+                          @click="toggleRecord(sub.id)"
+                        >
+                          {{ isEn ? 'More fields' : '更多字段' }}
+                          <i :class="expandedRecords.has(sub.id) ? 'i-mdi-chevron-up' : 'i-mdi-chevron-down'" aria-hidden="true" />
+                        </button>
+                        <button
+                          v-if="canManage"
+                          type="button"
+                          class="rw-btn rw-btn-xs rw-btn-danger-outline"
+                          :disabled="submitting"
+                          :title="isEn ? 'Delete Subnet' : '删除子网'"
+                          @click="handleDeleteSubnet(sub.id, sub.displayName)"
+                        >
+                          <i class="i-mdi-trash-can-outline" aria-hidden="true" />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 </tbody>
@@ -1594,7 +1638,7 @@ onBeforeUnmount(() => {
                 </button>
               </div>
               <div v-if="!detail.internetGateways.length" class="rw-empty-inline">{{ isEn ? 'No Internet Gateways configured.' : '暂无互联网网关' }}</div>
-              <div v-else class="rw-table-wrap" tabindex="0" role="region" :aria-label="isEn ? 'Internet gateways table' : '互联网网关列表'">
+              <div v-else class="rw-table-wrap" :tabindex="compact ? undefined : 0" role="region" :aria-label="isEn ? 'Internet gateways table' : '互联网网关列表'">
                 <table class="rw-table">
                   <thead>
                     <tr>
@@ -1607,25 +1651,25 @@ onBeforeUnmount(() => {
                   </thead>
                   <tbody>
                     <tr v-for="igw in detail.internetGateways" :key="igw.id">
-                      <td>
+                      <td class="rw-card-wide" :data-label="isEn ? 'Name' : '名称'">
                         <div class="rw-cell-title">{{ igw.displayName || igw.id }}</div>
                         <div class="rw-cell-sub"><RedwoodCopyValue :value="igw.id" compact /></div>
                       </td>
-                      <td>
+                      <td :data-label="isEn ? 'Traffic Routing' : '路由状态'">
                         <span class="rw-status-tag" :class="igw.isEnabled ? 'ok' : 'warn'">
                           <span class="rw-dot" aria-hidden="true" />
                           {{ igw.isEnabled ? (isEn ? 'Enabled' : '已启用') : (isEn ? 'Disabled' : '已停用') }}
                         </span>
                       </td>
-                      <td><span class="rw-pill">{{ igw.lifecycleState }}</span></td>
-                      <td class="rw-mono rw-muted rw-nowrap">{{ igw.timeCreated || '—' }}</td>
+                      <td :data-label="isEn ? 'State' : '生命周期'"><span class="rw-pill">{{ igw.lifecycleState }}</span></td>
+                      <td class="rw-mono rw-muted rw-nowrap" :data-label="isEn ? 'Created' : '创建时间'">{{ igw.timeCreated || '—' }}</td>
                       <td v-if="canManage" class="rw-col-act">
                         <div class="rw-inline-acts">
                           <button type="button" class="rw-btn rw-btn-xs" :disabled="submitting" @click="handleToggleIgw(igw.id, !igw.isEnabled)">
                             <i :class="igw.isEnabled ? 'i-mdi-pause-circle-outline' : 'i-mdi-play-circle-outline'" aria-hidden="true" />
                             <span>{{ igw.isEnabled ? (isEn ? 'Disable' : '停用') : (isEn ? 'Enable' : '启用') }}</span>
                           </button>
-                          <button type="button" class="rw-btn rw-btn-xs rw-btn-danger-outline" :disabled="submitting" @click="handleDeleteGateway('igw', igw.id, igw.displayName)">
+                          <button type="button" class="rw-btn rw-btn-xs rw-btn-danger-outline" :disabled="submitting" :aria-label="isEn ? 'Delete Internet gateway' : '删除互联网网关'" @click="handleDeleteGateway('igw', igw.id, igw.displayName)">
                             <i class="i-mdi-trash-can-outline" aria-hidden="true" />
                           </button>
                         </div>
@@ -1649,7 +1693,7 @@ onBeforeUnmount(() => {
                 </button>
               </div>
               <div v-if="!detail.natGateways.length" class="rw-empty-inline">{{ isEn ? 'No NAT Gateways configured.' : '暂无 NAT 网关' }}</div>
-              <div v-else class="rw-table-wrap" tabindex="0" role="region" :aria-label="isEn ? 'NAT gateways table' : 'NAT 网关列表'">
+              <div v-else class="rw-table-wrap" :tabindex="compact ? undefined : 0" role="region" :aria-label="isEn ? 'NAT gateways table' : 'NAT 网关列表'">
                 <table class="rw-table">
                   <thead>
                     <tr>
@@ -1662,20 +1706,20 @@ onBeforeUnmount(() => {
                   </thead>
                   <tbody>
                     <tr v-for="nat in detail.natGateways" :key="nat.id">
-                      <td>
+                      <td class="rw-card-wide" :data-label="isEn ? 'Name' : '名称'">
                         <div class="rw-cell-title">{{ nat.displayName || nat.id }}</div>
                         <div class="rw-cell-sub"><RedwoodCopyValue :value="nat.id" compact /></div>
                       </td>
-                      <td><RedwoodCopyValue v-if="nat.natIp" :value="nat.natIp" /><span v-else class="rw-muted">—</span></td>
-                      <td>
+                      <td :data-label="isEn ? 'Public IP' : '出口公网 IP'"><RedwoodCopyValue v-if="nat.natIp" :value="nat.natIp" /><span v-else class="rw-muted">—</span></td>
+                      <td :data-label="isEn ? 'Traffic' : '流量状态'">
                         <span class="rw-status-tag" :class="nat.blockTraffic ? 'warn' : 'ok'">
                           <span class="rw-dot" aria-hidden="true" />
                           {{ nat.blockTraffic ? (isEn ? 'Blocked' : '已阻断') : (isEn ? 'Allowed' : '正常放行') }}
                         </span>
                       </td>
-                      <td class="rw-mono rw-muted rw-nowrap">{{ nat.timeCreated || '—' }}</td>
+                      <td class="rw-mono rw-muted rw-nowrap" :data-label="isEn ? 'Created' : '创建时间'">{{ nat.timeCreated || '—' }}</td>
                       <td v-if="canManage" class="rw-col-act">
-                        <button type="button" class="rw-btn rw-btn-xs rw-btn-danger-outline" :disabled="submitting" @click="handleDeleteGateway('nat', nat.id, nat.displayName)">
+                        <button type="button" class="rw-btn rw-btn-xs rw-btn-danger-outline" :disabled="submitting" :aria-label="isEn ? 'Delete NAT gateway' : '删除 NAT 网关'" @click="handleDeleteGateway('nat', nat.id, nat.displayName)">
                           <i class="i-mdi-trash-can-outline" aria-hidden="true" />
                         </button>
                       </td>
@@ -1694,7 +1738,7 @@ onBeforeUnmount(() => {
                 </div>
               </div>
               <div v-if="!detail.serviceGateways.length" class="rw-empty-inline">{{ isEn ? 'No Service Gateways configured.' : '暂无服务网关' }}</div>
-              <div v-else class="rw-table-wrap" tabindex="0" role="region" :aria-label="isEn ? 'Service gateways table' : '服务网关列表'">
+              <div v-else class="rw-table-wrap" :tabindex="compact ? undefined : 0" role="region" :aria-label="isEn ? 'Service gateways table' : '服务网关列表'">
                 <table class="rw-table">
                   <thead>
                     <tr>
@@ -1706,13 +1750,13 @@ onBeforeUnmount(() => {
                   </thead>
                   <tbody>
                     <tr v-for="sgw in detail.serviceGateways" :key="sgw.id">
-                      <td>
+                      <td class="rw-card-wide" :data-label="isEn ? 'Name' : '名称'">
                         <div class="rw-cell-title">{{ sgw.displayName || sgw.id }}</div>
                         <div class="rw-cell-sub"><RedwoodCopyValue :value="sgw.id" compact /></div>
                       </td>
-                      <td>{{ sgw.services.join(', ') || '—' }}</td>
-                      <td><span class="rw-status-tag" :class="stateTone(sgw.lifecycleState)">{{ sgw.lifecycleState }}</span></td>
-                      <td class="rw-mono rw-muted rw-nowrap">{{ sgw.timeCreated || '—' }}</td>
+                      <td :data-label="isEn ? 'Services' : '关联服务'">{{ sgw.services.join(', ') || '—' }}</td>
+                      <td :data-label="isEn ? 'State' : '状态'"><span class="rw-status-tag" :class="stateTone(sgw.lifecycleState)">{{ sgw.lifecycleState }}</span></td>
+                      <td class="rw-mono rw-muted rw-nowrap" :data-label="isEn ? 'Created' : '创建时间'">{{ sgw.timeCreated || '—' }}</td>
                     </tr>
                   </tbody>
                 </table>
@@ -1796,7 +1840,7 @@ onBeforeUnmount(() => {
                 <div v-if="!activeSecurityRules.length" class="rw-empty-state">
                   <span>{{ isEn ? 'No rules in this direction.' : '该方向暂无安全规则。' }}</span>
                 </div>
-                <div v-else class="rw-table-wrap" tabindex="0" role="region" :aria-label="isEn ? 'Security list rules table' : '安全列表规则'">
+                <div v-else class="rw-table-wrap" :tabindex="compact ? undefined : 0" role="region" :aria-label="isEn ? 'Security list rules table' : '安全列表规则'">
                   <table class="rw-table">
                     <thead>
                       <tr>
@@ -1810,13 +1854,13 @@ onBeforeUnmount(() => {
                     </thead>
                     <tbody>
                       <tr v-for="(rule, idx) in activeSecurityRules" :key="`${secRuleDirection}-${idx}`">
-                        <td class="rw-mono"><strong>{{ secRuleDirection === 'ingress' ? rule.source : rule.destination }}</strong></td>
-                        <td><span class="rw-pill">{{ rule.protocolLabel || rule.protocol }}</span></td>
-                        <td class="rw-mono">{{ rule.icmpInfo || rule.portRange || 'All' }}</td>
-                        <td>{{ rule.isStateless ? (isEn ? 'Stateless' : '无状态') : (isEn ? 'Stateful' : '有状态') }}</td>
-                        <td class="rw-muted">{{ rule.description || '—' }}</td>
+                        <td class="rw-mono" :data-label="secRuleDirection === 'ingress' ? (isEn ? 'Source CIDR' : '源网段') : (isEn ? 'Destination CIDR' : '目标网段')"><strong>{{ secRuleDirection === 'ingress' ? rule.source : rule.destination }}</strong></td>
+                        <td :data-label="isEn ? 'IP Protocol' : 'IP 协议'"><span class="rw-pill">{{ rule.protocolLabel || rule.protocol }}</span></td>
+                        <td class="rw-mono" :data-label="isEn ? 'Destination Ports / ICMP' : '目标端口 / ICMP'">{{ rule.icmpInfo || rule.portRange || 'All' }}</td>
+                        <td :data-label="isEn ? 'Stateful / Stateless' : '状态模式'">{{ rule.isStateless ? (isEn ? 'Stateless' : '无状态') : (isEn ? 'Stateful' : '有状态') }}</td>
+                        <td class="rw-card-wide rw-muted" :data-label="isEn ? 'Description' : '描述'">{{ rule.description || '—' }}</td>
                         <td v-if="canManage" class="rw-col-act">
-                          <button type="button" class="rw-btn rw-btn-xs rw-btn-danger-outline" :disabled="submitting" @click="handleDeleteSecRule(secRuleDirection, rule.index ?? idx)">
+                          <button type="button" class="rw-btn rw-btn-xs rw-btn-danger-outline" :disabled="submitting" :aria-label="isEn ? 'Delete security rule' : '删除安全规则'" @click="handleDeleteSecRule(secRuleDirection, rule.index ?? idx)">
                             <i class="i-mdi-trash-can-outline" aria-hidden="true" />
                           </button>
                         </td>
@@ -1856,7 +1900,7 @@ onBeforeUnmount(() => {
                   <div v-if="!activeNsg.rules.length" class="rw-empty-state">
                     <span>{{ isEn ? 'No security rules in this NSG.' : '该网络安全组暂无规则。' }}</span>
                   </div>
-                  <div v-else class="rw-table-wrap" tabindex="0" role="region" :aria-label="isEn ? 'NSG rules table' : '网络安全组规则'">
+                  <div v-else class="rw-table-wrap" :tabindex="compact ? undefined : 0" role="region" :aria-label="isEn ? 'NSG rules table' : '网络安全组规则'">
                     <table class="rw-table">
                       <thead>
                         <tr>
@@ -1869,11 +1913,11 @@ onBeforeUnmount(() => {
                       </thead>
                       <tbody>
                         <tr v-for="r in activeNsg.rules" :key="r.id || `${r.direction}-${r.source}-${r.destination}`">
-                          <td><span class="rw-pill">{{ r.direction }}</span></td>
-                          <td class="rw-mono">{{ r.direction === 'EGRESS' ? (r.destination || '—') : (r.source || '—') }}</td>
-                          <td><span class="rw-pill">{{ r.protocolLabel || r.protocol }}</span></td>
-                          <td class="rw-mono">{{ r.icmpInfo || r.portRange || 'All' }}</td>
-                          <td class="rw-muted">{{ r.description || '—' }}</td>
+                          <td :data-label="isEn ? 'Direction' : '方向'"><span class="rw-pill">{{ r.direction }}</span></td>
+                          <td class="rw-mono" :data-label="isEn ? 'Source / Destination' : '源 / 目标'">{{ r.direction === 'EGRESS' ? (r.destination || '—') : (r.source || '—') }}</td>
+                          <td :data-label="isEn ? 'Protocol' : '协议'"><span class="rw-pill">{{ r.protocolLabel || r.protocol }}</span></td>
+                          <td class="rw-mono" :data-label="isEn ? 'Ports' : '端口'">{{ r.icmpInfo || r.portRange || 'All' }}</td>
+                          <td class="rw-card-wide rw-muted" :data-label="isEn ? 'Description' : '描述'">{{ r.description || '—' }}</td>
                         </tr>
                       </tbody>
                     </table>
@@ -1920,7 +1964,7 @@ onBeforeUnmount(() => {
               <div v-if="!activeRouteTable.routeRules.length" class="rw-empty-state">
                 <span>{{ isEn ? 'No route rules configured in this route table.' : '当前路由表暂无路由规则。' }}</span>
               </div>
-              <div v-else class="rw-table-wrap" tabindex="0" role="region" :aria-label="isEn ? 'Route rules table' : '路由规则列表'">
+              <div v-else class="rw-table-wrap" :tabindex="compact ? undefined : 0" role="region" :aria-label="isEn ? 'Route rules table' : '路由规则列表'">
                 <table class="rw-table">
                   <thead>
                     <tr>
@@ -1933,18 +1977,18 @@ onBeforeUnmount(() => {
                   </thead>
                   <tbody>
                     <tr v-for="rule in activeRouteTable.routeRules" :key="`${rule.index}-${rule.destination}-${rule.networkEntityId}`">
-                      <td><span class="rw-pill">{{ rule.networkEntityType }}</span></td>
-                      <td class="rw-mono">
+                      <td :data-label="isEn ? 'Target Type' : '目标类型'"><span class="rw-pill">{{ rule.networkEntityType }}</span></td>
+                      <td class="rw-mono" :data-label="isEn ? 'Destination CIDR' : '目标网段 (CIDR)'">
                         <div><strong>{{ rule.destination }}</strong></div>
                         <div class="rw-cell-sub">{{ rule.destinationType }}</div>
                       </td>
-                      <td>
+                      <td class="rw-card-wide" :data-label="isEn ? 'Target Network Entity' : '目标网络实体'">
                         <div v-if="rule.networkEntityName" class="rw-cell-title">{{ rule.networkEntityName }}</div>
                         <div class="rw-cell-sub"><RedwoodCopyValue :value="rule.networkEntityId" compact /></div>
                       </td>
-                      <td class="rw-muted">{{ rule.description || '—' }}</td>
+                      <td class="rw-card-wide rw-muted" :data-label="isEn ? 'Description' : '描述'">{{ rule.description || '—' }}</td>
                       <td v-if="canManage" class="rw-col-act">
-                        <button type="button" class="rw-btn rw-btn-xs rw-btn-danger-outline" :disabled="submitting" @click="handleDeleteRouteRule(rule.index, rule.destination)">
+                        <button type="button" class="rw-btn rw-btn-xs rw-btn-danger-outline" :disabled="submitting" :aria-label="isEn ? 'Delete route rule' : '删除路由规则'" @click="handleDeleteRouteRule(rule.index, rule.destination)">
                           <i class="i-mdi-trash-can-outline" aria-hidden="true" />
                         </button>
                       </td>
@@ -1966,7 +2010,7 @@ onBeforeUnmount(() => {
             <div v-if="!detail.dhcpOptions.length" class="rw-empty-state">
               <span>{{ isEn ? 'No DHCP option sets found.' : '暂无 DHCP 选项配置。' }}</span>
             </div>
-            <div v-else class="rw-table-wrap" tabindex="0" role="region" :aria-label="isEn ? 'DHCP options table' : 'DHCP 选项列表'">
+            <div v-else class="rw-table-wrap" :tabindex="compact ? undefined : 0" role="region" :aria-label="isEn ? 'DHCP options table' : 'DHCP 选项列表'">
               <table class="rw-table">
                 <thead>
                   <tr>
@@ -1978,19 +2022,19 @@ onBeforeUnmount(() => {
                 </thead>
                 <tbody>
                   <tr v-for="opt in detail.dhcpOptions" :key="opt.id">
-                    <td>
+                    <td class="rw-card-wide" :data-label="isEn ? 'Name' : '名称'">
                       <div class="rw-cell-title">
                         {{ opt.displayName || opt.id }}
                         <span v-if="opt.isDefault" class="rw-def-tag">{{ isEn ? 'Default' : '默认' }}</span>
                       </div>
                       <div class="rw-cell-sub"><RedwoodCopyValue :value="opt.id" compact /></div>
                     </td>
-                    <td class="rw-mono">
+                    <td class="rw-card-wide rw-mono" :data-label="isEn ? 'DNS & Search Domain Options' : 'DNS 与搜索域配置'">
                       <div v-for="line in opt.options" :key="line">{{ line }}</div>
                       <span v-if="!opt.options.length" class="rw-muted">—</span>
                     </td>
-                    <td><span class="rw-status-tag" :class="stateTone(opt.lifecycleState)">{{ opt.lifecycleState }}</span></td>
-                    <td class="rw-mono rw-muted rw-nowrap">{{ opt.timeCreated || '—' }}</td>
+                    <td :data-label="isEn ? 'State' : '状态'"><span class="rw-status-tag" :class="stateTone(opt.lifecycleState)">{{ opt.lifecycleState }}</span></td>
+                    <td class="rw-mono rw-muted rw-nowrap" :data-label="isEn ? 'Created' : '创建时间'">{{ opt.timeCreated || '—' }}</td>
                   </tr>
                 </tbody>
               </table>
@@ -2492,6 +2536,44 @@ onBeforeUnmount(() => {
 @media (max-width: 960px) {
   .rw-kv-grid { grid-template-columns: 1fr; }
   .rw-resource-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 760px) {
+  .rw-page-title-block, .rw-detail-title-col { flex-basis: 100%; overflow-wrap: anywhere; }
+  .rw-vcn-switcher, .rw-vcn-switcher select, .rw-meta-item { min-width: 0; max-width: 100%; }
+  .rw-meta-k { flex: none; white-space: nowrap; }
+  .rw-submeta-bar, .rw-inline-acts { flex-wrap: wrap; }
+  .rw-table-wrap { container-type: normal; overflow: visible; }
+  .rw-table, .rw-table tbody { display: block; }
+  .rw-table thead {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
+  .rw-table tbody tr {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px;
+    padding: 14px; border-bottom: 1px solid var(--rw-divider); align-items: start;
+  }
+  .rw-table tbody tr:last-child { border-bottom: 0; }
+  .rw-table tbody tr:hover { background: var(--rw-surface); }
+  .rw-table td {
+    display: block; min-width: 0; padding: 0; border: 0; text-align: start;
+    white-space: normal; overflow-wrap: anywhere;
+  }
+  .rw-table td[data-label]::before {
+    display: block; margin-bottom: 4px; content: attr(data-label); color: var(--rw-text-muted);
+    font: 600 12px/1.35 var(--sans, sans-serif);
+  }
+  .rw-table td.rw-card-heading { grid-area: 1 / 1; }
+  .rw-table td.rw-card-status { grid-area: 1 / 2; justify-self: end; }
+  .rw-table td.rw-card-wide, .rw-table td.rw-col-act { grid-column: 1 / -1; width: auto; }
+  .rw-table tr:not(.is-expanded) > .rw-card-extra { display: none; }
+  .rw-table .rw-nowrap, .rw-table .rw-pill, .rw-table .rw-status-tag { white-space: normal; }
+  .rw-table .rw-entity-link, .rw-table .rw-inline-link { max-width: 100%; overflow-wrap: anywhere; }
+  .rw-table .rw-count-link, .rw-table .rw-inline-link { min-height: 32px; min-width: 32px; text-align: start; }
+  .rw-table td.rw-col-act {
+    margin-top: 2px; padding-top: 10px; border-top: 1px solid var(--rw-divider);
+  }
+  .rw-col-act .rw-inline-acts { display: flex; gap: 8px; }
+  .rw-table .rw-btn-xs { min-height: 36px; min-width: 36px; height: auto; }
+  .rw-table .rw-card-disclosure { margin-inline-end: auto; }
 }
 @media (max-width: 640px) {
   .rw-resource-tiles { grid-template-columns: 1fr; }

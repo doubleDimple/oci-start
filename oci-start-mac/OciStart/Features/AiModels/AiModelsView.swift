@@ -5,7 +5,7 @@ import AppKit
 struct AiModelsView: View {
     @EnvironmentObject private var navigation: NavigationState
     @EnvironmentObject private var appearance: AppearanceController
-    @StateObject private var model = AiModelsViewModel()
+    @StateObject private var model = AiModelsViewModel(pageSize: 8)
     @State private var guardID = UUID()
 
     var body: some View {
@@ -59,6 +59,7 @@ struct AiModelsEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             toolbar
+            if !model.telegram { summary }
             if let notice = model.notice {
                 HStack(spacing: 12) {
                     if model.isBusy { ProgressView().scaleEffect(0.7).frame(width: 18, height: 18) }
@@ -114,8 +115,27 @@ struct AiModelsEditor: View {
             if model.isLoadingTenants { ProgressView().scaleEffect(0.7).frame(width: 20, height: 20) }
             if let error = model.tenantsError { PageErrorIndicator(message: error, retry: { model.reload() }) }
             Spacer(minLength: 0)
+            if !model.telegram {
+                AppButton(title: language.text("全部启用", "Enable all"), kind: .secondary,
+                          enabled: model.canWrite && model.canEnableAll) { model.batchEnable(true) }
+                AppButton(title: language.text("全部禁用", "Disable all"), kind: .secondary,
+                          enabled: model.canWrite && model.canDisableAll) { model.batchEnable(false) }
+            }
             AppButton(title: language.text("刷新", "Refresh"), systemImage: "arrow.clockwise", kind: .secondary,
                       isLoading: model.refreshing, enabled: !model.isBusy) { model.reload() }
+        }
+    }
+
+    private var summary: some View {
+        HStack(spacing: 10) {
+            ConsoleMetric(title: language.text("可用模型", "Available models"), value: model.modelsLoaded ? String(model.models.count) : "—",
+                          detail: language.text("当前租户区域", "Current tenant region"), tone: .info)
+            ConsoleMetric(title: language.text("已配置", "Configured"), value: model.configsLoaded ? String(model.visibleConfigs.count) : "—",
+                          detail: model.linkTenantFilter ? language.text("当前租户范围", "Current tenant scope") : language.text("所有租户", "All tenants"), tone: .neutral)
+            ConsoleMetric(title: language.text("已启用", "Enabled"), value: model.configsLoaded ? String(model.visibleConfigs.filter { $0.enabled == true }.count) : "—",
+                          detail: language.text("可用于对话和 API", "Available for chat and API"), tone: .success)
+            ConsoleMetric(title: language.text("提供商", "Providers"), value: model.modelsLoaded ? String(model.providers.count) : "—",
+                          detail: model.providers.prefix(3).joined(separator: " · "), tone: .warning)
         }
     }
 
@@ -127,10 +147,30 @@ struct AiModelsEditor: View {
                 PageToolbarIcon(title: language.text("刷新模型", "Refresh models"), systemImage: "arrow.clockwise",
                                 disabled: model.selectionLocked || model.isLoadingModels || model.selectedTenantId.isEmpty) { model.refreshModels() }
             }.padding(16)
+            if !model.telegram {
+                HStack {
+                    SearchField(text: $model.modelSearch, placeholder: language.text("搜索模型、ID、提供商", "Search models, IDs, providers"), fillsWidth: true)
+                    if model.providers.count > 1 {
+                        Picker("", selection: $model.providerFilter) {
+                            Text(language.text("全部提供商", "All providers")).tag("")
+                            ForEach(model.providers, id: \.self) { Text($0).tag($0) }
+                        }.labelsHidden().fixedSize()
+                    }
+                }.padding(.horizontal, 16).padding(.bottom, 8)
+            }
             if let error = model.modelsError { problem(error).padding(.horizontal, 16).padding(.bottom, 8) }
             Divider().background(AppTheme.border(dark))
             ScrollView {
-                if model.pagedModels.isEmpty {
+                if model.unsupportedTenant {
+                    VStack(spacing: 10) {
+                        Text(language.text("当前区域尚不支持 OCI AI 模型", "OCI AI models are unavailable in this region")).font(.headline)
+                        ForEach(model.supportedRegions) { region in
+                            AppButton(title: region.label, systemImage: "arrow.right", kind: .secondary, enabled: !model.selectionLocked) {
+                                model.selectSupportedRegion(region)
+                            }
+                        }
+                    }.padding(16)
+                } else if model.pagedModels.isEmpty {
                     empty(model.selectedTenantId.isEmpty ? language.text("请先选择租户", "Choose a tenant") :
                           model.isLoadingModels ? language.text("正在读取模型…", "Loading models…") :
                           model.modelsError != nil ? language.text("模型读取失败", "Models could not be loaded") :
@@ -142,7 +182,7 @@ struct AiModelsEditor: View {
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
             PaginationBar(state: $model.modelPage, showsSizeSelector: false,
-                          rangeTextOverride: model.modelsLoaded ? language.text("共 \(model.models.count) 个模型", "\(model.models.count) models") : "—",
+                          rangeTextOverride: model.modelsLoaded ? language.text("共 \(model.filteredModels.count) 个模型", "\(model.filteredModels.count) models") : "—",
                           disabled: model.isBusy || model.isLoadingModels)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -160,16 +200,15 @@ struct AiModelsEditor: View {
                                     disabled: model.isBusy || model.isLoadingConfigs) { model.refreshConfigs() }
                 }
                 if !model.telegram {
-                    HStack(spacing: 8) {
-                        AppButton(title: language.text("全部启用", "Enable all"), kind: .secondary,
-                                  enabled: model.canWrite && model.canEnableAll) { model.batchEnable(true) }
-                        AppButton(title: language.text("全部禁用", "Disable all"), kind: .secondary,
-                                  enabled: model.canWrite && model.canDisableAll) { model.batchEnable(false) }
-                        Spacer(minLength: 0)
-                    }
                     Toggle(language.text("仅显示当前租户配置", "Show selected tenant only"),
                            isOn: Binding(get: { model.linkTenantFilter }, set: { model.setTenantFilter($0) }))
                         .toggleStyle(SwitchToggleStyle()).disabled(model.isBusy)
+                    SearchField(text: $model.configSearch, placeholder: language.text("搜索已接入模型", "Search configured models"), fillsWidth: true)
+                    Picker("", selection: $model.statusFilter) {
+                        Text(language.text("全部状态", "All states")).tag("")
+                        Text(language.text("启用", "Enabled")).tag("enabled")
+                        Text(language.text("停用", "Disabled")).tag("disabled")
+                    }.pickerStyle(SegmentedPickerStyle()).labelsHidden()
                     Text(language.text("批量操作影响所有租户、所有页的 OCI 配置。", "Bulk actions affect OCI settings across all tenants and pages."))
                         .font(.system(size: 12)).foregroundColor(AppTheme.textSecondary(dark))
                 }
@@ -197,10 +236,7 @@ struct AiModelsEditor: View {
     }
     private var configCount: String {
         guard model.configsLoaded else { return "—" }
-        if model.linkTenantFilter && !model.selectedTenantId.isEmpty {
-            return language.text("显示 \(model.visibleConfigs.count) / 共 \(model.configs.count) 条配置", "\(model.visibleConfigs.count) of \(model.configs.count) configurations")
-        }
-        return language.text("共 \(model.configs.count) 条配置", "\(model.configs.count) configurations")
+        return language.text("显示 \(model.filteredConfigs.count) / 共 \(model.configs.count) 条配置", "\(model.filteredConfigs.count) of \(model.configs.count) configurations")
     }
     private func availableRow(_ row: AiAvailableModel) -> some View {
         let configured = model.configuredModelIds.contains(row.id)
@@ -213,6 +249,9 @@ struct AiModelsEditor: View {
                     Text(row.id).font(.system(size: 12)).foregroundColor(AppTheme.textSecondary(dark)).lineLimit(1).help(row.id)
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)
+            if !model.telegram {
+                rowAction("doc.on.doc", title: language.text("复制模型 ID", "Copy model ID"), enabled: !row.id.isEmpty) { copyID(row.id) }
+            }
             AppButton(title: configured ? language.text("已添加", "Added") : language.text("添加", "Add"),
                       kind: .secondary, enabled: !configured && model.canWrite && !model.isLoadingModels && model.modelsError == nil && model.tenantsError == nil) { model.addModel(row) }
         }.padding(16).help(row.description)
@@ -232,6 +271,9 @@ struct AiModelsEditor: View {
             }.frame(maxWidth: .infinity, alignment: .leading)
             Text(row.enabled == true ? language.text("启用", "Enabled") : row.enabled == false ? language.text("停用", "Disabled") : language.text("状态未知", "Unknown"))
                 .font(.system(size: 12)).foregroundColor(row.enabled == true ? AppTheme.success : row.enabled == nil ? AppTheme.warning(dark) : AppTheme.textSecondary(dark))
+            if !model.telegram {
+                rowAction("doc.on.doc", title: language.text("复制模型 ID", "Copy model ID"), enabled: !row.modelId.isEmpty) { copyID(row.modelId) }
+            }
             if model.telegram && row.enabled == nil {
                 rowAction("play.circle", title: language.text("启用", "Enable"), enabled: model.canWrite && row.cloudType == 1) { model.toggle(row, enabled: true) }
                 rowAction("pause.circle", title: language.text("停用", "Disable"), enabled: model.canWrite && row.cloudType == 1) { model.toggle(row, enabled: false) }
@@ -241,6 +283,11 @@ struct AiModelsEditor: View {
             }
             rowAction("trash", title: language.text("删除", "Delete"), enabled: model.canWrite, danger: true) { model.delete(row) }
         }.padding(16)
+    }
+    private func copyID(_ value: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(value, forType: .string)
+        ToastCenter.shared.success(language.text("已复制模型 ID", "Model ID copied"))
     }
     private func rowAction(_ symbol: String, title: String, enabled: Bool, danger: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {

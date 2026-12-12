@@ -99,12 +99,12 @@ struct BootService {
 
     // MARK: - Detail
 
-    func bootDetail(tenantId: Int64, architecture: String) async throws -> [BootDetailItem] {
+    func bootDetail(tenantId: Int64, architecture: String, taskType: String = "CREATE", targetInstanceId: String = "") async throws -> [BootDetailItem] {
         guard tenantId > 0, !architecture.isEmpty else { throw APIError.invalidURL }
         let lookupURL = try client.makeURL(baseURL, path: "/boot/bootDetailList")
-        let lookup = try await client.postJSON(lookupURL, body: [
-            "tenantId": "\(tenantId)", "architecture": architecture
-        ])
+        var criteria = ["tenantId": String(tenantId), "architecture": architecture, "taskType": taskType]
+        if !targetInstanceId.isEmpty { criteria["targetInstanceId"] = targetInstanceId }
+        let lookup = try await client.postJSON(lookupURL, body: criteria)
         try BootJSON.ensureSuccess(lookup, fallback: "加载详情失败")
         guard let root = BootJSON.obj(lookup), let representative = root["bootId"] else {
             throw APIError.invalidResponse

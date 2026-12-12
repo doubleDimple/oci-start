@@ -2,12 +2,12 @@ import SwiftUI
 
 // MARK: - Shared Vue console input chrome
 
-/// Console inputs match index.scss: pill radius, search fill, inset focus border.
+/// Redwood inputs use compact corners and an inset focus border.
 /// Login has its own independent LoginField and palette.
 enum AppInputStyle {
     static let height: CGFloat = 36
     static let radius: CGFloat = AppTheme.controlRadius
-    static let pillRadius: CGFloat = 999
+    static let pillRadius: CGFloat = AppTheme.controlRadius
     static let fontSize: CGFloat = AppTheme.bodySize
     static let iconSize: CGFloat = 14
     static let hPad: CGFloat = 12
@@ -48,6 +48,7 @@ struct AppInputChrome<Content: View>: View {
     var dark: Bool
     var focused: Bool = false
     var height: CGFloat = AppInputStyle.height
+    var inTopBar = false
     var leading: AnyView? = nil
     var trailing: AnyView? = nil
     @ViewBuilder var content: () -> Content
@@ -69,12 +70,13 @@ struct AppInputChrome<Content: View>: View {
         .frame(height: height)
         .background(
             RoundedRectangle(cornerRadius: AppInputStyle.pillRadius)
-                .fill(enabled ? AppInputStyle.fill(dark, focused: focused) : AppTheme.hover(dark))
+                .fill(inTopBar ? Color(hex: dark ? "2b2825" : "423d39") : (enabled ? AppInputStyle.fill(dark, focused: focused) : AppTheme.hover(dark)))
         )
         .overlay(
             RoundedRectangle(cornerRadius: AppInputStyle.pillRadius)
                 .strokeBorder(
-                    AppInputStyle.border(dark, focused: focused && enabled, hovering: hovering && enabled),
+                    inTopBar ? (focused ? Color(hex: "6ac3e0") : AppTheme.topNavMuted.opacity(0.36))
+                             : AppInputStyle.border(dark, focused: focused && enabled, hovering: hovering && enabled),
                     lineWidth: focused && enabled ? 2 : 1
                 )
         )

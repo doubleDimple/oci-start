@@ -19,6 +19,7 @@ final class StorageViewModel: ObservableObject {
     @Published private(set) var bucketNextToken: String?
     @Published private(set) var bucketsLoading = false
     @Published private(set) var selectedBucket: StorageBucketItem?
+    @Published private(set) var resumableCount: Int?
 
     // MARK: - Objects (cursor pages)
 
@@ -34,6 +35,7 @@ final class StorageViewModel: ObservableObject {
 
     @Published private(set) var isLoading = false
     @Published private(set) var errorText: String?
+    @Published var parRevision = 0
     @Published var activeSheet: StorageSheet?
 
     // Create bucket form
@@ -50,7 +52,8 @@ final class StorageViewModel: ObservableObject {
     @Published var uploadOverallPercent: Int = 0
     @Published var uploadFinished = false
     private var uploadCancelled = false
-    private var activeUploadId: String?
+    @Published private(set) var uploadRunning = false
+    private var uploadPaused = false
 
     private let session: AppSession
     private var service: StorageService { StorageService(baseURL: session.serverURL) }
@@ -78,7 +81,12 @@ final class StorageViewModel: ObservableObject {
     // MARK: - Lifecycle
 
     func start() {
-        Task { await loadTenants() }
+        Task {
+            await loadTenants()
+            if let filter = NavigationState.shared.workspaceScope {
+                onTenantChanged(filter.effectiveTenantId)
+            }
+        }
     }
 
     func reloadAll() async {
@@ -99,6 +107,11 @@ final class StorageViewModel: ObservableObject {
         defer { isLoading = false }
         do {
             var list = try await service.listParentTenants()
+            if let filter = NavigationState.shared.workspaceScope,
+               !list.contains(where: { $0.id == filter.effectiveTenantId }) {
+                let regions = try await InstancesService(baseURL: session.serverURL).listRegions(parentId: filter.parentTenantId)
+                if let selected = regions.first(where: { $0.id == filter.effectiveTenantId }) { list.append(selected) }
+            }
             list.sort {
                 let a = $0.userName.isEmpty ? $0.tenancyName : $0.userName
                 let b = $1.userName.isEmpty ? $1.tenancyName : $1.userName
@@ -136,13 +149,14 @@ final class StorageViewModel: ObservableObject {
             bucketsLoading = true
             bucketNextToken = nil
         }
-        defer { bucketsLoading = false }
+        defer { if tenantId == tenantIdValue { bucketsLoading = false } }
         do {
             let page = try await service.listBuckets(
                 tenantId: tenantId,
                 limit: 20,
                 pageToken: reset ? nil : bucketNextToken
             )
+            guard tenantId == tenantIdValue else { return }
             if reset {
                 buckets = page.items
             } else {
@@ -159,8 +173,19 @@ final class StorageViewModel: ObservableObject {
                 namespace = ns
             }
         } catch {
+            guard tenantId == tenantIdValue else { return }
             if reset { buckets = [] }
             handleError(error)
+        }
+    }
+
+    func applyBucketDetails(_ details: StorageBucketDetails, scope: StorageBucketScope) {
+        guard selectedTenantId == scope.tenantID else { return }
+        if let index = buckets.firstIndex(where: { $0.name == scope.name && ($0.namespace.isEmpty || $0.namespace == scope.namespace) }) {
+            buckets[index].publicAccess = details.publicAccessType
+        }
+        if selectedBucket?.name == scope.name && namespace == scope.namespace {
+            selectedBucket?.publicAccess = details.publicAccessType
         }
     }
 
@@ -178,11 +203,23 @@ final class StorageViewModel: ObservableObject {
     }
 
     func selectBucket(_ item: StorageBucketItem) {
+        if selectedBucket?.id != item.id { clearObjectPanel() }
         selectedBucket = item
         if !item.namespace.isEmpty {
             namespace = item.namespace
         }
         Task { await loadObjects(reset: true) }
+        refreshResumableCount()
+    }
+
+    func refreshResumableCount() {
+        guard let id = tenantIdValue, let bucket = selectedBucket else { return }
+        resumableCount = nil
+        let scope = StorageBucketScope(tenantID: String(id), namespace: bucket.namespace.isEmpty ? namespace : bucket.namespace, name: bucket.name)
+        Task {
+            let count = try? await service.resumableUploads(scope).count
+            if tenantIdValue == id && selectedBucket?.id == bucket.id { resumableCount = count }
+        }
     }
 
     func openCreateBucket() {
@@ -253,6 +290,7 @@ final class StorageViewModel: ObservableObject {
     // MARK: - Objects
 
     private func clearObjectPanel() {
+        resumableCount = nil
         selectedBucket = nil
         objects = []
         objectTokens = [nil]
@@ -266,7 +304,9 @@ final class StorageViewModel: ObservableObject {
         var useNs = bucket.namespace.isEmpty ? namespace : bucket.namespace
         if useNs.isEmpty {
             do {
-                namespace = try await service.getNamespace(tenantId: tenantId)
+                let resolved = try await service.getNamespace(tenantId: tenantId)
+                guard tenantId == tenantIdValue, selectedBucket?.id == bucket.id else { return }
+                namespace = resolved
                 useNs = namespace
             } catch {
                 handleError(error)
@@ -283,7 +323,7 @@ final class StorageViewModel: ObservableObject {
             objectPageIndex = 0
         }
         objectsLoading = true
-        defer { objectsLoading = false }
+        defer { if tenantId == tenantIdValue && selectedBucket?.id == bucket.id { objectsLoading = false } }
 
         let token = objectTokens[objectPageIndex]
         do {
@@ -294,6 +334,7 @@ final class StorageViewModel: ObservableObject {
                 limit: objectPageLimit,
                 startToken: token
             )
+            guard tenantId == tenantIdValue, selectedBucket?.id == bucket.id else { return }
             objects = page.items
             if let next = page.nextStartWith, !next.isEmpty {
                 if objectTokens.count <= objectPageIndex + 1 {
@@ -306,6 +347,7 @@ final class StorageViewModel: ObservableObject {
                 objectHasNext = false
             }
         } catch {
+            guard tenantId == tenantIdValue, selectedBucket?.id == bucket.id else { return }
             objects = []
             handleError(error)
         }
@@ -408,19 +450,10 @@ final class StorageViewModel: ObservableObject {
     }
 
     func previewObject(_ item: StorageObjectItem) {
-        guard let tenantId = tenantIdValue, let bucket = selectedBucket else { return }
+        guard let bucket = selectedBucket, !selectedTenantId.isEmpty else { return }
         let ns = bucket.namespace.isEmpty ? namespace : bucket.namespace
-        do {
-            let url = try service.objectPreviewURL(
-                tenantId: tenantId,
-                namespace: ns,
-                bucketName: bucket.name,
-                objectName: item.name
-            )
-            NSWorkspace.shared.open(url)
-        } catch {
-            ToastCenter.shared.error(error.localizedDescription)
-        }
+        guard !ns.isEmpty else { return }
+        activeSheet = .preview(StorageBucketScope(tenantID: selectedTenantId, namespace: ns, name: bucket.name), item)
     }
 
     // MARK: - Upload
@@ -439,11 +472,16 @@ final class StorageViewModel: ObservableObject {
         startUpload(files: panel.urls)
     }
 
-    func startUpload(files: [URL]) {
+    func startUpload(files: [URL], resume: ResumableUpload? = nil) {
+        guard !uploadRunning, !files.isEmpty, let id = tenantIdValue, let bucket = selectedBucket else { return }
+        let scope = StorageBucketScope(tenantID: String(id), namespace: bucket.namespace.isEmpty ? namespace : bucket.namespace, name: bucket.name)
+        guard !scope.namespace.isEmpty else { return }
+        if let resume = resume, (resume.bucketName != scope.name || resume.namespace != scope.namespace || files.count != 1 || !resume.validSource) { return }
+        uploadRunning = true
+        uploadPaused = false
         uploadCancelled = false
         uploadFinished = false
         uploadOverallPercent = 0
-        activeUploadId = nil
         uploadTasks = files.map { url in
             var t = StorageUploadTask()
             t.fileName = url.lastPathComponent
@@ -453,44 +491,33 @@ final class StorageViewModel: ObservableObject {
             return t
         }
         activeSheet = .uploadProgress
-        Task { await runUploadQueue() }
+        Task { await runUploadQueue(scope: scope, resume: resume) }
     }
 
+    func pauseUpload() { if uploadRunning { uploadPaused = true } }
+
     func cancelUpload() {
+        guard uploadRunning else { return }
         uploadCancelled = true
-        if let id = activeUploadId,
-           let tenantId = tenantIdValue,
-           let bucket = selectedBucket {
-            let ns = bucket.namespace.isEmpty ? namespace : bucket.namespace
-            let objectName = uploadTasks.first(where: { !$0.done && !$0.failed })?.fileName ?? ""
-            Task {
-                try? await service.abortMultipart(
-                    tenantId: tenantId,
-                    namespace: ns,
-                    bucketName: bucket.name,
-                    objectName: objectName,
-                    uploadId: id
-                )
-            }
-        }
-        activeSheet = nil
     }
 
     func closeUploadSheet() {
+        guard !uploadRunning else { return }
         activeSheet = nil
         if uploadFinished {
             Task { await loadObjects(reset: true) }
         }
     }
 
-    private func runUploadQueue() async {
-        guard let tenantId = tenantIdValue, let bucket = selectedBucket else { return }
-        let ns = bucket.namespace.isEmpty ? namespace : bucket.namespace
+    private func runUploadQueue(scope: StorageBucketScope, resume: ResumableUpload?) async {
+        defer { uploadRunning = false }
+        guard let tenantId = Int64(scope.tenantID) else { return }
+        let ns = scope.namespace
         let total = uploadTasks.count
         guard total > 0 else { return }
 
         for i in 0..<total {
-            if uploadCancelled { break }
+            if uploadCancelled || uploadPaused { break }
             guard let fileURL = uploadTasks[i].fileURL else {
                 markTask(i, percent: 0, text: "失败", failed: true)
                 continue
@@ -498,20 +525,33 @@ final class StorageViewModel: ObservableObject {
             let size = uploadTasks[i].totalBytes
             markTask(i, percent: 0, text: "上传中…", failed: false)
             do {
-                if size >= StorageService.multipartThreshold {
+                let latest = try await service.resumableUploads(scope)
+                var record: ResumableUpload?
+                if let previous = resume {
+                    guard let found = latest.first(where: { $0.id == previous.id }), found.validSource,
+                          found.objectName == previous.objectName, found.totalSize == size, found.chunkSize == previous.chunkSize,
+                          (found.objectName as NSString).lastPathComponent == fileURL.lastPathComponent else {
+                        throw APIError.serverMessage("续传任务或原文件已变更，请刷新确认。")
+                    }
+                    record = found
+                } else if latest.contains(where: { $0.objectName == fileURL.lastPathComponent }) {
+                    throw APIError.serverMessage("此对象已有未完成的分片，请在断点续传任务中选择。")
+                }
+                if uploadPaused || uploadCancelled { throw APIError.serverMessage("队列已停止") }
+                if record != nil || size >= StorageService.multipartThreshold {
                     try await uploadMultipart(
                         index: i,
                         tenantId: tenantId,
                         namespace: ns,
-                        bucketName: bucket.name,
+                        bucketName: scope.name,
                         fileURL: fileURL,
-                        totalSize: size
+                        totalSize: size, resume: record
                     )
                 } else {
                     try await service.uploadObject(
                         tenantId: tenantId,
                         namespace: ns,
-                        bucketName: bucket.name,
+                        bucketName: scope.name,
                         objectName: fileURL.lastPathComponent,
                         fileURL: fileURL
                     )
@@ -522,12 +562,13 @@ final class StorageViewModel: ObservableObject {
                     markTask(i, percent: uploadTasks[i].percent, text: "已取消", failed: true)
                     break
                 }
-                markTask(i, percent: uploadTasks[i].percent, text: "失败", failed: true)
+                markTask(i, percent: uploadTasks[i].percent, text: error.localizedDescription, failed: true)
             }
             updateOverall(doneCount: i + 1, total: total)
         }
         uploadFinished = true
-        uploadOverallPercent = 100
+        refreshResumableCount()
+        if !uploadPaused && !uploadCancelled { updateOverall(doneCount: uploadTasks.filter { $0.done && !$0.failed }.count, total: total) }
         if !uploadCancelled {
             await loadObjects(reset: true)
         }
@@ -539,29 +580,26 @@ final class StorageViewModel: ObservableObject {
         namespace: String,
         bucketName: String,
         fileURL: URL,
-        totalSize: Int64
+        totalSize: Int64,
+        resume: ResumableUpload?
     ) async throws {
-        let objectName = fileURL.lastPathComponent
-        let chunkSize = StorageService.chunkSize
-        let contentType = mimeType(for: fileURL) ?? "application/octet-stream"
-        let uploadId = try await service.initiateMultipart(
-            tenantId: tenantId,
-            namespace: namespace,
-            bucketName: bucketName,
-            objectName: objectName,
-            contentType: contentType,
-            totalSize: totalSize,
-            chunkSize: chunkSize
-        )
-        activeUploadId = uploadId
-        defer { activeUploadId = nil }
-
-        let totalParts = Int(ceil(Double(totalSize) / Double(chunkSize)))
-        var parts: [(partNum: Int, etag: String)] = []
+        let objectName = resume?.objectName ?? fileURL.lastPathComponent
+        let chunkSize = resume?.chunkSize ?? StorageService.chunkSize
+        let uploadId: String
+        if let existing = resume {
+            uploadId = existing.id
+        } else {
+            uploadId = try await service.initiateMultipart(tenantId: tenantId, namespace: namespace, bucketName: bucketName,
+                objectName: objectName, contentType: mimeType(for: fileURL), totalSize: totalSize, chunkSize: chunkSize)
+        }
+        let totalParts = Int((totalSize - 1) / chunkSize + 1)
+        var parts = (resume?.completedParts ?? []).map { (partNum: $0.partNum, etag: $0.etag) }
+        let completed = Set(parts.map { $0.partNum })
         let handle = try FileHandle(forReadingFrom: fileURL)
         defer { try? handle.close() }
 
-        for partNum in 1...max(totalParts, 1) {
+        @MainActor func checkControl() async throws {
+            if uploadPaused { throw APIError.serverMessage("已暂停，可从断点续传任务继续。") }
             if uploadCancelled {
                 try await service.abortMultipart(
                     tenantId: tenantId,
@@ -572,6 +610,10 @@ final class StorageViewModel: ObservableObject {
                 )
                 throw APIError.serverMessage("已取消")
             }
+        }
+        for partNum in 1...totalParts {
+            try await checkControl()
+            if completed.contains(partNum) { continue }
             let offset = Int64(partNum - 1) * chunkSize
             let length = min(chunkSize, totalSize - offset)
             if length <= 0 { break }
@@ -589,8 +631,8 @@ final class StorageViewModel: ObservableObject {
             } else {
                 data = handle.readData(ofLength: Int(length))
             }
-            let tmp = FileManager.default.temporaryDirectory
-                .appendingPathComponent("oci-part-\(uploadId)-\(partNum).bin")
+            guard data.count == Int(length) else { throw APIError.serverMessage("原文件已变更") }
+            let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("oci-part-\(UUID().uuidString).bin")
             try data.write(to: tmp, options: .atomic)
             defer { try? FileManager.default.removeItem(at: tmp) }
 
@@ -604,17 +646,18 @@ final class StorageViewModel: ObservableObject {
                 chunkURL: tmp
             )
             parts.append(part)
-            let pct = Int(Double(partNum) / Double(max(totalParts, 1)) * 100)
+            let pct = min(99, Int(Double(parts.count) / Double(totalParts) * 100))
             markTask(index, percent: pct, text: "\(pct)%", failed: false)
         }
 
+        try await checkControl()
         try await service.commitMultipart(
             tenantId: tenantId,
             namespace: namespace,
             bucketName: bucketName,
             objectName: objectName,
             uploadId: uploadId,
-            parts: parts
+            parts: parts.sorted { $0.partNum < $1.partNum }
         )
         markTask(index, percent: 100, text: "完成", failed: false, done: true)
     }

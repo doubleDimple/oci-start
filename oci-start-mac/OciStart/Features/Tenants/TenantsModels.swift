@@ -49,6 +49,7 @@ struct TenantItem: Decodable, Identifiable, Equatable {
     var defName: String = ""
     var accountType: String = ""
     var accountTypeName: String = ""
+    var permissionMode = ""
     var accountCost: String = ""
     var activeDays: String = ""
     var emailAddress: String = ""
@@ -74,7 +75,7 @@ struct TenantItem: Decodable, Identifiable, Equatable {
     enum CodingKeys: String, CodingKey {
         case id, tenantId, userName, fingerprint, tenancy, region, regionEn
         case tenancyName, tenancyDes, defName
-        case accountType, accountTypeName, accountCost, activeDays
+        case permissionMode, accountType, accountTypeName, accountCost, activeDays
         case emailAddress, emailEnable, cloudType
         case transferStatus, transferAmount
         case isHomeRegion, homeRegion
@@ -100,6 +101,7 @@ struct TenantItem: Decodable, Identifiable, Equatable {
         defName = Self.str(c, .defName)
         accountType = Self.str(c, .accountType)
         accountTypeName = Self.str(c, .accountTypeName)
+        permissionMode = Self.str(c, .permissionMode)
         accountCost = Self.str(c, .accountCost)
         activeDays = Self.str(c, .activeDays)
         emailAddress = Self.str(c, .emailAddress)

@@ -265,6 +265,17 @@ final class APIClient {
         fileFieldName: String,
         fileURL: URL
     ) async throws -> Data {
+        try await postMultipart(url, fields: fields, fileFieldName: fileFieldName,
+                                filename: fileURL.lastPathComponent, fileData: Data(contentsOf: fileURL))
+    }
+
+    func postMultipart(
+        _ url: URL,
+        fields: [String: String],
+        fileFieldName: String,
+        filename: String,
+        fileData: Data
+    ) async throws -> Data {
         let boundary = "Boundary-\(UUID().uuidString)"
         var body = Data()
         for (key, value) in fields {
@@ -272,8 +283,7 @@ final class APIClient {
             body.append("Content-Disposition: form-data; name=\"\(key)\"\r\n\r\n".data(using: .utf8)!)
             body.append("\(value)\r\n".data(using: .utf8)!)
         }
-        let fileData = try Data(contentsOf: fileURL)
-        let fileName = fileURL.lastPathComponent
+        let fileName = filename.components(separatedBy: CharacterSet(charactersIn: "\"\r\n")).joined(separator: "_")
         body.append("--\(boundary)\r\n".data(using: .utf8)!)
         body.append(
             "Content-Disposition: form-data; name=\"\(fileFieldName)\"; filename=\"\(fileName)\"\r\n"
@@ -316,7 +326,7 @@ final class APIClient {
         password: String,
         verificationCode: String?,
         mfaCode: String?,
-        rememberMe: Bool = true
+        rememberMe: Bool = false
     ) async throws -> LoginResult {
         let url = try makeURL(baseURL, path: "/perform_login")
         var fields = [
@@ -359,6 +369,16 @@ final class APIClient {
         var publicKey: String?
         var usesLegacyHTML = false
         var turnstileEnabled = false
+        var tenancyGateEnabled = false
+        var tenancyVerified = false
+        var verifiedTenancyName = ""
+        var loginBlocked = false
+        var loginBlockedMessage: String?
+        var securityQuestionRequired = false
+        var securityQuestion = ""
+        var securityQuestionRemainingAttempts = 0
+        var securityQuestionMaxAttempts = 0
+        var factors: LoginFactorConfig?
     }
 
     private struct LoginBootstrap: Decodable {
@@ -367,6 +387,17 @@ final class APIClient {
         let googleEnabled: Bool
         let publicKey: String
         let turnstileEnabled: Bool
+        let tenancyGateEnabled: Bool?
+        let tenancyVerified: Bool?
+        let verifiedTenancyName: String?
+        let loginBlocked: Bool?
+        let loginBlockedMessage: String?
+        let securityQuestionRequired: Bool?
+        let securityQuestion: String?
+        let securityQuestionRemainingAttempts: Int?
+        let securityQuestionMaxAttempts: Int?
+        let messageEnabled: Bool?
+        let mfaEnabled: Bool?
     }
 
     func fetchLoginPageMeta(baseURL: String) async throws -> LoginPageMeta {
@@ -395,7 +426,18 @@ final class APIClient {
             }
             return LoginPageMeta(allowRegister: config.allowRegister, githubEnabled: config.githubEnabled,
                                  googleEnabled: config.googleEnabled, publicKey: config.publicKey,
-                                 turnstileEnabled: config.turnstileEnabled)
+                                 turnstileEnabled: config.turnstileEnabled,
+                                 tenancyGateEnabled: config.tenancyGateEnabled == true,
+                                 tenancyVerified: config.tenancyVerified == true,
+                                 verifiedTenancyName: config.verifiedTenancyName ?? "",
+                                 loginBlocked: config.loginBlocked == true,
+                                 loginBlockedMessage: config.loginBlockedMessage,
+                                 securityQuestionRequired: config.securityQuestionRequired == true,
+                                 securityQuestion: config.securityQuestion ?? "",
+                                 securityQuestionRemainingAttempts: config.securityQuestionRemainingAttempts ?? 0,
+                                 securityQuestionMaxAttempts: config.securityQuestionMaxAttempts ?? 0,
+                                 factors: LoginFactorConfig(messageEnabled: config.messageEnabled == true,
+                                                            mfaEnabled: config.mfaEnabled == true))
         }
 
         return try await fetchLegacyLoginPageMeta(baseURL: baseURL, requiresPublicKey: false)
@@ -417,6 +459,31 @@ final class APIClient {
             publicKey: publicKey,
             usesLegacyHTML: true
         )
+    }
+
+    func verifyLoginTenancy(baseURL: String, name: String) async throws {
+        let url = try makeURL(baseURL, path: "/api/auth/verify-tenancy")
+        let data = try await postJSON(url, body: ["tenancyName": name])
+        let result = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        guard result?["success"] as? Bool == true, result?["verified"] as? Bool == true else {
+            throw APIError.invalidResponse
+        }
+    }
+
+    func resetLoginTenancy(baseURL: String) async throws {
+        let url = try makeURL(baseURL, path: "/api/auth/reset-tenancy")
+        let data = try await postJSON(url)
+        let result = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        guard result?["success"] as? Bool == true else { throw APIError.invalidResponse }
+    }
+
+    func verifyLoginSecurityQuestion(baseURL: String, answer: String) async throws {
+        let url = try makeURL(baseURL, path: "/api/auth/verify-security-question")
+        let data = try await postJSON(url, body: ["answer": answer])
+        let result = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        guard result?["success"] as? Bool == true, result?["unlocked"] as? Bool == true else {
+            throw APIError.invalidResponse
+        }
     }
 
     func sendLoginVerificationCode(baseURL: String, username: String) async throws {
@@ -450,10 +517,10 @@ final class APIClient {
         }
     }
 
-    func oauthLoginURL(baseURL: String, provider: String) async throws -> URL {
+    func oauthLoginURL(baseURL: String, provider: String, rememberMe: Bool = false) async throws -> URL {
         // provider: github | google
         let path = provider == "google" ? "/api/google/login/url" : "/api/github/login/url"
-        let url = try makeURL(baseURL, path: path)
+        let url = try makeURL(baseURL, path: path, query: rememberMe ? ["remember-me": "on"] : [:])
         let data = try await getJSON(url)
         // may be plain string URL or JSON
         if let s = String(data: data, encoding: .utf8)?
@@ -478,69 +545,26 @@ final class APIClient {
         clearCookies(for: baseURL)
     }
 
-    /// True only if a non-empty `satoken` cookie exists for this host.
-    func hasSaTokenCookie(baseURL: String) -> Bool {
-        !(cookieHeader(for: baseURL) ?? "").isEmpty
-    }
-
-    /// 组装当前 baseURL 应对的 Cookie 头（含 satoken），供 SSE / 特殊请求显式携带。
+    /// Apply the same domain, path and transport rules as URLSession to streaming requests.
     func cookieHeader(for baseURL: String) -> String? {
-        guard let url = try? makeURL(baseURL, path: "/"),
-              let host = url.host else { return nil }
-        let all = HTTPCookieStorage.shared.cookies ?? []
-        var matched: [HTTPCookie] = []
-        for c in all {
-            let domain = c.domain.trimmingCharacters(in: CharacterSet(charactersIn: "."))
-            let domainOK = c.domain.contains(host)
-                || host.contains(domain)
-                || c.domain == host
-                || (isLocalHost(host) && isLocalHost(c.domain))
-            if domainOK {
-                matched.append(c)
-            }
-        }
-        // 优先保证 satoken 在内；无匹配时再放宽 localhost 交叉
-        if matched.isEmpty {
-            for c in all where c.name == "satoken" || c.name.lowercased().contains("satoken") {
-                if isLocalHost(host) || isLocalHost(c.domain) {
-                    matched.append(c)
-                }
-            }
-        }
-        guard !matched.isEmpty else { return nil }
-        // 去重 name，后写覆盖
-        var byName: [String: String] = [:]
-        for c in matched where !c.value.isEmpty {
-            byName[c.name] = c.value
-        }
-        guard !byName.isEmpty else { return nil }
-        return byName.map { "\($0.key)=\($0.value)" }.joined(separator: "; ")
+        guard let url = URL(string: baseURL), let cookies = HTTPCookieStorage.shared.cookies(for: url),
+              !cookies.isEmpty else { return nil }
+        return HTTPCookie.requestHeaderFields(with: cookies)["Cookie"]
     }
 
-    private func isLocalHost(_ raw: String) -> Bool {
-        let h = raw.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
-        return h == "localhost" || h == "127.0.0.1" || h == "0.0.0.0" || h == "::1" || h == "[::1]"
-    }
-
-    /// Strict session probe: must have satoken cookie AND authenticated JSON API.
-    func validateSession(baseURL: String) async -> Bool {
-        guard hasSaTokenCookie(baseURL: baseURL) else { return false }
-        guard let url = try? makeURL(baseURL, path: "/oci/list/json", query: ["page": "0", "size": "1"]) else {
-            return false
-        }
-        do {
-            let data = try await getJSON(url)
-            // Reject HTML login pages accidentally returned as 200
-            if let s = String(data: data.prefix(32), encoding: .utf8),
-               s.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("<") {
-                return false
-            }
-            // Prefer JSON object/array
-            let obj = try? JSONSerialization.jsonObject(with: data)
-            return obj != nil
-        } catch {
-            return false
-        }
+    func authenticatedUsername(baseURL: String) async throws -> String {
+        struct Identity: Decodable { let username: String }
+        let url = try makeURL(baseURL, path: "/api/userInfo")
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
+        request.setValue("no-cache, no-store", forHTTPHeaderField: "Cache-Control")
+        let (body, response) = try await data(for: request)
+        guard response.statusCode == 200, Self.sameOrigin(url, response.url), response.url?.path == url.path,
+              let identity = try? JSONDecoder().decode(APIEnvelope<Identity>.self, from: body),
+              identity.success, identity.code == 200, let username = identity.data?.username,
+              !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw APIError.invalidResponse }
+        return username
     }
 
     struct LoginFactorConfig {
@@ -609,9 +633,9 @@ final class APIClient {
     // MARK: - Helpers
 
     func clearCookies(for baseURL: String) {
-        guard let host = URL(string: baseURL)?.host,
-              let cookies = HTTPCookieStorage.shared.cookies else { return }
-        for cookie in cookies where cookie.domain.contains(host) || host.contains(cookie.domain) {
+        guard let url = URL(string: baseURL),
+              let cookies = HTTPCookieStorage.shared.cookies(for: url) else { return }
+        for cookie in cookies {
             HTTPCookieStorage.shared.deleteCookie(cookie)
         }
     }

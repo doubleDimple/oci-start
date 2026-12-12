@@ -6,6 +6,7 @@ import com.doubledimple.ocicommon.enums.RegionEnum;
 import com.doubledimple.ocicommon.utils.IpUtils;
 import com.doubledimple.ociserver.config.exception.RateLimitException;
 import com.doubledimple.ociserver.config.exception.IpBannedException;
+import com.doubledimple.ociserver.config.exception.SecurityQuestionRequiredException;
 import com.doubledimple.ociserver.pojo.request.MfaConfig;
 import com.doubledimple.ociserver.pojo.request.ServerMetricsDTO;
 import com.doubledimple.ociserver.pojo.request.TurnstileConfig;
@@ -172,10 +173,14 @@ public class ApiController  extends BaseController{
     @PostMapping("/send-verification-code")
     public ResponseEntity<String> sendVerificationCode(@RequestBody @Valid UsernameRequest request, HttpServletRequest  httpServletRequest) {
         try {
+            if (loginFailureGuard != null) {
+                String guardedIp = loginFailureGuard.assertAllowed(httpServletRequest);
+                loginFailureGuard.assertNotSecurityQuestionLocked(guardedIp);
+            }
             if (loginTenancyGateService != null && !loginTenancyGateService.isSessionVerified(httpServletRequest)) {
                 if (loginFailureGuard != null) {
                     String clientIp = loginFailureGuard.assertAllowed(httpServletRequest);
-                    loginFailureGuard.failed(clientIp, "tenancy-gate", true);
+                    loginFailureGuard.tenancyGateBlocked(clientIp, "POST /api/send-verification-code");
                 }
                 return ResponseEntity.status(HttpStatus.FORBIDDEN)
                         .header("Cache-Control", "no-store").body("请先完成云账户（租户）名称校验");
@@ -204,7 +209,7 @@ public class ApiController  extends BaseController{
         } catch (GlobalLoginGuard.LoginGuardException e) {
             return ResponseEntity.status(e.isBlocked() ? HttpStatus.FORBIDDEN : HttpStatus.SERVICE_UNAVAILABLE)
                     .header("Cache-Control", "no-store").body(e.getMessage());
-        } catch (IpBannedException e) {
+        } catch (IpBannedException | SecurityQuestionRequiredException e) {
             throw e;
         } catch (RateLimitException e) {
             return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)

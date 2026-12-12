@@ -16,6 +16,7 @@ struct AppNSTextField: NSViewRepresentable {
     var onFocusChange: ((Bool) -> Void)? = nil
     var focusRequest = 0
     var blurRequest = 0
+    var inTopBar = false
 
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
@@ -112,12 +113,12 @@ struct AppNSTextField: NSViewRepresentable {
     }
 
     private func applyStyle(_ field: NSTextField) {
-        field.textColor = NSColor(enabled ? AppTheme.textPrimary(dark) : AppTheme.textMuted(dark))
+        field.textColor = NSColor(inTopBar ? AppTheme.topNavInk : (enabled ? AppTheme.textPrimary(dark) : AppTheme.textMuted(dark)))
         field.isEditable = enabled
         field.isSelectable = enabled
         if let editor = field.currentEditor() as? NSTextView {
             editor.textColor = field.textColor
-            editor.insertionPointColor = NSColor(AppTheme.textPrimary(dark))
+            editor.insertionPointColor = field.textColor ?? .textColor
         }
         field.placeholderAttributedString = placeholderAttr()
         field.focusRingType = .none
@@ -133,7 +134,7 @@ struct AppNSTextField: NSViewRepresentable {
         NSAttributedString(
             string: placeholder,
             attributes: [
-                .foregroundColor: NSColor(AppTheme.textMuted(dark)),
+                .foregroundColor: NSColor(inTopBar ? AppTheme.topNavMuted : AppTheme.textMuted(dark)),
                 .font: NSFont.systemFont(ofSize: fontSize, weight: .regular)
             ]
         )

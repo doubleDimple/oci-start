@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute, useRouter, type RouteLocationNormalized } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { LAYOUT_HEADER_BACK_KEY } from '@/utils/headerBack'
 import { pagesWithOwnLayout } from '@/nav/pageLayout'
@@ -9,6 +9,7 @@ import { useShellStore } from '@/stores/shell'
 import { useUserStore } from '@/stores/user'
 import { refreshHeaderVersionOnEntry } from '@/api/headerVersion'
 import { loadSiteBrand } from '@/composables/useSiteBrand'
+import { mobileRecordPageLocation } from '@/composables/useMobileRecords'
 import {
   dismissNavigationProblem,
   navigateWithFeedback,
@@ -114,10 +115,11 @@ const currentPageTitle = computed(() => {
   return typeof route.meta.title === 'string' ? route.meta.title : ''
 })
 
-function routeComponentKey(currentRoute: { path: string; fullPath: string }): string {
+function routeComponentKey(currentRoute: RouteLocationNormalized): string {
   if (isRedwoodInstancePath(currentRoute.path) || isRedwoodTenantPath(currentRoute.path)) {
     return currentRoute.path
   }
+  if (compactViewport.value) return router.resolve(mobileRecordPageLocation(currentRoute)).fullPath
   return currentRoute.fullPath
 }
 

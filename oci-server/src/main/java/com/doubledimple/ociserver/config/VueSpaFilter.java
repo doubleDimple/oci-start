@@ -50,6 +50,10 @@ public class VueSpaFilter extends OncePerRequestFilter {
             "/oci/storage/page",
             "/boot/fullBootList",
             "/system/ai/models",
+            "/oci/health-guard",
+            "/oci/security-events",
+            "/oci/ops-tools",
+            "/oci/cloud-services",
             "/delayTest",
             "/system/openLogs",
             "/other/instances/list",
@@ -124,27 +128,36 @@ public class VueSpaFilter extends OncePerRequestFilter {
                 }
                 return;
             }
-            if (!PUBLIC_PAGES.contains(path)) {
-                RequestAttributes previousAttributes = RequestContextHolder.getRequestAttributes();
-                RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request, response));
-                try {
-                    StpUtil.checkLogin();
-                } catch (NotLoginException e) {
-                    String loginPath = path.equals("/m") || path.startsWith("/m/") ? "/m/login" : "/login";
-                    response.sendRedirect(request.getContextPath() + loginPath);
+            if ("/login".equals(path) || "/m/login".equals(path)) {
+                response.setHeader("Cache-Control", "no-store");
+                if (request.getParameter("error") == null && request.getParameter("tenant") == null
+                        && hasActiveSession(request, response)) {
+                    String homePath = "/m/login".equals(path) ? "/m/tenants" : "/index";
+                    response.sendRedirect(request.getContextPath() + homePath);
                     return;
-                } finally {
-                    if (previousAttributes == null) {
-                        RequestContextHolder.resetRequestAttributes();
-                    } else {
-                        RequestContextHolder.setRequestAttributes(previousAttributes);
-                    }
                 }
+            } else if (!PUBLIC_PAGES.contains(path) && !hasActiveSession(request, response)) {
+                String loginPath = path.equals("/m") || path.startsWith("/m/") ? "/m/login" : "/login";
+                response.sendRedirect(request.getContextPath() + loginPath);
+                return;
             }
             request.getRequestDispatcher("/index.html").forward(request, response);
             return;
         }
         filterChain.doFilter(request, response);
+    }
+
+    private static boolean hasActiveSession(HttpServletRequest request, HttpServletResponse response) {
+        RequestAttributes previous = RequestContextHolder.getRequestAttributes();
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request, response));
+        try {
+            StpUtil.checkLogin();
+            return true;
+        } catch (NotLoginException e) {
+            return false;
+        } finally {
+            RequestContextHolder.setRequestAttributes(previous);
+        }
     }
 
     private static boolean isVuePage(String path) {

@@ -356,6 +356,18 @@ private func tableFixtureScreenRect(_ rect: NSRect, in view: NSView) -> NSRect {
     return window.convertToScreen(view.convert(rect, to: nil))
 }
 
+@MainActor
+func verifyRegionHeaders(in container: NSView) throws {
+    let bounds = tableFixtureScreenRect(container.bounds, in: container)
+    let visible = tableFixtureTexts(in: container).filter {
+        ["Region", "Status"].contains($0.text) && $0.frame.height > 0 && $0.frame.height <= 24 && bounds.contains($0.frame)
+    }
+    guard let region = visible.first(where: { region in region.text == "Region" && visible.contains(where: { other in
+        other.text == "Status" && abs(other.frame.midY - region.frame.midY) < 6
+    }) }) else { throw TableFixtureFailure("The Region and Status table headers are not visible on the same line.") }
+    print("PASS: both region headers fit in the viewport at y=\(region.frame.midY)")
+}
+
 /// Used on populated proxy and region pages, independently of the synthetic
 /// stress fixture. Its largest overflowing nested table excludes toolbars/maps.
 @MainActor

@@ -6,6 +6,7 @@ import { isCancel } from 'axios'
 import { ElMessage } from 'element-plus'
 import PageErrorNotice from '@/components/PageErrorNotice.vue'
 import GhostBtn from '@/components/GhostBtn.vue'
+import { useCompactViewport } from '@/composables/useCompactViewport'
 import {
   getBillingInvoiceLines,
   getBillingInvoicePdfUrl,
@@ -23,6 +24,7 @@ import { useRedwoodScopeStore } from '../stores/useRedwoodScope'
 const { t, locale } = useI18n()
 const route = useRoute()
 const scope = useRedwoodScopeStore()
+const compact = useCompactViewport()
 
 const tenantId = computed(() => {
   const fromQuery = typeof route.query.tenantId === 'string' ? route.query.tenantId.trim() : ''
@@ -279,12 +281,13 @@ function invoiceStatusLabel(status?: string): string {
 
 async function loadData() {
   const id = tenantId.value
+  mainController?.abort()
   if (!id) {
     data.value = null
+    loading.value = false
     error.value = ''
     return
   }
-  mainController?.abort()
   const active = new AbortController()
   mainController = active
   loading.value = true
@@ -301,11 +304,6 @@ async function loadData() {
   }
 }
 
-function selectStatus(next: 'ALL' | 'OPEN' | 'PAST_DUE' | 'PAYMENT_SUBMITTED' | 'CLOSED') {
-  statusFilter.value = next
-  currentPage.value = 1
-}
-
 function clearSearch() {
   searchInput.value = ''
   currentPage.value = 1
@@ -318,12 +316,14 @@ function resetFilters() {
 }
 
 async function openInvoiceLines(inv: OciInvoiceSummary) {
-  if (!tenantId.value || !inv.internalInvoiceId) return
+  if (!tenantId.value) return
   activeInvoice.value = inv
   linesOpen.value = true
   linesError.value = ''
   invoiceLines.value = []
   linesController?.abort()
+  linesLoading.value = false
+  if (!inv.internalInvoiceId) return
   const active = new AbortController()
   linesController = active
   linesLoading.value = true
@@ -348,7 +348,7 @@ function downloadPdf(inv: OciInvoiceSummary) {
   window.open(url, '_blank', 'noopener,noreferrer')
 }
 
-watch(searchInput, () => {
+watch([searchInput, statusFilter], () => {
   currentPage.value = 1
 })
 
@@ -357,6 +357,10 @@ watch(totalPages, total => {
 })
 
 watch(tenantId, () => {
+  linesController?.abort()
+  linesOpen.value = false
+  activeInvoice.value = null
+  data.value = null
   statusFilter.value = 'ALL'
   searchInput.value = ''
   currentPage.value = 1
@@ -634,7 +638,15 @@ onBeforeUnmount(() => {
           </div>
 
           <div class="rw-toolbar-right">
-            <div class="rw-chip-group" role="group" :aria-label="t('redwood.billingInvoices.colStatus')">
+            <label v-if="compact" class="rw-status-filter">
+              {{ t('redwood.billingInvoices.colStatus') }}
+              <select v-model="statusFilter">
+                <option v-for="chip in statusChips" :key="chip.key" :value="chip.key">
+                  {{ chip.label }} ({{ chip.count }})
+                </option>
+              </select>
+            </label>
+            <div v-else class="rw-chip-group" role="group" :aria-label="t('redwood.billingInvoices.colStatus')">
               <button
                 v-for="chip in statusChips"
                 :key="chip.key"
@@ -642,7 +654,7 @@ onBeforeUnmount(() => {
                 class="rw-chip"
                 :class="{ active: statusFilter === chip.key }"
                 :aria-pressed="statusFilter === chip.key"
-                @click="selectStatus(chip.key)"
+                @click="statusFilter = chip.key"
               >
                 <span>{{ chip.label }}</span>
                 <span class="rw-chip-cnt rw-mono">{{ chip.count }}</span>
@@ -654,9 +666,10 @@ onBeforeUnmount(() => {
               <input
                 v-model="searchInput"
                 type="search"
+                :aria-label="t('redwood.billingInvoices.searchPlaceholder')"
                 :placeholder="t('redwood.billingInvoices.searchPlaceholder')"
               />
-              <button v-if="searchInput" type="button" class="rw-search-clear" @click="clearSearch">
+              <button v-if="searchInput" type="button" class="rw-search-clear" :aria-label="t('header.clearSearch')" @click="clearSearch">
                 <i class="i-mdi-close" aria-hidden="true" />
               </button>
             </div>
@@ -668,7 +681,26 @@ onBeforeUnmount(() => {
         </div>
 
         <div v-else-if="filteredInvoices.length" class="rw-table-wrap">
-          <table class="rw-data-table">
+          <ul v-if="compact" class="rw-invoice-list">
+            <li v-for="inv in paginatedInvoices" :key="inv.internalInvoiceId || inv.invoiceId || inv.invoiceNumber">
+              <button type="button" class="rw-invoice-card" aria-haspopup="dialog" @click="openInvoiceLines(inv)">
+                <span class="rw-invoice-card-body">
+                  <strong class="rw-inv-no rw-mono">{{ inv.invoiceNumber || inv.invoiceId || '—' }}</strong>
+                  <span class="rw-status rw-status-sm" :class="invoiceStatusTone(inv.invoiceStatus, inv.isPaid)">
+                    <span class="rw-dot" aria-hidden="true" />{{ invoiceStatusLabel(inv.invoiceStatus) }}
+                  </span>
+                </span>
+                <span class="rw-invoice-balance">
+                  <span>{{ t('redwood.billingInvoices.colDue') }}</span>
+                  <strong class="rw-mono" :class="{ 'is-danger-cell': Number(inv.invoiceAmountDue) > 0 }">
+                    {{ formatMoney(inv.invoiceAmountDue, inv.currencyCode) }}
+                  </strong>
+                </span>
+                <i class="i-mdi-chevron-right" aria-hidden="true" />
+              </button>
+            </li>
+          </ul>
+          <table v-else class="rw-data-table">
             <thead>
               <tr>
                 <th scope="col">{{ t('redwood.billingInvoices.colInvoiceNo') }}</th>
@@ -807,11 +839,54 @@ onBeforeUnmount(() => {
     <el-drawer
       v-model="linesOpen"
       :title="t('redwood.billingInvoices.drawerTitle', { invoiceNo: activeInvoice?.invoiceNumber || activeInvoice?.invoiceId || '' })"
-      size="680px"
+      size="min(680px, 100%)"
       destroy-on-close
     >
       <div v-if="activeInvoice" class="rw-drawer-summary">
-        <span>
+        <dl v-if="compact" class="rw-kv-grid rw-invoice-facts">
+          <div class="rw-kv-full">
+            <dt>{{ t('redwood.billingInvoices.colInvoiceNo') }}</dt>
+            <dd class="rw-mono">
+              {{ activeInvoice.invoiceNumber || activeInvoice.invoiceId || '—' }}
+              · {{ activeInvoice.invoiceType || 'USAGE' }}
+              <template v-if="activeInvoice.invoiceRefNumber"> · {{ activeInvoice.invoiceRefNumber }}</template>
+            </dd>
+          </div>
+          <div>
+            <dt>{{ t('redwood.billingInvoices.colStatus') }}</dt>
+            <dd>{{ invoiceStatusLabel(activeInvoice.invoiceStatus) }}</dd>
+          </div>
+          <div>
+            <dt>{{ t('redwood.billingInvoices.colDue') }}</dt>
+            <dd>{{ formatMoney(activeInvoice.invoiceAmountDue, activeInvoice.currencyCode) }}</dd>
+          </div>
+          <div>
+            <dt>{{ t('redwood.billingInvoices.colInvoiceDate') }}</dt>
+            <dd>{{ activeInvoice.timeInvoice || '—' }}</dd>
+          </div>
+          <div>
+            <dt>{{ t('redwood.billingInvoices.colDueDate') }}</dt>
+            <dd>{{ activeInvoice.timeInvoiceDue || '—' }}</dd>
+          </div>
+          <div>
+            <dt>{{ t('redwood.billingInvoices.colAmount') }}</dt>
+            <dd>{{ formatMoney(activeInvoice.invoiceAmount, activeInvoice.currencyCode) }}</dd>
+          </div>
+          <div>
+            <dt>{{ t('redwood.billingInvoices.colCredited') }}</dt>
+            <dd>{{ formatMoney(activeInvoice.invoiceAmountCredited, activeInvoice.currencyCode) }}</dd>
+          </div>
+          <div class="rw-kv-full">
+            <dt>{{ t('redwood.billingInvoices.colLastPayment') }}</dt>
+            <dd v-if="activeInvoice.lastPayment">
+              {{ activeInvoice.lastPayment.cardType || activeInvoice.lastPayment.method }}
+              <template v-if="activeInvoice.lastPayment.lastDigits">••{{ activeInvoice.lastPayment.lastDigits }}</template>
+              {{ activeInvoice.lastPayment.timePaidOn }}
+            </dd>
+            <dd v-else>—</dd>
+          </div>
+        </dl>
+        <span v-else>
           {{
             t('redwood.billingInvoices.drawerSummary', {
               date: activeInvoice.timeInvoice || '—',
@@ -836,7 +911,7 @@ onBeforeUnmount(() => {
         <p>{{ linesError }}</p>
       </PageErrorNotice>
       <div v-else-if="invoiceLines.length" class="rw-table-wrap">
-        <table class="rw-data-table">
+        <table class="rw-data-table rw-line-items">
           <thead>
             <tr>
               <th scope="col">{{ t('redwood.billingInvoices.lineProduct') }}</th>
@@ -854,15 +929,14 @@ onBeforeUnmount(() => {
                   {{ [line.partNumber, line.orderNo].filter(Boolean).join(' · ') }}
                 </div>
               </td>
-              <td class="rw-mono">
-                {{ line.timeStart || '—' }}
-                <span v-if="line.timeEnd"> ~ {{ line.timeEnd }}</span>
+              <td class="rw-mono" :data-label="t('redwood.billingInvoices.linePeriod')">
+                <span>{{ line.timeStart || '—' }}<template v-if="line.timeEnd"> ~ {{ line.timeEnd }}</template></span>
               </td>
-              <td class="rw-mono num">{{ line.quantity ?? '—' }}</td>
-              <td class="rw-mono num">
+              <td class="rw-mono num" :data-label="t('redwood.billingInvoices.lineQty')">{{ line.quantity ?? '—' }}</td>
+              <td class="rw-mono num" :data-label="t('redwood.billingInvoices.lineUnitPrice')">
                 {{ line.netUnitPrice != null ? formatMoney(line.netUnitPrice, line.currencyCode) : '—' }}
               </td>
-              <td class="rw-mono num">
+              <td class="rw-mono num" :data-label="t('redwood.billingInvoices.lineTotal')">
                 {{ line.totalPrice != null ? formatMoney(line.totalPrice, line.currencyCode) : '—' }}
               </td>
             </tr>
@@ -1527,6 +1601,78 @@ onBeforeUnmount(() => {
   .rw-detail-grid {
     grid-template-columns: 1fr;
   }
+}
+@media (max-width: 760px) {
+  .rw-table-head-bar .rw-toolbar-right {
+    flex-basis: 100%;
+    min-width: 0;
+  }
+  .rw-status-filter {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--rw-text-2);
+    font-size: 13px;
+  }
+  .rw-status-filter select,
+  .rw-search-box input {
+    min-height: 36px;
+    font-size: 16px;
+  }
+  .rw-status-filter select {
+    border: 1px solid var(--rw-border-strong);
+    border-radius: 4px;
+    padding: 0 8px;
+    background: var(--rw-surface);
+    color: var(--rw-text);
+  }
+  .rw-invoice-list { margin: 0; padding: 0; list-style: none; }
+  .rw-invoice-list li + li { border-top: 1px solid var(--rw-divider); }
+  .rw-invoice-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, auto) auto;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 14px 12px;
+    border: 0;
+    background: var(--rw-surface);
+    color: var(--rw-text);
+    text-align: start;
+    font: inherit;
+    cursor: pointer;
+  }
+  .rw-invoice-card:focus-visible {
+    outline: 2px solid var(--rw-pine);
+    outline-offset: -2px;
+  }
+  .rw-invoice-card-body, .rw-invoice-balance { display: grid; min-width: 0; gap: 5px; overflow-wrap: anywhere; }
+  .rw-invoice-card-body { justify-items: start; }
+  .rw-invoice-card-body .rw-status { white-space: normal; }
+  .rw-invoice-balance { justify-items: end; text-align: end; }
+  .rw-invoice-balance > span, .rw-invoice-card > i { color: var(--rw-text-muted); }
+  .rw-invoice-balance > span { font-size: 12px; }
+  .rw-invoice-facts { width: 100%; }
+  .rw-drawer-summary .rw-btn { min-height: 40px; }
+  .rw-line-items, .rw-line-items tbody, .rw-line-items tr { display: block; }
+  .rw-line-items thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .rw-line-items tr { border: 1px solid var(--rw-border); border-radius: 6px; padding: 8px 12px; }
+  .rw-line-items tr + tr { margin-top: 8px; }
+  .rw-line-items td, .rw-line-items td.num {
+    display: block;
+    padding: 4px 0;
+    border: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .rw-line-items td[data-label] { display: grid; grid-template-columns: 1fr 2fr; gap: 10px; text-align: end; }
+  .rw-line-items td[data-label]::before { content: attr(data-label); text-align: start; font-family: var(--sans); color: var(--rw-text-muted); }
 }
 @media (max-width: 640px) {
   .rw-kpi-grid {

@@ -24,6 +24,7 @@ const setupSource = `import { h as __testH } from '${vueUrl}';\n` + script.conte
     if (source === 'vue') return `import ${bindings} from '${vueUrl}'`
     if (source === '@/utils/tenantPermissions') return 'const allowsInstanceAction = () => true'
     if (source === '@/composables/useCompactViewport') return 'const useCompactViewport = () => ref(false)'
+    if (source === '@/composables/useMobileRecords') return 'const backFromMobileRecord = () => false'
     if (source === '@/composables/usePageMotion') return 'const usePageMotion = () => ({ revealRows() {} })'
     if (source === 'vue-i18n') return "const useI18n = () => ({ t: (key, params) => params ? `${key}:${JSON.stringify(params)}` : key, locale: ref('zh') })"
     if (source === 'vue-router') return 'const useRoute = () => globalThis.instancesPaginationFixture.route; const useRouter = () => globalThis.instancesPaginationFixture.router'

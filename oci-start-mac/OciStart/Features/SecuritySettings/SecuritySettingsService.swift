@@ -39,6 +39,33 @@ struct SecuritySettingsService {
         guard let root = SecuritySettingsJSON.obj(data), root["code"] as? Int == 200, root["msg"] as? String == "success" else { throw APIError.invalidResponse }
     }
 
+    func updateLoginTenancy(_ name: String) async throws {
+        let url = try client.makeURL(baseURL, path: "/api/system/settings/login-tenancy")
+        let data = try await client.postJSON(url, body: ["tenancyName": name])
+        guard let body = SecuritySettingsJSON.obj(data), body["success"] as? Bool == true,
+              let result = body["data"] as? [String: Any],
+              result["loginTenancyName"] as? String == name else { throw APIError.invalidResponse }
+    }
+
+    func updateLoginSecurity(_ form: LoginSecurityForm) async throws {
+        let url = try client.makeURL(baseURL, path: "/api/system/settings/login-security")
+        let question = form.securityQuestion.trimmingCharacters(in: .whitespacesAndNewlines)
+        let answer = form.securityAnswer.trimmingCharacters(in: .whitespacesAndNewlines)
+        let keepAnswer = !question.isEmpty && answer.isEmpty && form.answerMode == .keep
+        let data = try await client.postJSON(url, body: [
+            "tenancyMaxFailures": form.tenancyMaxFailures,
+            "credentialMaxFailures": form.credentialMaxFailures,
+            "securityQuestionMaxFailures": form.securityQuestionMaxFailures,
+            "globalLockEnabled": form.globalLockEnabled,
+            "globalLockMaxFailures": form.globalLockMaxFailures,
+            "securityQuestion": question,
+            "securityAnswer": question.isEmpty ? "" : answer,
+            "keepAnswer": keepAnswer
+        ])
+        guard let body = SecuritySettingsJSON.obj(data), body["success"] as? Bool == true,
+              body["data"] is [String: Any] else { throw APIError.invalidResponse }
+    }
+
     /// POST `/api/system/updateGithubConfig`
     func updateGithub(_ form: GithubOAuthForm) async throws {
         let url = try client.makeURL(baseURL, path: "/api/system/updateGithubConfig")

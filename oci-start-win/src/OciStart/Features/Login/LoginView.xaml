@@ -159,6 +159,35 @@
                      Margin="0,0,0,16"
                      IsEnabled="False" />
 
+            <!-- Security Question Unlock Panel -->
+            <Border x:Name="SecurityQuestionPanel"
+                    Visibility="Collapsed"
+                    Background="{StaticResource CardBgBrush}"
+                    BorderBrush="{StaticResource AppBorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="12"
+                    Margin="0,0,0,16">
+              <StackPanel>
+                <TextBlock Text="🛡 自定义安全问题验证" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" Margin="0,0,0,6" />
+                <TextBlock x:Name="SecurityQuestionText" TextWrapping="Wrap" FontSize="13" FontWeight="Medium" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,4" />
+                <TextBlock x:Name="SecurityQuestionRemainingText" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,8" />
+                <TextBox x:Name="SecurityAnswerBox" Style="{StaticResource AppTextBox}" Margin="0,0,0,10" />
+                <Button x:Name="VerifyQuestionButton"
+                        Content="验证并解锁"
+                        Style="{StaticResource PrimaryButton}"
+                        HorizontalAlignment="Stretch"
+                        Padding="0,8"
+                        Click="OnVerifySecurityQuestion" />
+              </StackPanel>
+            </Border>
+
+            <!-- Tenancy Gate Field -->
+            <StackPanel x:Name="TenancyPanel" Visibility="Collapsed" Margin="0,0,0,16">
+              <TextBlock Text="云账户（租户）名称" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" Margin="0,0,0,6" />
+              <TextBox x:Name="TenancyBox" Style="{StaticResource AppTextBox}" />
+            </StackPanel>
+
             <!-- User Field -->
             <TextBlock Text="用户名" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" Margin="0,0,0,6" />
             <TextBox x:Name="UserBox" Style="{StaticResource AppTextBox}" Margin="0,0,0,16" />

@@ -42,7 +42,21 @@ struct TurnstileForm: Equatable {
     var secretMode: NativeSecretMode = .replace
 }
 
+struct LoginSecurityForm: Equatable {
+    var tenancyMaxFailures: Int = 2
+    var credentialMaxFailures: Int = 3
+    var securityQuestionMaxFailures: Int = 3
+    var globalLockEnabled: Bool = true
+    var globalLockMaxFailures: Int = 3
+    var securityQuestion: String = ""
+    var hasSecurityAnswer: Bool = false
+    var securityAnswer: String = ""
+    var answerMode: NativeSecretMode = .replace
+}
+
 struct SecuritySettingsSnapshot: Equatable {
+    var loginTenancyName = ""
+    var loginSecurity = LoginSecurityForm()
     var currentUsername: String = ""
     var siteLogoName: String = "OCI-START"
     var github: GithubOAuthForm = GithubOAuthForm()
@@ -63,7 +77,21 @@ enum SecuritySettingsJSON {
               ["github", "google", "mfa", "turnstile"].allSatisfy({ payload[$0] is [String: Any] }) else { throw APIError.invalidResponse }
         var out = SecuritySettingsSnapshot()
         out.currentUsername = str(payload["currentUsername"])
+        out.loginTenancyName = str(payload["loginTenancyName"])
         out.siteLogoName = str(payload["siteLogoName"]).isEmpty ? "OCI-START" : str(payload["siteLogoName"])
+
+        if let ls = payload["loginSecurity"] as? [String: Any] {
+            out.loginSecurity.tenancyMaxFailures = int(ls["tenancyMaxFailures"], fallback: 2)
+            out.loginSecurity.credentialMaxFailures = int(ls["credentialMaxFailures"], fallback: 3)
+            out.loginSecurity.securityQuestionMaxFailures = int(ls["securityQuestionMaxFailures"], fallback: 3)
+            out.loginSecurity.globalLockEnabled = ls["globalLockEnabled"] == nil ? true : bool(ls["globalLockEnabled"])
+            out.loginSecurity.globalLockMaxFailures = int(ls["globalLockMaxFailures"], fallback: 3)
+            out.loginSecurity.securityQuestion = str(ls["securityQuestion"])
+            let hasAnswer = bool(ls["hasSecurityAnswer"])
+            out.loginSecurity.hasSecurityAnswer = hasAnswer
+            out.loginSecurity.answerMode = hasAnswer ? .keep : .replace
+            out.loginSecurity.securityAnswer = ""
+        }
 
         if let g = payload["github"] as? [String: Any] {
             guard let enabled = g["enabled"] as? Bool else { throw APIError.invalidResponse }
@@ -146,6 +174,13 @@ enum SecuritySettingsJSON {
             return s == "1" || s.lowercased() == "true"
         }
         return false
+    }
+
+    static func int(_ v: Any?, fallback: Int) -> Int {
+        if let i = v as? Int { return i }
+        if let n = v as? NSNumber { return n.intValue }
+        if let s = v as? String, let i = Int(s) { return i }
+        return fallback
     }
 
     static func firstNonEmpty(_ values: String...) -> String {
