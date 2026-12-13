@@ -62,8 +62,8 @@ On first start, the script automatically checks and installs Java, websockify, a
 mkdir -p /root/oci-start && cd /root/oci-start
 wget -O oci-start.sh https://raw.githubusercontent.com/doubleDimple/shell-tools/master/oci-start.sh
 chmod +x oci-start.sh
-./oci-start.sh start            # random port (3001-9855)
-# ./oci-start.sh start -p 9856  # or pin a specific port with -p
+./oci-start.sh start            # random unused port in 3001-9855
+# ./oci-start.sh start -p 8080  # or specify a fixed port with -p
 ```
 
 <details>
@@ -72,7 +72,7 @@ chmod +x oci-start.sh
 | Action | Command | Notes |
 | --- | --- | --- |
 | Start (random port) | `oci-start start` | Picks an available port in `3001–9855` when `-p` is omitted |
-| Start on a fixed port | `oci-start start -p 9856` | Accepts `1–65535`; `--port` is also supported |
+| Start on a fixed port | `oci-start start -p 8080` | Accepts `1–65535`; `--port` is also supported |
 | Stop | `oci-start stop` | Stops the running process |
 | Restart | `oci-start restart [-p <port>]` | Keeps the previous port by default; pass `-p` to change it |
 | Check status | `oci-start status` | Shows running status and listening port |
@@ -89,8 +89,8 @@ The script checks and installs Docker (on Debian / Ubuntu) and websockify automa
 mkdir -p oci-start-docker && cd oci-start-docker
 wget -O docker.sh https://raw.githubusercontent.com/doubleDimple/shell-tools/master/docker.sh
 chmod +x docker.sh
-./docker.sh install            # random port (3001-9855)
-# ./docker.sh install -p 9856  # or pin a specific port with -p
+./docker.sh install            # random unused port in 3001-9855
+# ./docker.sh install -p 8080  # or specify a fixed port with -p
 ```
 
 <details>
@@ -108,17 +108,17 @@ chmod +x docker.sh
 
 </details>
 
-Once started, open the `http://<server-ip>:<port>` URL printed in the terminal (for example `http://<server-ip>:9856` if you passed `-p 9856`) and sign in with your configured credentials.
+Once started, open the `http://<server-ip>:<port>` URL printed in the terminal (for example `http://<server-ip>:8080` if you passed `-p 8080`) and sign in with your configured credentials.
 
 ## Configuration
 
 ### Application port
 
-When running the JAR directly, the application defaults to port `9856` (`server.port`). When using either deployment script (`oci-start.sh` or `docker.sh`), omitting `-p` picks a random available port in `3001–9855`; pass `-p <port>` to pin a port, and `restart` / `update` will inherit it automatically.
+There is no fixed default port when deploying with the scripts (`oci-start.sh` or `docker.sh`): omitting `-p` picks a random unused port in `3001–9855`, while passing `-p <port>` (for example `-p 8080`) sets a fixed port that subsequent `restart` / `update` runs inherit automatically. When running the JAR manually without the scripts, you can set the port via `server.port`.
 
 ```yaml
 server:
-  port: 9856
+  port: 8080
 ```
 
 ### Nginx Reverse Proxy
@@ -131,7 +131,7 @@ To support both direct public access and an Nginx or BaoTa proxy on the same hos
 
 ```yaml
 server:
-  port: 9856
+  port: 8080
   forward-headers-strategy: none
 client-ip:
   trusted-proxies: "127.0.0.1/32,::1/128"
@@ -142,11 +142,11 @@ client-ip:
 
 #### Forwarding client requests
 
-Add the following location to the site's Nginx or BaoTa `server` block (replace `9856` with your actual listening port if you used a random or custom port). Ensure that login paths, including `/perform_login`, use the same headers, then check the configuration and reload Nginx.
+Add the following location to the site's Nginx or BaoTa `server` block (replace the example port `8080` with your actual listening port). Ensure that login paths, including `/perform_login`, use the same headers, then check the configuration and reload Nginx.
 
 ```nginx
 location / {
-    proxy_pass http://127.0.0.1:9856;
+    proxy_pass http://127.0.0.1:8080;
     proxy_set_header Host $host;
     proxy_set_header X-Forwarded-For $remote_addr;
     proxy_set_header X-Real-IP $remote_addr;

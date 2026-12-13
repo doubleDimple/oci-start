@@ -62,8 +62,8 @@ sudo apt install default-jdk
 mkdir -p /root/oci-start && cd /root/oci-start
 wget -O oci-start.sh https://raw.githubusercontent.com/doubleDimple/shell-tools/master/oci-start.sh
 chmod +x oci-start.sh
-./oci-start.sh start            # 随机端口 (3001-9855)
-# ./oci-start.sh start -p 9856  # 或通过 -p 指定固定端口
+./oci-start.sh start            # 不指定端口则在 3001-9855 随机生成
+# ./oci-start.sh start -p 8080  # 或通过 -p 指定固定端口
 ```
 
 <details>
@@ -72,7 +72,7 @@ chmod +x oci-start.sh
 | 操作 | 命令 | 说明 |
 | --- | --- | --- |
 | 启动（随机端口） | `oci-start start` | 未传 `-p` 时自动在 `3001–9855` 中随机选口 |
-| 指定端口启动 | `oci-start start -p 9856` | 端口范围 `1–65535`，亦支持 `--port` |
+| 指定端口启动 | `oci-start start -p 8080` | 端口范围 `1–65535`，亦支持 `--port` |
 | 停止 | `oci-start stop` | 停止应用进程 |
 | 重启 | `oci-start restart [-p <端口>]` | 默认沿用上次端口，传 `-p` 可更换端口 |
 | 查看状态 | `oci-start status` | 查看运行状态与监听端口 |
@@ -89,8 +89,8 @@ chmod +x oci-start.sh
 mkdir -p oci-start-docker && cd oci-start-docker
 wget -O docker.sh https://raw.githubusercontent.com/doubleDimple/shell-tools/master/docker.sh
 chmod +x docker.sh
-./docker.sh install            # 随机端口 (3001-9855)
-# ./docker.sh install -p 9856  # 或通过 -p 指定固定端口
+./docker.sh install            # 不指定端口则在 3001-9855 随机生成
+# ./docker.sh install -p 8080  # 或通过 -p 指定固定端口
 ```
 
 <details>
@@ -108,17 +108,17 @@ chmod +x docker.sh
 
 </details>
 
-部署完成后，按终端输出的实际访问地址 `http://<服务器 IP>:<端口>` 在浏览器中打开面板（例如指定 `-p 9856` 时为 `http://<服务器 IP>:9856`），使用配置的用户名和密码登录。
+部署完成后，按终端输出的实际访问地址 `http://<服务器 IP>:<端口>` 在浏览器中打开面板（例如指定 `-p 8080` 时为 `http://<服务器 IP>:8080`），使用配置的用户名和密码登录。
 
 ## 配置
 
 ### 基础配置
 
-直接运行 JAR 包时默认监听端口为 `9856`（通过 `server.port` 配置）；使用部署脚本（`oci-start.sh` / `docker.sh`）时不传 `-p` 会自动在 `3001–9855` 中随机选择端口，传 `-p <端口>` 可固定端口，且 `restart` / `update` 会自动沿用上次端口。
+使用部署脚本（`oci-start.sh` / `docker.sh`）时没有固定默认端口：不传 `-p` 会在 `3001–9855` 范围内自动随机生成可用端口；如需固定端口可传 `-p <端口>`（例如 `-p 8080`），后续 `restart` / `update` 会自动沿用上次端口。仅在脱离脚本直接手动运行 JAR 时，才可在配置文件中通过 `server.port` 指定端口。
 
 ```yaml
 server:
-  port: 9856
+  port: 8080
 ```
 
 ### Nginx 反向代理
@@ -131,7 +131,7 @@ server:
 
 ```yaml
 server:
-  port: 9856
+  port: 8080
   forward-headers-strategy: none
 client-ip:
   trusted-proxies: "127.0.0.1/32,::1/128"
@@ -139,11 +139,11 @@ client-ip:
 
 也可以用环境变量 `CLIENT_IP_TRUSTED_PROXIES` 指定可信代理 IP 或 CIDR，多个条目用逗号分隔。保持 `server.forward-headers-strategy: none`，并让 `server.tomcat.remoteip.remote-ip-header` 和 `server.tomcat.remoteip.protocol-header` 保持未设置状态。配置冲突时，应用会拒绝启动，以免容器提前改写连接来源。
 
-在站点的 Nginx `server` 块中加入以下配置（如果使用随机端口或自定义端口，请将 `9856` 替换为实际监听端口），确保登录路径（含 `/perform_login`）也经过此处。检查配置后重载 Nginx。
+在站点的 Nginx `server` 块中加入以下配置（请将示例端口 `8080` 替换为实际监听端口），确保登录路径（含 `/perform_login`）也经过此处。检查配置后重载 Nginx。
 
 ```nginx
 location / {
-    proxy_pass http://127.0.0.1:9856;
+    proxy_pass http://127.0.0.1:8080;
     proxy_set_header Host $host;
     proxy_set_header X-Forwarded-For $remote_addr;
     proxy_set_header X-Real-IP $remote_addr;
