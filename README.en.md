@@ -34,11 +34,12 @@
 
 | Component | Requirement |
 | --- | --- |
-| OS | Linux (Debian or Ubuntu recommended) |
-| Java | JDK 8 or later for script installation |
-| Docker | Required for container deployment |
+| OS | Linux (Debian or Ubuntu recommended; CentOS / RHEL also supported) |
+| Privileges | `root` shell required for both deployment scripts |
+| Java | JDK 8 or later (`oci-start.sh` checks and installs it automatically) |
+| Docker | Required for container deployment (`docker.sh` installs it automatically on Debian / Ubuntu) |
 
-On Debian or Ubuntu, install the JDK with the following commands.
+If you prefer to install the JDK manually on Debian or Ubuntu beforehand:
 
 ```bash
 sudo apt update
@@ -47,61 +48,73 @@ sudo apt install default-jdk
 
 ### Deployment
 
-Choose one of the two methods below and run its commands in a root shell. Both examples use port `9856`.
+Choose one of the two methods below and run the commands in a `root` shell.
+
+> [!TIP]
+> - **Port behavior**: When `-p` is omitted, both scripts automatically pick an unused random port between `3001` and `9855` and print the live `http://<public-ip>:<port>` URL once started. Pass `-p <port>` (or `--port <port>`) to pin a fixed port (recommended behind a reverse proxy or strict firewall). `restart` and `update` preserve the previous port automatically unless you pass a new `-p`.
+> - **Global shortcut commands**: After the first run, the scripts create `/usr/local/bin/oci-start` (script install) or `/usr/local/bin/oci-start-docker` (Docker install), so you can manage the service from any directory.
 
 #### Script installation (recommended)
 
-The script checks for Java and websockify during setup.
+On first start, the script automatically checks and installs Java, websockify, and download tools (`jq`, `aria2`), supports multi-threaded downloads with automatic China mirror fallback, and installs the application JAR to `/root/oci-start/oci-start-release.jar`.
 
 ```bash
-mkdir -p oci-start && cd oci-start
+mkdir -p /root/oci-start && cd /root/oci-start
 wget -O oci-start.sh https://raw.githubusercontent.com/doubleDimple/shell-tools/master/oci-start.sh
 chmod +x oci-start.sh
-./oci-start.sh start -p 9856
+./oci-start.sh start            # random port (3001-9855)
+# ./oci-start.sh start -p 9856  # or pin a specific port with -p
 ```
 
 <details>
-<summary>Script management commands</summary>
+<summary>Script management commands (after the first run, <code>oci-start</code> can be used anywhere)</summary>
 
-| Action | Command |
-| --- | --- |
-| Start on the example port | `./oci-start.sh start -p 9856` |
-| Stop | `./oci-start.sh stop` |
-| Restart | `./oci-start.sh restart` |
-| Check status | `./oci-start.sh status` |
-| Update | `./oci-start.sh update` |
-| Uninstall | `./oci-start.sh uninstall` |
+| Action | Command | Notes |
+| --- | --- | --- |
+| Start (random port) | `oci-start start` | Picks an available port in `3001–9855` when `-p` is omitted |
+| Start on a fixed port | `oci-start start -p 9856` | Accepts `1–65535`; `--port` is also supported |
+| Stop | `oci-start stop` | Stops the running process |
+| Restart | `oci-start restart [-p <port>]` | Keeps the previous port by default; pass `-p` to change it |
+| Check status | `oci-start status` | Shows running status and listening port |
+| Update | `oci-start update [-p <port>]` | Downloads the latest release, backs up the old JAR, and rolls back automatically on startup failure |
+| Uninstall | `oci-start uninstall` | Removes the app and symlink (keeps Java and websockify) |
 
 </details>
 
 #### Docker
 
+The script checks and installs Docker (on Debian / Ubuntu) and websockify automatically, runs `lovele/oci-start:latest` with `--network host`, and persists `data/` and `logs/` in the script directory (override with `OCI_APP_DIR`).
+
 ```bash
 mkdir -p oci-start-docker && cd oci-start-docker
 wget -O docker.sh https://raw.githubusercontent.com/doubleDimple/shell-tools/master/docker.sh
 chmod +x docker.sh
-./docker.sh install -p 9856
+./docker.sh install            # random port (3001-9855)
+# ./docker.sh install -p 9856  # or pin a specific port with -p
 ```
 
 <details>
-<summary>Container management commands</summary>
+<summary>Container management commands (after the first run, <code>oci-start-docker</code> can be used anywhere)</summary>
 
-| Action | Command |
-| --- | --- |
-| Check container status | `docker ps -a` |
-| View logs | `docker logs oci-start` |
-| Follow logs | `docker logs -f oci-start` |
-| Uninstall | `./docker.sh uninstall` |
+| Action | Command | Notes |
+| --- | --- | --- |
+| Install and start | `oci-start-docker install [-p <port>]` | Picks a random port in `3001–9855` if `-p` is omitted (`start` also works) |
+| Restart | `oci-start-docker restart [-p <port>]` | Keeps the previous port by default; pass `-p` to recreate on a new port |
+| Update | `oci-start-docker update [-p <port>]` | Pulls the latest image, preserves `data/` and the port, and removes the old image |
+| Uninstall | `oci-start-docker uninstall` | Removes the container and image while keeping `data/` and `docker.sh` |
+| Check container status | `docker ps -a` | Inspect container state |
+| View logs | `docker logs oci-start` | Print container logs |
+| Follow logs | `docker logs -f oci-start` | Stream live container logs |
 
 </details>
 
-Open `http://your-ip:9856` in your browser and sign in with your configured credentials.
+Once started, open the `http://<server-ip>:<port>` URL printed in the terminal (for example `http://<server-ip>:9856` if you passed `-p 9856`) and sign in with your configured credentials.
 
 ## Configuration
 
 ### Application port
 
-The application defaults to port `9856`. Use `-p` to set the port with either deployment script, or set `server.port` when running the application directly.
+When running the JAR directly, the application defaults to port `9856` (`server.port`). When using either deployment script (`oci-start.sh` or `docker.sh`), omitting `-p` picks a random available port in `3001–9855`; pass `-p <port>` to pin a port, and `restart` / `update` will inherit it automatically.
 
 ```yaml
 server:
@@ -112,7 +125,7 @@ server:
 
 #### Trusted proxies
 
-By default, the application uses the IP address of the connection peer and ignores proxy headers. For direct access through a public `IP:9856`, leave `client-ip.trusted-proxies` empty.
+By default, the application uses the IP address of the connection peer and ignores proxy headers. For direct access through a public `IP:<port>`, leave `client-ip.trusted-proxies` empty.
 
 To support both direct public access and an Nginx or BaoTa proxy on the same host, add these settings and restart the application.
 
@@ -129,7 +142,7 @@ client-ip:
 
 #### Forwarding client requests
 
-Add the following location to the site's Nginx or BaoTa `server` block. Ensure that login paths, including `/perform_login`, use the same headers, then check the configuration and reload Nginx.
+Add the following location to the site's Nginx or BaoTa `server` block (replace `9856` with your actual listening port if you used a random or custom port). Ensure that login paths, including `/perform_login`, use the same headers, then check the configuration and reload Nginx.
 
 ```nginx
 location / {
@@ -144,7 +157,7 @@ location / {
 - **Single proxy.** This configuration assumes Nginx receives public traffic directly and overwrites client-supplied IP headers. Direct public requests still use the connection IP.
 - **Client IP selection.** For a request from a configured proxy, the application reads `X-Forwarded-For` from right to left, skips trusted proxies, and uses the first untrusted address. Other IP headers do not determine login bans. IP-protected endpoints reject requests from trusted proxies if the header is missing, an address in the trusted chain is malformed, or the client IP cannot be determined.
 - **CDNs and load balancers.** If another service sits in front of Nginx, configure trusted proxies and sanitize incoming headers for that chain.
-- **Docker.** The application may see a bridge address as the proxy's IP. Verify that proxied and direct requests have distinguishable peers. If NAT gives both the same peer, adjust the network or isolate the entry points before trusting that IP. Trust only the actual proxy's IP or the smallest necessary CIDR. Avoid trusting entire private networks, `0.0.0.0/0`, or `::/0`.
+- **Docker.** `docker.sh` runs with `--network host` by default, so a same-host Nginx proxy can follow the loopback setup above directly. If you use a custom Docker bridge network, the application may see a bridge address as the proxy's IP: verify that proxied and direct requests have distinguishable peers, and if NAT gives both the same peer, adjust the network or isolate the entry points before trusting that IP. Trust only the actual proxy's IP or the smallest necessary CIDR. Avoid trusting entire private networks, `0.0.0.0/0`, or `::/0`.
 - **Existing bans.** Historical bans, including mistaken bans on `127.0.0.1`, remain in place. Check the logs and use ban management to lift only confirmed mistaken bans.
 
 #### VNC console

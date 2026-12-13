@@ -34,11 +34,12 @@
 
 | 组件 | 要求 |
 | --- | --- |
-| 操作系统 | Linux，推荐 Debian 或 Ubuntu |
-| Java | 脚本部署需要 JDK 8 或更高版本 |
-| Docker | 使用容器部署时需要 |
+| 操作系统 | Linux，推荐 Debian 或 Ubuntu（亦支持 CentOS / RHEL 等系统） |
+| 权限 | 使用部署脚本需要 `root` 权限 |
+| Java | JDK 8 或更高版本（`oci-start.sh` 会自动检测并安装） |
+| Docker | 容器部署需要（Debian / Ubuntu 下 `docker.sh` 会自动安装） |
 
-在 Debian 或 Ubuntu 上可用以下命令安装 JDK。
+如需在 Debian 或 Ubuntu 上提前手动安装 JDK：
 
 ```bash
 sudo apt update
@@ -47,61 +48,73 @@ sudo apt install default-jdk
 
 ### 部署
 
-在服务器的 root Shell 中选择一种方式部署。以下示例统一使用端口 `9856`。
+在服务器的 `root` Shell 中任选一种方式部署。
+
+> [!TIP]
+> - **端口规则**：两个脚本在不指定 `-p` 时，默认会在 `3001–9855` 之间随机生成一个空闲端口，启动后会自动输出 `http://<公网 IP>:<端口>`。如需固定端口（例如配合反代或防火墙），可传入 `-p <端口>`（或 `--port <端口>`）。后续 `restart` / `update` 会自动沿用上次端口，也可加 `-p` 切换新端口。
+> - **全局命令**：首次运行后，脚本会自动创建全局命令软链接 `oci-start`（脚本部署）或 `oci-start-docker`（Docker 部署），之后在任意目录都可直接管理服务。
 
 #### 脚本部署（推荐）
 
-脚本启动时会检查 Java 和 websockify，并在首次部署时下载应用。
+首次启动时会自动检查并安装 Java、websockify 及下载工具（`jq`、`aria2`），支持多线程加速下载与国内网络自动加速，应用 JAR 默认安装在 `/root/oci-start/oci-start-release.jar`。
 
 ```bash
-mkdir -p oci-start && cd oci-start
+mkdir -p /root/oci-start && cd /root/oci-start
 wget -O oci-start.sh https://raw.githubusercontent.com/doubleDimple/shell-tools/master/oci-start.sh
 chmod +x oci-start.sh
-./oci-start.sh start -p 9856
+./oci-start.sh start            # 随机端口 (3001-9855)
+# ./oci-start.sh start -p 9856  # 或通过 -p 指定固定端口
 ```
 
 <details>
-<summary>服务管理命令</summary>
+<summary>服务管理命令（首次运行后可直接用 <code>oci-start</code> 代替 <code>./oci-start.sh</code>）</summary>
 
-| 操作 | 命令 |
-| --- | --- |
-| 在示例端口启动 | `./oci-start.sh start -p 9856` |
-| 停止 | `./oci-start.sh stop` |
-| 重启 | `./oci-start.sh restart` |
-| 查看状态 | `./oci-start.sh status` |
-| 升级 | `./oci-start.sh update` |
-| 卸载 | `./oci-start.sh uninstall` |
+| 操作 | 命令 | 说明 |
+| --- | --- | --- |
+| 启动（随机端口） | `oci-start start` | 未传 `-p` 时自动在 `3001–9855` 中随机选口 |
+| 指定端口启动 | `oci-start start -p 9856` | 端口范围 `1–65535`，亦支持 `--port` |
+| 停止 | `oci-start stop` | 停止应用进程 |
+| 重启 | `oci-start restart [-p <端口>]` | 默认沿用上次端口，传 `-p` 可更换端口 |
+| 查看状态 | `oci-start status` | 查看运行状态与监听端口 |
+| 升级 | `oci-start update [-p <端口>]` | 拉取最新 Release，自动备份并在启动失败时回滚 |
+| 卸载 | `oci-start uninstall` | 删除应用与软链接（保留 Java 和 websockify） |
 
 </details>
 
 #### Docker 部署
 
+脚本会自动检查并安装 Docker（Debian / Ubuntu）和 websockify，拉取 `lovele/oci-start:latest` 并以 `--network host` 模式运行，在脚本所在目录自动持久化 `data/` 和 `logs/`（可通过环境变量 `OCI_APP_DIR` 指定数据目录）。
+
 ```bash
 mkdir -p oci-start-docker && cd oci-start-docker
 wget -O docker.sh https://raw.githubusercontent.com/doubleDimple/shell-tools/master/docker.sh
 chmod +x docker.sh
-./docker.sh install -p 9856
+./docker.sh install            # 随机端口 (3001-9855)
+# ./docker.sh install -p 9856  # 或通过 -p 指定固定端口
 ```
 
 <details>
-<summary>容器管理命令</summary>
+<summary>容器管理命令（首次运行后可直接用 <code>oci-start-docker</code> 代替 <code>./docker.sh</code>）</summary>
 
-| 操作 | 命令 |
-| --- | --- |
-| 查看容器状态 | `docker ps -a` |
-| 查看日志 | `docker logs oci-start` |
-| 实时跟踪日志 | `docker logs -f oci-start` |
-| 卸载 | `./docker.sh uninstall` |
+| 操作 | 命令 | 说明 |
+| --- | --- | --- |
+| 安装并启动 | `oci-start-docker install [-p <端口>]` | 未传 `-p` 时随机生成 `3001–9855` 端口（兼容 `start`） |
+| 重启 | `oci-start-docker restart [-p <端口>]` | 默认沿用上次端口，传 `-p` 可重建并切换端口 |
+| 升级 | `oci-start-docker update [-p <端口>]` | 拉取最新镜像，自动保留 `data/` 数据与端口并清理旧镜像 |
+| 卸载 | `oci-start-docker uninstall` | 删除容器与镜像，保留 `data/` 目录和 `docker.sh` 脚本 |
+| 查看容器状态 | `docker ps -a` | 查看容器运行状态 |
+| 查看日志 | `docker logs oci-start` | 输出容器日志 |
+| 实时跟踪日志 | `docker logs -f oci-start` | 实时跟踪容器日志 |
 
 </details>
 
-部署完成后，在浏览器中打开 `http://<服务器 IP>:9856`，使用配置的用户名和密码登录。
+部署完成后，按终端输出的实际访问地址 `http://<服务器 IP>:<端口>` 在浏览器中打开面板（例如指定 `-p 9856` 时为 `http://<服务器 IP>:9856`），使用配置的用户名和密码登录。
 
 ## 配置
 
 ### 基础配置
 
-应用默认端口为 `9856`。使用部署脚本时可通过 `-p` 指定端口，直接运行应用时可设置 `server.port`。
+直接运行 JAR 包时默认监听端口为 `9856`（通过 `server.port` 配置）；使用部署脚本（`oci-start.sh` / `docker.sh`）时不传 `-p` 会自动在 `3001–9855` 中随机选择端口，传 `-p <端口>` 可固定端口，且 `restart` / `update` 会自动沿用上次端口。
 
 ```yaml
 server:
@@ -110,7 +123,7 @@ server:
 
 ### Nginx 反向代理
 
-公网直连时，应用使用实际连接来源识别客户端 IP。只通过公网 `IP:9856` 访问时，保留 `client-ip.trusted-proxies` 的默认空值，应用就会忽略代理请求头。
+公网直连时，应用使用实际连接来源识别客户端 IP。只通过公网 `IP:<端口>` 访问时，保留 `client-ip.trusted-proxies` 的默认空值，应用就会忽略代理请求头。
 
 #### 同机 Nginx 或宝塔
 
@@ -126,7 +139,7 @@ client-ip:
 
 也可以用环境变量 `CLIENT_IP_TRUSTED_PROXIES` 指定可信代理 IP 或 CIDR，多个条目用逗号分隔。保持 `server.forward-headers-strategy: none`，并让 `server.tomcat.remoteip.remote-ip-header` 和 `server.tomcat.remoteip.protocol-header` 保持未设置状态。配置冲突时，应用会拒绝启动，以免容器提前改写连接来源。
 
-在站点的 Nginx `server` 块中加入以下配置，确保登录路径（含 `/perform_login`）也经过此处。检查配置后重载 Nginx。
+在站点的 Nginx `server` 块中加入以下配置（如果使用随机端口或自定义端口，请将 `9856` 替换为实际监听端口），确保登录路径（含 `/perform_login`）也经过此处。检查配置后重载 Nginx。
 
 ```nginx
 location / {
@@ -143,7 +156,7 @@ location / {
 - **单层代理。** 上例适用于 Nginx 直接接收公网流量的场景。Nginx 会覆盖客户端传入的 IP 请求头。应用仅对来自可信代理的请求读取 `X-Forwarded-For`，从右向左跳过可信代理，取第一个不受信任的地址。公网直连请求仍使用实际连接 IP。
 - **封禁判定。** 其他 IP 请求头不参与登录封禁判定。若可信代理请求缺少 `X-Forwarded-For`、可信链路段包含非法地址，或无法确定客户端地址，受 IP 保护的接口将拒绝该请求。
 - **CDN 和负载均衡。** 如果 Nginx 前面还有代理，请按实际链路配置可信地址和入口处的请求头清洗规则。
-- **Docker 网桥。** 应用看到的代理来源可能是网桥地址。先确认公网直连和反向代理的连接来源可以区分，再信任实际代理的单个 IP 或必要的最小 CIDR。若 NAT 将两者映射为同一地址，请先调整网络或隔离入口。不要信任整个内网、`0.0.0.0/0` 或 `::/0`。
+- **Docker 网络。** `docker.sh` 默认使用 `--network host`，同机 Nginx 反代时直接按上文配置回环地址即可。若自定义使用 Docker 桥接网络，应用看到的代理来源可能是网桥地址：请先确认公网直连和反向代理的连接来源可以区分，再信任实际代理的单个 IP 或必要的最小 CIDR。若 NAT 将两者映射为同一地址，请先调整网络或隔离入口。不要信任整个内网、`0.0.0.0/0` 或 `::/0`。
 - **历史误封。** 升级前产生的误封（例如 `127.0.0.1`）需要手动处理。请核对日志，在封禁管理中逐条解除已确认的误封。
 
 #### VNC 控制台
