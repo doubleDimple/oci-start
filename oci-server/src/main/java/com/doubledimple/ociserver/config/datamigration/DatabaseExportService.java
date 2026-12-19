@@ -33,9 +33,7 @@ import java.sql.Statement;
 import java.sql.Timestamp;
 import java.sql.Types;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Base64;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -55,8 +53,6 @@ public class DatabaseExportService {
     public static final int MAX_ENVELOPE_BYTES = 10 * 1024 * 1024;
     public static final int MAX_VALUE_BYTES = 1024 * 1024;
     public static final int MAX_ROWS = 100000;
-    private static final Set<String> IGNORE_TABLES = new HashSet<>(Arrays.asList(
-            "BOOT_INSTANCE", "OCI_COMPUTER_INFO", "LOGIN_USER", "INSTANCE_TRAFFIC"));
 
     private final JdbcTemplate jdbcTemplate;
     private final TableExportHandlerRegistry handlerRegistry;
@@ -91,7 +87,7 @@ public class DatabaseExportService {
                     writer.write("-- GENERATED AT: " + new Timestamp(System.currentTimeMillis()) + "\n\n");
                     int rowCount = 0;
                     for (String name : getBusinessTableNames("com.doubledimple.dao.entity")) {
-                        if (IGNORE_TABLES.contains(name)) continue;
+                        if (MigrationSchema.isExcluded(name)) continue;
                         TableLocation table = tables.get(name);
                         if (table == null) throw new IllegalStateException("数据库结构不完整，无法创建备份");
                         rowCount = exportTable(metadata, connection, table, writer, rowCount);

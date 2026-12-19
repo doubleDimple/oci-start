@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, getCurrentInstance, nextTick, onBeforeUnmount, onMounted, onUpdated, ref, shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { errorText, vErrorToast } from '@/utils/errorToast'
 
-const props = defineProps<{ title?: string; label?: string; popperClass?: string }>()
+const props = withDefaults(defineProps<{ title?: string; label?: string; popperClass?: string; notify?: boolean }>(), { notify: true })
 const { t } = useI18n()
 const visible = ref(false)
 const source = ref<HTMLElement>()
@@ -13,6 +14,7 @@ const closeButton = ref<HTMLButtonElement>()
 const detailId = `page-error-${getCurrentInstance()?.uid ?? 'detail'}`
 const heading = computed(() => props.title || t('pageError.title'))
 const label = computed(() => props.label || [props.title, t('pageError.open')].filter(Boolean).join(' · '))
+
 async function opened() { await nextTick(); closeButton.value?.focus({ preventScroll: true }) }
 async function close() { visible.value = false; await nextTick(); trigger.value?.focus({ preventScroll: true }) }
 function locateAnchor() {
@@ -43,7 +45,7 @@ defineExpose({ focus: () => trigger.value?.focus({ preventScroll: true }) })
 </script>
 
 <template>
-  <span ref="source" class="page-error-source">
+  <span ref="source" v-error-toast="notify ? errorText($slots.default?.()) || heading : ''" class="page-error-source">
     <Teleport :to="anchor ?? 'body'" :disabled="!anchor">
       <span class="page-error-notice" :class="{ 'is-anchored': !!anchor }">
         <el-popover v-model:visible="visible" trigger="click" placement="bottom-start" :width="380" :persistent="false"
@@ -59,7 +61,6 @@ defineExpose({ focus: () => trigger.value?.focus({ preventScroll: true }) })
             <div class="page-error-content"><slot /></div>
           </section>
         </el-popover>
-        <span class="page-error-announcement" role="status">{{ label }}</span>
       </span>
     </Teleport>
   </span>
@@ -73,7 +74,6 @@ defineExpose({ focus: () => trigger.value?.focus({ preventScroll: true }) })
 .page-error-trigger > i { width: 20px; height: 20px; }
 .page-error-trigger:hover, .page-error-trigger[aria-expanded='true'] { background: var(--status-danger-bg); }
 .page-error-trigger:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
-.page-error-announcement { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .page-error-detail { color: var(--text-primary); font: var(--font-size-body)/1.6 var(--sans); }
 .page-error-detail > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
 .page-error-detail > header > strong { font-weight: 600; }
@@ -93,4 +93,7 @@ defineExpose({ focus: () => trigger.value?.focus({ preventScroll: true }) })
 html:root .el-popover.page-error-popover { max-width: calc(100vw - 32px); box-sizing: border-box; padding: 14px 16px; border-color: var(--border); border-radius: 12px; background: var(--bg-card); color: var(--text-primary); font-family: var(--sans); }
 html:root :is(.el-dialog__header, .el-drawer__header):has(> .page-error-notice) { display: flex; align-items: center; gap: 6px; }
 html:root :is(.el-dialog__header, .el-drawer__header):has(> .page-error-notice) > :is(.el-dialog__title, .el-drawer__title) { margin-right: auto; }
+html:root .el-drawer__header:has(> .page-error-notice) > .el-drawer__close-btn {
+  display: inline-flex; align-items: center; justify-content: center; order: 21;
+}
 </style>

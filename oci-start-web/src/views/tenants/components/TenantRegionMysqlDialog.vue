@@ -55,6 +55,7 @@ const readError = ref('')
 const actionError = ref('')
 const notice = ref('')
 const revealedPasswords = ref<Set<string>>(new Set())
+let confirming = false
 let generation = 0
 let readVersion = 0
 let readController: AbortController | null = null
@@ -164,29 +165,31 @@ function confirmationFor(action: MysqlAction, row?: MysqlInstance) {
 
 async function execute(action: MysqlAction, row?: MysqlInstance) {
   if (!hasTenantPermission(props.tenant, ['syncOne', 'syncAll'].includes(action) ? 'MYSQL_READ' : 'MYSQL_MANAGE')) return
-  if (busy.value || (['syncOne', 'reset', 'bind', 'delete'].includes(action) && !row)) return
+  if (confirming || busy.value || (['syncOne', 'reset', 'bind', 'delete'].includes(action) && !row)) return
   const current = generation
   const selectedTenantId = tenantId.value
   const id = row?.id || ''
+  const confirmation = confirmationFor(action, row)
+  if (confirmation) {
+    confirming = true
+    try {
+      await ElMessageBox.confirm(confirmation.message, confirmation.title, {
+        customClass: 'tenant-region-mysql-confirm',
+        type: 'warning',
+        confirmButtonText: t(action === 'delete' ? 'tenantRegions.common.confirmDelete' : 'tenantRegions.common.confirm'),
+        cancelButtonText: t('tenantRegions.common.cancel'),
+        closeOnClickModal: false,
+      })
+    } catch { return }
+    finally { confirming = false }
+    if (current !== generation || busy.value) return
+  }
+
   busy.value = action
   busyRowId.value = id
   actionError.value = ''
   notice.value = ''
   try {
-    const confirmation = confirmationFor(action, row)
-    if (confirmation) {
-      try {
-        await ElMessageBox.confirm(confirmation.message, confirmation.title, {
-          customClass: 'tenant-region-mysql-confirm',
-          type: 'warning',
-          confirmButtonText: t(action === 'delete' ? 'tenantRegions.common.confirmDelete' : 'tenantRegions.common.confirm'),
-          cancelButtonText: t('tenantRegions.common.cancel'),
-          closeOnClickModal: false,
-        })
-      } catch { return }
-    }
-    if (current !== generation) return
-
     let result: MysqlResponse
     const cloudConfig = { timeout: 360000 }
     const formConfig = {

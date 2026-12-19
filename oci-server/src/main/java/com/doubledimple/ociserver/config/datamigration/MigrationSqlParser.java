@@ -30,7 +30,7 @@ final class MigrationSqlParser {
             List<String> columns = new ArrayList<>();
             do {
                 String column = identifier();
-                if (columns.contains(column) || columns.size() >= 512) throw invalid();
+                if (columns.contains(column) || columns.size() >= 512) throw invalid("invalidColumnList");
                 columns.add(column);
             } while (consume(','));
             expect(')');
@@ -47,19 +47,19 @@ final class MigrationSqlParser {
             if (rows.size() > MAX_ROWS) throw rejected("limitExceeded");
             skipSpace();
         }
-        if (rows.isEmpty()) throw invalid();
+        if (rows.isEmpty()) throw invalid("emptySql");
         return new Parsed(version, rows);
     }
 
     private Object value() {
         skipSpace();
-        if (cursor >= source.length()) throw invalid();
+        if (cursor >= source.length()) throw invalid("unexpectedEofInValue");
         if (source.charAt(cursor) == '\'') return string();
         if ((source.charAt(cursor) == 'X' || source.charAt(cursor) == 'x')
                 && cursor + 1 < source.length() && source.charAt(cursor + 1) == '\'') {
             cursor++;
             String hex = string();
-            if (hex.length() % 2 != 0 || !hex.matches("[0-9a-fA-F]*")) throw invalid();
+            if (hex.length() % 2 != 0 || !hex.matches("[0-9a-fA-F]*")) throw invalid("invalidHex");
             byte[] bytes = new byte[hex.length() / 2];
             for (int i = 0; i < bytes.length; i++) {
                 bytes[i] = (byte) ((Character.digit(hex.charAt(i * 2), 16) << 4) | Character.digit(hex.charAt(i * 2 + 1), 16));
@@ -73,18 +73,18 @@ final class MigrationSqlParser {
         if ("NULL".equalsIgnoreCase(token)) return null;
         if ("TRUE".equalsIgnoreCase(token)) return Boolean.TRUE;
         if ("FALSE".equalsIgnoreCase(token)) return Boolean.FALSE;
-        if (token.length() > 1024 || !token.matches("[+-]?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?")) throw invalid();
+        if (token.length() > 1024 || !token.matches("[+-]?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?")) throw invalid("invalidLiteral");
         try {
             BigDecimal number = new BigDecimal(token);
-            if (number.scale() < -1000 || number.scale() > 1000 || number.precision() > 1000) throw invalid();
+            if (number.scale() < -1000 || number.scale() > 1000 || number.precision() > 1000) throw invalid("numberOutOfRange");
             return number;
         } catch (NumberFormatException e) {
-            throw invalid();
+            throw invalid("invalidNumber");
         }
     }
 
     private String string() {
-        if (source.charAt(cursor++) != '\'') throw invalid();
+        if (source.charAt(cursor++) != '\'') throw invalid("expectedQuote");
         StringBuilder value = new StringBuilder();
         while (cursor < source.length()) {
             char ch = source.charAt(cursor++);
@@ -100,12 +100,12 @@ final class MigrationSqlParser {
             }
             if (value.length() > MAX_VALUE_BYTES * 2) throw rejected("limitExceeded");
         }
-        throw invalid();
+        throw invalid("unterminatedString");
     }
 
     private String identifier() {
         skipSpace();
-        if (cursor >= source.length()) throw invalid();
+        if (cursor >= source.length()) throw invalid("unexpectedEofInIdentifier");
         int start = cursor;
         char quote = source.charAt(cursor);
         String name;
@@ -113,21 +113,21 @@ final class MigrationSqlParser {
             cursor++;
             start = cursor;
             while (cursor < source.length() && source.charAt(cursor) != quote) cursor++;
-            if (cursor >= source.length()) throw invalid();
+            if (cursor >= source.length()) throw invalid("unterminatedIdentifier");
             name = source.substring(start, cursor++);
         } else {
             while (cursor < source.length() && (Character.isLetterOrDigit(source.charAt(cursor)) || source.charAt(cursor) == '_')) cursor++;
             name = source.substring(start, cursor);
         }
-        if (name.length() > 128 || !name.matches("[A-Za-z_][A-Za-z0-9_]*")) throw invalid();
+        if (name.length() > 128 || !name.matches("[A-Za-z_][A-Za-z0-9_]*")) throw invalid("invalidIdentifier");
         return name.toUpperCase(Locale.ROOT);
     }
 
     private void word(String word) {
         skipSpace();
-        if (!source.regionMatches(true, cursor, word, 0, word.length())) throw invalid();
+        if (!source.regionMatches(true, cursor, word, 0, word.length())) throw invalid("expectedKeyword:" + word);
         cursor += word.length();
-        if (cursor < source.length() && (Character.isLetterOrDigit(source.charAt(cursor)) || source.charAt(cursor) == '_')) throw invalid();
+        if (cursor < source.length() && (Character.isLetterOrDigit(source.charAt(cursor)) || source.charAt(cursor) == '_')) throw invalid("expectedKeyword:" + word);
     }
 
     private boolean consume(char ch) {
@@ -136,7 +136,7 @@ final class MigrationSqlParser {
         return false;
     }
 
-    private void expect(char ch) { if (!consume(ch)) throw invalid(); }
+    private void expect(char ch) { if (!consume(ch)) throw invalid("expectedChar:" + ch); }
 
     private void skipSpace() {
         while (cursor < source.length()) {
@@ -149,7 +149,17 @@ final class MigrationSqlParser {
         }
     }
 
-    private static MigrationImportException invalid() { return rejected("invalidSql"); }
+    private MigrationImportException invalid(String reason) {
+        int line = 1;
+        int col = 1;
+        int limit = Math.min(cursor, source.length());
+        for (int i = 0; i < limit; i++) {
+            if (source.charAt(i) == '\n') { line++; col = 1; }
+            else { col++; }
+        }
+        return new MigrationImportException("migration.invalidSql", "rejected",
+                "parser:" + reason + " line=" + line + " col=" + col);
+    }
     private static MigrationImportException rejected(String code) { return new MigrationImportException("migration." + code, "rejected"); }
 
     static final class Parsed {
@@ -162,6 +172,7 @@ final class MigrationSqlParser {
         final String table;
         final Map<String, Object> values;
         boolean preserved;
+        boolean skipped;
         Row(String table, Map<String, Object> values) { this.table = table; this.values = values; }
     }
 }

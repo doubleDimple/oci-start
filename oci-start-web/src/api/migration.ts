@@ -11,6 +11,13 @@ export interface MigrationImportReceipt {
   preservedRows: number
   tables: MigrationTableResult[]
 }
+export type MigrationImportPhase = 'idle' | 'validating' | 'uploading' | 'processing' | 'done'
+export interface MigrationImportProgress {
+  phase: MigrationImportPhase
+  percent: number
+  loaded: number
+  total: number
+}
 export type MigrationFailureOutcome = 'rejected' | 'rolledBack' | 'unknown'
 export type MigrationErrorKey = 'invalidFile' | 'invalidKey' | 'unsupportedFormat' | 'invalidSql'
   | 'schemaMismatch' | 'duplicateData' | 'limitExceeded' | 'importFailed' | 'invalidResponse'
@@ -99,12 +106,16 @@ export async function validateMigrationFile(file: File, signal?: AbortSignal): P
     throw new MigrationApiError(error.key, '', error.key === 'cancelled' ? null : 'rejected')
   }
 }
-function validResponseUrl(response: Response, path: string): boolean {
-  if (response.redirected || response.type === 'opaqueredirect' || !response.url) return false
+function validResponseUrlString(rawUrl: string, path: string): boolean {
+  if (!rawUrl) return false
   try {
-    const url = new URL(response.url)
+    const url = new URL(rawUrl)
     return url.origin === window.location.origin && url.pathname === path
   } catch { return false }
+}
+function validResponseUrl(response: Response, path: string): boolean {
+  if (response.redirected || response.type === 'opaqueredirect' || !response.url) return false
+  return validResponseUrlString(response.url, path)
 }
 function statusError(status: number): MigrationErrorKey {
   return status === 401 ? 'unauthorized' : status === 403 ? 'forbidden' : 'requestFailed'
@@ -163,35 +174,96 @@ function parseReceipt(body: Record<string, unknown>): MigrationImportReceipt {
     || tables.reduce((sum, table) => sum + table.preservedRows, 0) !== preservedRows) return fail('invalidResponse')
   return { formatVersion: body.formatVersion as 1 | 2, importedRows, preservedRows, tables }
 }
+function parseImportResponse(status: number, ok: boolean, bytes: Uint8Array): MigrationImportReceipt {
+  let body: unknown
+  try { body = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) }
+  catch { return fail('invalidResponse', 'unknown') }
+  handleSessionResponse({ body })
+  if (!object(body)) return fail('invalidResponse', 'unknown')
+  // SaToken's global preHandle rejects this exact receipt before the controller runs.
+  if (status === 401 && body.code === 401) return fail('unauthorized', 'rejected')
+  if (ok && body.success === true) return parseReceipt(body)
+  const key = typeof body.error === 'string' && body.error.startsWith('migration.')
+    ? body.error.slice('migration.'.length) as MigrationErrorKey : null
+  if (body.success === false && key && serverErrors.has(key)
+    && ['rejected', 'rolledBack', 'unknown'].includes(body.outcome as string)) {
+    return fail(key, body.outcome as MigrationFailureOutcome)
+  }
+  return fail(ok ? 'invalidResponse' : statusError(status), 'unknown')
+}
+function uploadWithProgress(form: FormData, fileSize: number, onProgress?: (progress: MigrationImportProgress) => void): Promise<MigrationImportReceipt> {
+  return new Promise<MigrationImportReceipt>((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open('POST', IMPORT_PATH, true)
+    xhr.responseType = 'arraybuffer'
+    headers('application/json').forEach((value, name) => xhr.setRequestHeader(name, value))
+    xhr.upload.onprogress = (event: ProgressEvent<EventTarget>) => {
+      const total = event.lengthComputable && event.total > 0 ? event.total : fileSize
+      const ratio = total > 0 ? Math.min(1, event.loaded / total) : 0
+      const percent = Math.min(58, Math.round(15 + ratio * 43))
+      onProgress?.({ phase: 'uploading', percent, loaded: Math.min(total, event.loaded), total })
+    }
+    xhr.upload.onload = () => {
+      onProgress?.({ phase: 'processing', percent: 60, loaded: fileSize, total: fileSize })
+    }
+    xhr.onload = () => {
+      try {
+        const responseUrl = xhr.responseURL || ''
+        handleSessionResponse({ status: xhr.status, url: responseUrl })
+        if (!validResponseUrlString(responseUrl, IMPORT_PATH)) {
+          if (xhr.status === 0 || responseUrl) void checkSession()
+          reject(new MigrationApiError('invalidResponse', '', 'unknown'))
+          return
+        }
+        const contentType = xhr.getResponseHeader('Content-Type')?.split(';')[0]?.trim().toLowerCase()
+        if (contentType !== 'application/json') {
+          reject(new MigrationApiError(statusError(xhr.status), '', 'unknown'))
+          return
+        }
+        const raw = xhr.response instanceof ArrayBuffer ? new Uint8Array(xhr.response) : null
+        if (!raw || raw.byteLength > 64 * 1024) {
+          reject(new MigrationApiError(raw ? 'limitExceeded' : 'invalidResponse', '', 'unknown'))
+          return
+        }
+        const receipt = parseImportResponse(xhr.status, xhr.status >= 200 && xhr.status < 300, raw)
+        onProgress?.({ phase: 'done', percent: 100, loaded: fileSize, total: fileSize })
+        resolve(receipt)
+      } catch (cause) {
+        reject(cause)
+      }
+    }
+    xhr.onerror = () => reject(new MigrationApiError('requestFailed', '', 'unknown'))
+    xhr.onabort = () => reject(new MigrationApiError('requestFailed', '', 'unknown'))
+    xhr.send(form)
+  })
+}
 /** Once dispatched, importing has no abort, timeout, retry or fallback endpoint. */
-export async function importEncryptedBackup(file: File, masterKey: string): Promise<MigrationImportReceipt> {
+export async function importEncryptedBackup(
+  file: File,
+  masterKey: string,
+  onProgress?: (progress: MigrationImportProgress) => void,
+): Promise<MigrationImportReceipt> {
+  onProgress?.({ phase: 'validating', percent: 8, loaded: 0, total: file.size })
   const key = normalizeMigrationKey(masterKey)
   await validateMigrationFile(file)
+  onProgress?.({ phase: 'uploading', percent: 15, loaded: 0, total: file.size })
   const form = new FormData()
   form.append('file', file, file.name); form.append('masterKey', key)
   try {
+    if (typeof XMLHttpRequest !== 'undefined') {
+      return await uploadWithProgress(form, file.size, onProgress)
+    }
     const response = await fetch(IMPORT_PATH, { method: 'POST', credentials: 'same-origin', redirect: 'manual',
       cache: 'no-store', headers: headers('application/json'), body: form })
+    onProgress?.({ phase: 'processing', percent: 75, loaded: file.size, total: file.size })
     handleSessionResponse({ status: response.status, url: response.url })
     if (response.type === 'opaqueredirect') void checkSession()
     if (!validResponseUrl(response, IMPORT_PATH)) return fail('invalidResponse', 'unknown')
     if (response.headers.get('Content-Type')?.split(';')[0]?.trim().toLowerCase() !== 'application/json') return fail(statusError(response.status), 'unknown')
     const bytes = await readStream(response.body, 64 * 1024)
-    let body: unknown
-    try { body = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) }
-    catch { return fail('invalidResponse', 'unknown') }
-    handleSessionResponse({ body })
-    if (!object(body)) return fail('invalidResponse', 'unknown')
-    // SaToken's global preHandle rejects this exact receipt before the controller runs.
-    if (response.status === 401 && body.code === 401) return fail('unauthorized', 'rejected')
-    if (response.ok && body.success === true) return parseReceipt(body)
-    const key = typeof body.error === 'string' && body.error.startsWith('migration.')
-      ? body.error.slice('migration.'.length) as MigrationErrorKey : null
-    if (body.success === false && key && serverErrors.has(key)
-      && ['rejected', 'rolledBack', 'unknown'].includes(body.outcome as string)) {
-      return fail(key, body.outcome as MigrationFailureOutcome)
-    }
-    return fail(response.ok ? 'invalidResponse' : statusError(response.status), 'unknown')
+    const receipt = parseImportResponse(response.status, response.ok, bytes)
+    onProgress?.({ phase: 'done', percent: 100, loaded: file.size, total: file.size })
+    return receipt
   } catch (cause) {
     if (cause instanceof MigrationApiError && cause.outcome !== null) throw migrationError(cause)
     const error = migrationError(cause)

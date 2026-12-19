@@ -230,6 +230,12 @@ export const PLATFORM_OPS_GROUPS: RedwoodNavGroup[] = [
   },
 ]
 
+// The top-bar menus also offer the hardening wizard. Keep the sidebar focused on pages.
+export const PLATFORM_SIDEBAR_GROUPS: RedwoodNavGroup[] = PLATFORM_OPS_GROUPS.map(group => ({
+  ...group,
+  items: group.items.filter(item => item.action !== 'security-onboarding'),
+}))
+
 export const MEGA_CATEGORIES: RedwoodMegaCategory[] = [
   {
     id: 'fleet',

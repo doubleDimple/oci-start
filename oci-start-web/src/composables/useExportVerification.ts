@@ -19,6 +19,7 @@ export async function requestExportVerification(signal?: AbortSignal): Promise<s
     const result = await ElMessageBox.prompt(
       `${t('tenantOperations.export.codeHint')} ${t('tenantOperations.export.codeLimit')}`,
       t('tenantOperations.export.codeLabel'), {
+        customClass: 'export-verify-prompt',
         inputType: 'text', inputPlaceholder: t('tenantOperations.export.codePlaceholder'),
         inputValidator: value => isExportCode(value || '') || t('tenantOperations.export.codePlaceholder'),
         confirmButtonText: t('tenantOperations.actions.verifyDownload'), cancelButtonText: t('tenantOperations.actions.cancel'),

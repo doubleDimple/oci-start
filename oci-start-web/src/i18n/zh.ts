@@ -273,7 +273,7 @@ export default {
     tools: '我的工具',
     notify: '通知管理',
     notes: '笔记管理',
-    migration: '数据迁移',
+    migration: '数据备份',
     mfa: 'MFA 备份',
     dev: '开发配置',
     token: 'Token 配置',

@@ -34,7 +34,8 @@ export function generateInitialCredentials(): { username: string; password: stri
 export async function copyCredentialText(value: string): Promise<boolean> {
   if (!value) return false
   try {
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    const secure = typeof window === 'undefined' || window.isSecureContext
+    if (secure && typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(value)
       return true
     }

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import SettingsPanel from '../SettingsPanel.vue'
 import PrimaryBtn from '@/components/PrimaryBtn.vue'
 import GhostBtn from '@/components/GhostBtn.vue'
 import PageErrorNotice from '@/components/PageErrorNotice.vue'
@@ -331,41 +332,31 @@ defineExpose({
 
 <template>
   <div class="ipwl-panel">
-    <div v-if="status?.emergencyBypass" class="security-notice is-warning" role="alert">
+    <div v-if="status?.emergencyBypass" class="settings-notice is-warning" role="alert">
       <p>{{ t('securitySettings.ipWhitelist.bypassNotice') }}</p>
     </div>
-    <div v-if="actionNotice" class="security-notice" role="status">
+    <div v-if="actionNotice" class="settings-notice" role="status">
       <p>{{ actionNotice }}</p>
       <GhostBtn @click="actionNotice = ''">{{ t('securitySettings.dismiss') }}</GhostBtn>
     </div>
     <PageErrorNotice v-if="loadError">{{ loadError }}</PageErrorNotice>
     <PageErrorNotice v-if="actionError">{{ actionError }}</PageErrorNotice>
 
-    <div class="security-cards">
-      <!-- Card 1: Protection Switch, Loopback Policy & Current IP -->
-      <div class="security-card">
-        <div class="security-material-heading">
-          <h3>{{ t('securitySettings.ipWhitelist.switchHeading') }}</h3>
-          <div class="ipwl-badges">
-            <span v-if="status?.serverPort" class="ipwl-port-badge">
-              :{{ status.serverPort }}
-            </span>
-            <span class="ipwl-mode-badge">
-              <i class="i-mdi-incognito" aria-hidden="true" />
-              {{ t('securitySettings.ipWhitelist.stealthBadge') }}
-            </span>
-          </div>
-        </div>
-
-        <p class="security-help">{{ t('securitySettings.ipWhitelist.summary') }}</p>
-
+    <div class="settings-cards">
+      <SettingsPanel :title="t('securitySettings.ipWhitelist.switchHeading')" icon="i-mdi-ip-network-outline">
+        <template #status>
+          <span class="security-state" :class="{ 'is-active': loaded && isEffectiveEnabled }">
+            <code v-if="status?.serverPort">:{{ status.serverPort }}</code>
+            {{ loaded ? t(`securitySettings.ipWhitelist.${isEffectiveEnabled ? 'stateEnabled' : 'stateDisabled'}`) : '—' }}
+          </span>
+        </template>
         <div class="ipwl-switches">
           <div class="ipwl-switch-row">
             <div class="ipwl-switch-text">
               <label for="ipwl-enable-switch">{{ t('securitySettings.ipWhitelist.enableLabel') }}</label>
               <small>{{ t('securitySettings.ipWhitelist.enableHint') }}</small>
             </div>
-            <label class="security-toggle">
+            <label class="settings-toggle">
               <span>{{ draft.enabled ? t('securitySettings.enabled') : t('securitySettings.disabled') }}</span>
               <input
                 id="ipwl-enable-switch"
@@ -375,7 +366,7 @@ defineExpose({
                 :aria-label="t('securitySettings.ipWhitelist.enableLabel')"
                 :disabled="loading || saving"
               />
-              <span class="security-switch" aria-hidden="true" />
+              <span class="settings-switch" aria-hidden="true" />
             </label>
           </div>
 
@@ -384,7 +375,7 @@ defineExpose({
               <label for="ipwl-loopback-switch">{{ t('securitySettings.ipWhitelist.loopbackLabel') }}</label>
               <small>{{ t('securitySettings.ipWhitelist.loopbackHint') }}</small>
             </div>
-            <label class="security-toggle">
+            <label class="settings-toggle">
               <span>{{ draft.allowLoopback ? t('securitySettings.enabled') : t('securitySettings.disabled') }}</span>
               <input
                 id="ipwl-loopback-switch"
@@ -394,7 +385,7 @@ defineExpose({
                 :aria-label="t('securitySettings.ipWhitelist.loopbackLabel')"
                 :disabled="loading || saving"
               />
-              <span class="security-switch" aria-hidden="true" />
+              <span class="settings-switch" aria-hidden="true" />
             </label>
           </div>
         </div>
@@ -432,30 +423,12 @@ defineExpose({
             }}
           </GhostBtn>
         </div>
+      </SettingsPanel>
 
-        <div class="security-divider" />
-
-        <div class="ipwl-save-bar">
-          <span class="ipwl-dirty-hint" role="status">
-            {{ isDirty ? t('securitySettings.dirty') : status?.updatedAt ? t('securitySettings.ipWhitelist.updatedAt', { time: formatTime(status.updatedAt) }) : '' }}
-          </span>
-          <div class="security-actions">
-            <GhostBtn v-if="isDirty" :disabled="saving" @click="discardDraft">
-              {{ t('securitySettings.ipWhitelist.resetDraftBtn') }}
-            </GhostBtn>
-            <PrimaryBtn :loading="saving" :disabled="loading || !loaded || !isDirty" @click="openConfirmSave">
-              <i class="i-mdi-check" aria-hidden="true" />
-              {{ t('securitySettings.ipWhitelist.saveBtn') }}
-            </PrimaryBtn>
-          </div>
-        </div>
-      </div>
-
-      <!-- Card 2: Dry-Run IP Tester & Emergency Bypass Notes -->
-      <div class="security-card">
-        <div class="security-field">
+      <SettingsPanel :title="t('securitySettings.ipWhitelist.toolsTitle')" icon="i-mdi-radar">
+        <div class="settings-field">
           <label for="ipwl-test-input">{{ t('securitySettings.ipWhitelist.testerTitle') }}</label>
-          <div class="security-input-action">
+          <div class="settings-input-action">
             <input
               id="ipwl-test-input"
               ref="testInputRef"
@@ -476,7 +449,7 @@ defineExpose({
               {{ t('securitySettings.ipWhitelist.testerBtn') }}
             </GhostBtn>
           </div>
-          <small v-if="testError" id="ipwl-test-error" class="security-inline-error" role="alert">{{ testError }}</small>
+          <small v-if="testError" id="ipwl-test-error" class="settings-inline-error" role="alert">{{ testError }}</small>
           <small v-else>{{ t('securitySettings.ipWhitelist.testerHint') }}</small>
 
           <div
@@ -506,11 +479,11 @@ defineExpose({
           </div>
         </div>
 
-        <div class="security-divider" />
+        <div class="settings-divider" />
 
-        <div class="security-field">
+        <div class="settings-field">
           <label for="ipwl-emergency-cmd">{{ t('securitySettings.ipWhitelist.emergencyTitle') }}</label>
-          <div class="security-input-action">
+          <div class="settings-input-action">
             <input
               id="ipwl-emergency-cmd"
               :value="emergencyCmd"
@@ -525,27 +498,28 @@ defineExpose({
           </div>
           <small>{{ t('securitySettings.ipWhitelist.emergencyHint') }}</small>
         </div>
-
-        <div class="security-divider" />
-
-        <ul class="ipwl-notes">
-          <li>{{ t('securitySettings.ipWhitelist.noteStealth') }}</li>
-          <li>{{ t('securitySettings.ipWhitelist.noteScope') }}</li>
-          <li>{{ t('securitySettings.ipWhitelist.noteAntiLockout') }}</li>
-          <li>{{ t('securitySettings.ipWhitelist.noteCidr') }}</li>
-        </ul>
-      </div>
+        <details class="settings-help">
+          <summary>{{ t('securitySettings.ipWhitelist.guideTitle') }}</summary>
+          <p>{{ t('securitySettings.ipWhitelist.summary') }}</p>
+          <ul class="ipwl-notes">
+            <li>{{ t('securitySettings.ipWhitelist.noteStealth') }}</li>
+            <li>{{ t('securitySettings.ipWhitelist.noteScope') }}</li>
+            <li>{{ t('securitySettings.ipWhitelist.noteAntiLockout') }}</li>
+            <li>{{ t('securitySettings.ipWhitelist.noteCidr') }}</li>
+          </ul>
+        </details>
+      </SettingsPanel>
     </div>
 
-    <!-- Full-Width Card: Whitelist Rules Manager -->
-    <div class="security-card ipwl-rules-card">
-      <div class="security-material-heading">
-        <h3 id="ipwl-rules-heading">{{ t('securitySettings.ipWhitelist.rulesHeading') }}</h3>
-        <span>{{ t('securitySettings.ipWhitelist.rulesCount', { count: draft.entries.length, max: maxEntries }) }}</span>
-      </div>
-
+    <SettingsPanel
+      class="ipwl-rules-card" :title="t('securitySettings.ipWhitelist.rulesHeading')"
+      title-id="ipwl-rules-heading" icon="i-mdi-format-list-bulleted"
+    >
+      <template #status>
+        <span class="settings-help">{{ t('securitySettings.ipWhitelist.rulesCount', { count: draft.entries.length, max: maxEntries }) }}</span>
+      </template>
       <form class="ipwl-add-form" novalidate @submit.prevent="handleAddRule">
-        <div class="security-field ipwl-add-cidr">
+        <div class="settings-field ipwl-add-cidr">
           <label for="ipwl-cidr-input">{{ t('securitySettings.ipWhitelist.cidrLabel') }}</label>
           <input
             id="ipwl-cidr-input"
@@ -562,7 +536,7 @@ defineExpose({
             @input="addError = ''"
           />
         </div>
-        <div class="security-field ipwl-add-remark">
+        <div class="settings-field ipwl-add-remark">
           <label for="ipwl-remark-input">{{ t('securitySettings.ipWhitelist.remarkLabel') }}</label>
           <input
             id="ipwl-remark-input"
@@ -581,7 +555,7 @@ defineExpose({
           </PrimaryBtn>
         </div>
       </form>
-      <p v-if="addError" id="ipwl-cidr-error" class="security-inline-error ipwl-add-error" role="alert">
+      <p v-if="addError" id="ipwl-cidr-error" class="settings-inline-error ipwl-add-error" role="alert">
         {{ addError }}
       </p>
 
@@ -633,7 +607,21 @@ defineExpose({
           </tbody>
         </table>
       </div>
-    </div>
+      <template #footer>
+        <span class="settings-help" role="status">
+          {{ isDirty ? t('securitySettings.dirty') : status?.updatedAt ? t('securitySettings.ipWhitelist.updatedAt', { time: formatTime(status.updatedAt) }) : '' }}
+        </span>
+        <div class="settings-actions">
+          <GhostBtn v-if="isDirty" :disabled="saving" @click="discardDraft">
+            {{ t('securitySettings.ipWhitelist.resetDraftBtn') }}
+          </GhostBtn>
+          <PrimaryBtn :loading="saving" :disabled="loading || !loaded || !isDirty" @click="openConfirmSave">
+            <i class="i-mdi-check" aria-hidden="true" />
+            {{ t('securitySettings.ipWhitelist.saveBtn') }}
+          </PrimaryBtn>
+        </div>
+      </template>
+    </SettingsPanel>
 
     <!-- Confirm Save Dialog -->
     <el-dialog
@@ -668,7 +656,7 @@ defineExpose({
 .ipwl-panel {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: var(--panel-gap);
   min-width: 0;
 }
 .ipwl-panel input[aria-invalid='true'] {
@@ -678,57 +666,16 @@ defineExpose({
   outline: 2px solid var(--brand);
   outline-offset: 1px;
 }
-.ipwl-badges {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-.ipwl-port-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 8px;
-  border-radius: var(--r-pill, 999px);
-  border: 1px solid var(--border);
-  background: var(--bg-card);
-  color: var(--text-secondary);
-  font-family: var(--mono);
-  font-size: var(--font-size-caption, 12px);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-.ipwl-mode-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 9px;
-  border-radius: var(--r-pill, 999px);
-  border: 1px solid var(--border);
-  background: var(--bg-card);
-  color: var(--brand);
-  font-size: var(--font-size-caption, 12px);
-  font-weight: 600;
-  white-space: nowrap;
-}
-.ipwl-mode-badge > i {
-  width: 14px;
-  height: 14px;
-  font-size: 14px;
-}
-.ipwl-switches {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
 .ipwl-switch-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 14px;
-  padding: 12px 14px;
-  border: 1px solid var(--border);
-  border-radius: var(--r-sm, 8px);
-  background: var(--bg-card);
+}
+.ipwl-switch-row + .ipwl-switch-row {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
 }
 .ipwl-switch-text {
   display: flex;
@@ -742,9 +689,9 @@ defineExpose({
   color: var(--text-primary);
 }
 .ipwl-switch-text small {
-  font-size: var(--font-size-caption, 12px);
+  font-size: var(--font-size-secondary);
   color: var(--text-secondary);
-  line-height: 1.45;
+  line-height: 1.6;
 }
 .ipwl-current-box {
   display: flex;
@@ -755,7 +702,7 @@ defineExpose({
   padding: 12px 14px;
   border: 1px solid var(--border);
   border-radius: var(--r-sm, 8px);
-  background: var(--bg-card);
+  background: var(--panel-tint);
 }
 .ipwl-current-box.is-warn {
   border-color: var(--status-warn, #d97706);
@@ -795,23 +742,12 @@ defineExpose({
 .ipwl-chip.is-ok {
   border-color: rgba(22, 163, 74, 0.4);
   background: rgba(22, 163, 74, 0.12);
-  color: #15803d;
+  color: var(--status-ok);
 }
 .ipwl-chip.is-warn {
   border-color: rgba(217, 119, 6, 0.42);
   background: rgba(217, 119, 6, 0.12);
   color: #b45309;
-}
-.ipwl-save-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-.ipwl-dirty-hint {
-  font-size: var(--font-size-secondary, 13px);
-  color: var(--text-secondary);
 }
 .ipwl-test-result {
   display: flex;
@@ -827,12 +763,12 @@ defineExpose({
 .ipwl-test-result.is-allowed {
   border: 1px solid rgba(22, 163, 74, 0.35);
   background: rgba(22, 163, 74, 0.1);
-  color: #15803d;
+  color: var(--status-ok);
 }
 .ipwl-test-result.is-blocked {
   border: 1px solid rgba(220, 38, 38, 0.35);
   background: rgba(220, 38, 38, 0.1);
-  color: #dc2626;
+  color: var(--status-danger);
 }
 .ipwl-notes {
   margin: 0;
@@ -845,9 +781,6 @@ defineExpose({
   font-size: var(--font-size-secondary, 13px);
   line-height: 1.55;
 }
-.ipwl-rules-card {
-  gap: 14px;
-}
 .ipwl-add-form {
   display: grid;
   grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) auto;
@@ -857,7 +790,7 @@ defineExpose({
 .ipwl-add-btn-wrap {
   display: flex;
   align-items: center;
-  height: 38px;
+  height: 36px;
 }
 .ipwl-add-error {
   margin: -6px 0 0;
@@ -935,6 +868,7 @@ defineExpose({
   text-align: left;
   font-weight: 600;
   color: var(--text-primary);
+  overflow-wrap: anywhere;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1004,16 +938,18 @@ defineExpose({
   }
 }
 
-@media (max-width: 720px) {
+@container settings (max-width: 650px) {
   .ipwl-add-form {
     grid-template-columns: minmax(0, 1fr);
   }
   .ipwl-add-btn-wrap {
     height: auto;
   }
-  .ipwl-switch-row {
-    flex-direction: column;
-    align-items: stretch;
-  }
+  .ipwl-add-btn-wrap > .btn { width: 100%; }
+}
+@container settings (max-width: 480px) {
+  .ipwl-switch-row { align-items: flex-start; }
+  .ipwl-switch-row .settings-toggle > span:first-child { display: none; }
+  .ipwl-current-box > .btn { width: 100%; }
 }
 </style>

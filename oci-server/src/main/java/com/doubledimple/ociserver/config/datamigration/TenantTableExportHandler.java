@@ -21,6 +21,7 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.sql.ResultSet;
 import java.util.EnumSet;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
@@ -32,6 +33,8 @@ public class TenantTableExportHandler implements TableExportHandler {
     public static final int MAX_KEY_BYTES = 1024 * 1024;
     private static final String COL_KEY_FILE = "KEY_FILE";
     private static final String COL_KEY_FILE_CONTENT = "KEY_FILE_CONTENT";
+    private static final boolean IS_WINDOWS = System.getProperty("os.name", "")
+            .toLowerCase(Locale.ROOT).startsWith("win");
 
     @Value("${baseFile.filePath}")
     private String baseFile;
@@ -111,15 +114,23 @@ public class TenantTableExportHandler implements TableExportHandler {
             if (baseFile == null || baseFile.trim().isEmpty()) throw new IllegalStateException();
             Path directory = Paths.get(baseFile).toAbsolutePath().normalize();
             // Only the local configured directory is used, never a path from the backup or a request parameter.
-            Files.createDirectories(directory, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
+            if (IS_WINDOWS) {
+                Files.createDirectories(directory);
+            } else {
+                Files.createDirectories(directory, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
+            }
             directory = directory.toRealPath();
-            if (!Files.isDirectory(directory) || !Files.getFileStore(directory).supportsFileAttributeView("posix")) {
+            boolean usePosix = !IS_WINDOWS;
+            if (!Files.isDirectory(directory) || (usePosix && !Files.getFileStore(directory).supportsFileAttributeView("posix"))) {
                 throw new IllegalStateException();
             }
             Path candidate = directory.resolve(UUID.randomUUID() + "_key.pem");
-            try (SeekableByteChannel channel = Files.newByteChannel(candidate,
-                    EnumSet.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE),
-                    PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))) {
+            try (SeekableByteChannel channel = usePosix
+                    ? Files.newByteChannel(candidate,
+                        EnumSet.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE),
+                        PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
+                    : Files.newByteChannel(candidate,
+                        EnumSet.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
                 created = candidate;
                 ownedFileKey = Files.readAttributes(candidate, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS).fileKey();
                 final Path owned = created;

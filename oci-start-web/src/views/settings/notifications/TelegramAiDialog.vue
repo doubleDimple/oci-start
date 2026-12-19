@@ -311,11 +311,17 @@ onBeforeUnmount(() => { disposed = true; cancelReads(); confirmation.value = nul
 .telegram-ai-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin: 18px 0; }
 .telegram-ai-toolbar > label { font-weight: 500; }
 .telegram-ai-toolbar > .el-select { flex: 1; min-width: 120px; max-width: 500px; }
-.telegram-ai-columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); }
-.telegram-ai-pane { min-width: 0; }
-.telegram-ai-pane:first-child { padding-right: 24px; }
-.telegram-ai-pane + .telegram-ai-pane { padding-left: 24px; border-left: 1px solid var(--border); }
-.telegram-ai-pane-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 38px; margin-bottom: 10px; }
+.telegram-ai-columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 16px; }
+.telegram-ai-pane {
+  --pane-pad: 16px;
+  min-width: 0; padding: 0 var(--pane-pad) 14px;
+  border-radius: var(--r-card); border: 1px solid var(--border); background: var(--bg-card);
+}
+.telegram-ai-pane-heading {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 54px;
+  padding: 9px var(--pane-pad); margin: 0 calc(-1 * var(--pane-pad)) 12px;
+  border-bottom: 1px solid var(--border); background: var(--bg-page); border-radius: var(--r-card) var(--r-card) 0 0;
+}
 .telegram-ai-pane-heading h3, .telegram-ai-confirm h3 { margin: 0; color: var(--text-primary); font-size: var(--font-size-body); font-weight: 600; line-height: 1.5; }
 .telegram-ai-pane-heading > span { font-size: var(--font-size-secondary); }
 .telegram-ai-list { margin: 0; padding: 0; list-style: none; }
@@ -340,10 +346,14 @@ onBeforeUnmount(() => { disposed = true; cancelReads(); confirmation.value = nul
 .telegram-ai-confirm dt, .telegram-ai-confirm dd { margin: 0; overflow-wrap: anywhere; }
 .telegram-ai-pager { margin-top: 14px; }
 @media (max-width: 760px) {
-  .telegram-ai-columns { grid-template-columns: minmax(0, 1fr); gap: 24px; }
-  .telegram-ai-pane:first-child { padding-right: 0; }
-  .telegram-ai-pane + .telegram-ai-pane { padding: 24px 0 0; border-left: 0; border-top: 1px solid var(--border); }
+  .telegram-ai-columns { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .telegram-ai-pane { --pane-pad: 12px; }
   .telegram-ai-toolbar > .el-select { max-width: none; }
+}
+@media (max-width: 480px) {
+  .telegram-ai-toolbar { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+  .telegram-ai-toolbar > label { grid-column: 1 / -1; }
+  .telegram-ai-toolbar > .el-select { min-width: 0; }
 }
 @media (max-width: 400px) { .telegram-ai-list > li { align-items: flex-start; flex-direction: column; } .telegram-ai-row-actions { max-width: none; } }
 </style>

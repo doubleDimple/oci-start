@@ -477,4 +477,42 @@ html:root[data-content-theme] {
   .el-message-box__headerbtn:is(:hover, :focus) .el-message-box__close {
     color: var(--brand);
   }
+
+  .el-message-box.export-verify-prompt {
+    width: min(460px, calc(100vw - 32px));
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: var(--r-card);
+    background: var(--bg-card);
+    box-shadow: 0 20px 48px rgba(10, 10, 12, 0.18);
+    overflow: hidden;
+
+    .el-message-box__header {
+      padding: 18px 22px 14px;
+      border-bottom: 1px solid var(--border);
+      background: var(--bg-card-subtle);
+    }
+    .el-message-box__title {
+      font-size: var(--font-size-dialog-title);
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+    .el-message-box__content {
+      padding: 18px 22px 8px;
+      color: var(--text-secondary);
+      line-height: 1.65;
+    }
+    .el-message-box__input {
+      padding-top: 14px;
+    }
+    .el-message-box__input .el-input__inner {
+      font-family: var(--mono);
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+    }
+    .el-message-box__btns {
+      padding: 14px 22px 18px;
+      gap: 10px;
+    }
+  }
 }

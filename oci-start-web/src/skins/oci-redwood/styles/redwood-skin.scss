@@ -937,6 +937,8 @@ html[data-ui-skin='oci-redwood'] {
   /* Segmented Switches & Left Settings Rails -> Crisp Redwood Geometry */
   .vps-page .oci-filter-tabs,
   .edgeone-page .edgeone-mode-switch,
+  .security-settings .security-nav,
+  .notification-settings .notification-nav,
   .migration-page .migration-tabs {
     border-radius: 4px !important;
     padding: 2px;
@@ -945,6 +947,8 @@ html[data-ui-skin='oci-redwood'] {
   }
   .vps-page .oci-filter-tabs button,
   .edgeone-page .edgeone-mode-switch button,
+  .security-settings .security-nav button,
+  .notification-settings .notification-nav button,
   .migration-page .migration-tabs button {
     border-radius: 3px !important;
     font-weight: 600;
@@ -953,33 +957,17 @@ html[data-ui-skin='oci-redwood'] {
   .vps-page .oci-filter-tabs button[aria-checked='true'],
   .edgeone-page .edgeone-mode-switch button.is-active,
   .edgeone-page .edgeone-mode-switch button[aria-pressed='true'],
+  .security-settings .security-nav button.is-active,
+  .notification-settings .notification-nav button.is-active,
   .migration-page .migration-tabs button.is-active {
     background: var(--rw-surface) !important;
     color: var(--rw-pine) !important;
     box-shadow: 0 1px 2px rgba(22, 21, 19, 0.08);
   }
 
-  .security-settings .security-nav,
-  .notification-settings .notification-nav {
-    background: var(--rw-banner) !important;
-    border-right: 1px solid var(--rw-border) !important;
-  }
-  .security-settings .security-nav button,
-  .notification-settings .notification-nav button {
-    border-radius: 4px !important;
-    font-weight: 500;
-  }
-  .security-settings .security-nav button.is-active,
-  .notification-settings .notification-nav button.is-active {
-    background: var(--rw-pine-bg) !important;
-    color: var(--rw-pine) !important;
-    font-weight: 600;
-  }
-
   /* Flatten Oversized Cards, Hero Panels & Remove Gradients */
   .domain-providers-page .domain-provider,
-  .security-settings .security-card,
-  .notification-settings .notification-card,
+  .settings-page .settings-panel,
   .api-tokens-page .api-tokens-hero,
   .api-tokens-page .api-tokens-card,
   .api-docs-page .api-docs-card,

@@ -2,6 +2,8 @@ export default {
   zh: {
     title: '通知管理', refresh: '刷新配置', save: '保存设置', test: '发送测试消息', testProxy: '检测端口', startBot: '重新注册机器人', aiConfig: 'AI 模型配置',
     sections: { task: '每日任务', telegram: 'Telegram', proxy: 'Telegram 代理', bark: 'Bark', dingTalk: '钉钉', feishu: '飞书' },
+    headings: { task: '每日检查计划', telegram: 'Telegram 通知', proxy: 'Telegram 机器人代理', bark: 'Bark 推送', dingTalk: '钉钉群机器人', feishu: '飞书群机器人' },
+    botTools: '机器人管理', restartHint: '重新注册会清除已有的 Telegram 用户关联，用户需重新绑定。',
     descriptions: { task: '设置每日检查项目与执行时间。', telegram: '配置机器人与接收通知的聊天。', proxy: '设置 Telegram 机器人连接使用的代理。', bark: '向 Bark 设备发送通知。', dingTalk: '通过钉钉群机器人接收通知。', feishu: '通过飞书群机器人接收通知。' },
     enabled: '已启用', disabled: '未启用', enable: '启用此功能', dirty: '有未保存的修改', loading: '正在读取通知配置…', notLoaded: '尚未读取配置', lastUpdated: '读取于 {time}', retained: '保留上次读取的配置。',
     executeHour: '每日执行时间', hour: '{hour}:00', timeZone: '服务器时区', taskItems: '检查项目', accountCheck: '账号测活', bootLog: '抢机日志统计', costCheck: '费用检测', taskHint: '按服务器时区每日执行已选择的项目。',
@@ -27,13 +29,15 @@ export default {
     ai: {
       title: 'Telegram AI 模型配置', intro: '为机器人选择可用的租户模型，并管理已添加的配置。', tenant: '租户', chooseTenant: '选择租户', noTenants: '暂无可用租户', available: '可选模型', configured: '已添加模型', loading: '正在读取…', refresh: '刷新配置', reloadModels: '刷新模型', emptyModels: '暂无可选模型', emptyConfigs: '尚未添加模型', add: '添加', added: '已添加', enable: '启用', disable: '停用', enabled: '已启用', disabled: '已停用', unknownStatus: '状态未确认', delete: '删除', close: '关闭', cancel: '取消', confirm: '确认执行',
       confirmAdd: '将添加租户“{tenant}”的模型“{model}”并启用。', confirmEnable: '将启用模型“{model}”。', confirmDisable: '将停用模型“{model}”。', confirmDelete: '将删除模型“{model}”的机器人配置，不删除云端模型。',
-      modelId: '模型 ID', configId: '配置 ID', tenantId: '租户 ID', tenantUnknown: '租户 #{id}', provider: '提供方', submitting: '正在提交，请保持弹窗打开…', saved: '配置已更新', readbackFailed: '操作已返回成功，但重新读取配置失败。', unknownResult: '操作结果未确认，请刷新并核对实际配置后再继续。', reviewed: '已核对，可以继续', previous: '上一页', next: '下一页', page: '{page} / {total}', count: '共 {count} 条', allTenantsHint: '右侧显示所有已添加的机器人模型，左侧随所选租户变化。',
+      modelId: '模型 ID', configId: '配置 ID', tenantId: '租户 ID', tenantUnknown: '租户 #{id}', provider: '提供方', submitting: '正在提交，请保持弹窗打开…', saved: '配置已更新', readbackFailed: '操作已返回成功，但重新读取配置失败。', unknownResult: '操作结果未确认，请刷新并核对实际配置后再继续。', reviewed: '已核对，可以继续', previous: '上一页', next: '下一页', page: '{page} / {total}', count: '共 {count} 条', allTenantsHint: '显示所有已添加的机器人模型，不受租户选择影响。',
       errors: { invalidInput: '请选择有效的租户和模型。', invalidResponse: '服务器返回的数据格式不正确。', requestFailed: '请求未完成，请稍后重试。', timeout: '请求超时。', cancelled: '读取已取消。', alreadyConfigured: '此模型已经添加。', configMissing: '配置已不存在，请刷新。', saveMismatch: '重新读取的配置与提交值不同，请刷新核对。' },
     },
   },
   en: {
-    title: 'Notification settings', refresh: 'Refresh settings', save: 'Save settings', test: 'Send test message', testProxy: 'Test port', startBot: 'Re-register bot', aiConfig: 'AI model settings',
+    title: 'Notification settings', refresh: 'Refresh', save: 'Save settings', test: 'Send test message', testProxy: 'Test port', startBot: 'Re-register bot', aiConfig: 'AI model settings',
     sections: { task: 'Daily tasks', telegram: 'Telegram', proxy: 'Telegram proxy', bark: 'Bark', dingTalk: 'DingTalk', feishu: 'Feishu' },
+    headings: { task: 'Daily check schedule', telegram: 'Telegram notifications', proxy: 'Telegram bot proxy', bark: 'Bark notifications', dingTalk: 'DingTalk group bot', feishu: 'Feishu group bot' },
+    botTools: 'Bot management', restartHint: 'Re-registering removes all Telegram user links. Users will need to link their accounts again.',
     descriptions: { task: 'Choose daily checks and their execution time.', telegram: 'Configure the bot and the chat that receives notifications.', proxy: 'Set the proxy connection used by the Telegram bot.', bark: 'Send notifications to a Bark device.', dingTalk: 'Receive notifications through a DingTalk group bot.', feishu: 'Receive notifications through a Feishu group bot.' },
     enabled: 'Enabled', disabled: 'Disabled', enable: 'Enable this feature', dirty: 'Unsaved changes', loading: 'Loading notification settings…', notLoaded: 'Settings not loaded', lastUpdated: 'Read at {time}', retained: 'Previously loaded settings have been retained.',
     executeHour: 'Daily execution time', hour: '{hour}:00', timeZone: 'Server time zone', taskItems: 'Checks', accountCheck: 'Account health checks', bootLog: 'Instance launch log summary', costCheck: 'Cost checks', taskHint: 'Selected checks run daily in the server time zone.',
@@ -59,7 +63,7 @@ export default {
     ai: {
       title: 'Telegram AI model settings', intro: 'Choose tenant models for the bot and manage its existing configuration.', tenant: 'Tenant', chooseTenant: 'Choose a tenant', noTenants: 'No tenants available', available: 'Available models', configured: 'Added models', loading: 'Loading…', refresh: 'Refresh settings', reloadModels: 'Refresh models', emptyModels: 'No models available', emptyConfigs: 'No models added yet', add: 'Add', added: 'Added', enable: 'Enable', disable: 'Disable', enabled: 'Enabled', disabled: 'Disabled', unknownStatus: 'Unconfirmed status', delete: 'Delete', close: 'Close', cancel: 'Cancel', confirm: 'Confirm',
       confirmAdd: 'Add and enable “{model}” from tenant “{tenant}”.', confirmEnable: 'Enable “{model}”.', confirmDisable: 'Disable “{model}”.', confirmDelete: 'Remove the bot configuration for “{model}”. The cloud model will be retained.',
-      modelId: 'Model ID', configId: 'Configuration ID', tenantId: 'Tenant ID', tenantUnknown: 'Tenant #{id}', provider: 'Provider', submitting: 'Submitting. Keep this dialog open…', saved: 'Configuration updated', readbackFailed: 'The operation reported success, but refreshing settings failed.', unknownResult: 'The result is unconfirmed. Refresh and review the actual configuration before continuing.', reviewed: 'Reviewed, continue', previous: 'Previous', next: 'Next', page: '{page} / {total}', count: '{count} records', allTenantsHint: 'The right side shows all added bot models. The left side follows the selected tenant.',
+      modelId: 'Model ID', configId: 'Configuration ID', tenantId: 'Tenant ID', tenantUnknown: 'Tenant #{id}', provider: 'Provider', submitting: 'Submitting. Keep this dialog open…', saved: 'Configuration updated', readbackFailed: 'The operation reported success, but refreshing settings failed.', unknownResult: 'The result is unconfirmed. Refresh and review the actual configuration before continuing.', reviewed: 'Reviewed, continue', previous: 'Previous', next: 'Next', page: '{page} / {total}', count: '{count} records', allTenantsHint: 'Includes models added across all tenants.',
       errors: { invalidInput: 'Choose a valid tenant and model.', invalidResponse: 'Invalid server response.', requestFailed: 'The request did not complete. Try again later.', timeout: 'Request timed out.', cancelled: 'Read cancelled.', alreadyConfigured: 'This model has already been added.', configMissing: 'This configuration no longer exists. Refresh the list.', saveMismatch: 'The settings read back differ from your submission. Refresh and review.' },
     },
   },

@@ -8,11 +8,19 @@ import MobileRecordList from '@/components/MobileRecordList.vue'
 import { mobileTone, useNginx, useNginxText, type Tone } from '../useNginx'
 
 defineProps<{ items: Site[]; loading: boolean; loaded: boolean; filtered: boolean; compact: boolean }>()
+defineEmits<{ clearSearch: [] }>()
 const { n, text, siteTone, daysTone, enumLabel } = useNginxText()
 const store = useNginx()
 const busy = reactive<Record<number, 'toggle' | 'probe' | 'delete' | undefined>>({})
 const probes = reactive<Record<number, { label: string; tone: Tone }>>({})
 const typeIcon = { PROXY: 'i-mdi-swap-horizontal', STATIC: 'i-mdi-folder-outline', REDIRECT: 'i-mdi-arrow-top-right' } as const
+const siteTypes = ['PROXY', 'STATIC', 'REDIRECT'] as const
+
+function onSiteAction(command: string, site: Site) {
+  if (command === 'logs') store.openSiteLogs(site)
+  if (command === 'probe' && site.siteType === 'PROXY') void probe(site)
+  if (command === 'delete') void remove(site)
+}
 
 function url(site: Site) { return `${site.httpsEnabled ? 'https' : 'http'}://${site.domain.replace(/^\*\./, 'www.')}` }
 function target(site: Site) {
@@ -80,36 +88,34 @@ async function remove(site: Site) {
 </script>
 
 <template>
-  <div class="nginx-panel">
+  <div class="nginx-sites-panel">
     <div v-if="loaded && !items.length" class="nginx-empty" role="status">
-      <div class="nginx-empty-art" aria-hidden="true"><i class="i-mdi-web" /></div>
-      <p>{{ n(filtered ? 'sites.noMatches' : 'sites.empty') }}</p>
-      <small v-if="!filtered">{{ n('sites.emptyHint') }}</small>
-      <div v-if="!filtered" class="nginx-starter-grid">
-        <button type="button" class="nginx-starter-card is-accent" @click="store.openProvision()">
-          <span class="nginx-starter-icon" aria-hidden="true"><i class="i-mdi-lightning-bolt" /></span>
-          <span class="nginx-starter-copy">
-            <strong>{{ n('sites.starter.provisionTitle') }}</strong>
-            <small>{{ n('sites.starter.provisionDesc') }}</small>
-          </span>
-          <i class="i-mdi-arrow-right nginx-starter-arrow" aria-hidden="true" />
-        </button>
-        <button type="button" class="nginx-starter-card" @click="store.openSite(null, 'PROXY')">
-          <span class="nginx-starter-icon" aria-hidden="true"><i class="i-mdi-swap-horizontal" /></span>
-          <span class="nginx-starter-copy">
-            <strong>{{ n('sites.starter.proxyTitle') }}</strong>
-            <small>{{ n('sites.starter.proxyDesc') }}</small>
-          </span>
-          <i class="i-mdi-arrow-right nginx-starter-arrow" aria-hidden="true" />
-        </button>
-        <button type="button" class="nginx-starter-card" @click="store.openSite(null, 'STATIC')">
-          <span class="nginx-starter-icon" aria-hidden="true"><i class="i-mdi-folder-zip-outline" /></span>
-          <span class="nginx-starter-copy">
-            <strong>{{ n('sites.starter.staticTitle') }}</strong>
-            <small>{{ n('sites.starter.staticDesc') }}</small>
-          </span>
-          <i class="i-mdi-arrow-right nginx-starter-arrow" aria-hidden="true" />
-        </button>
+      <template v-if="filtered">
+        <div class="nginx-empty-art" aria-hidden="true"><i class="i-mdi-magnify" /></div>
+        <p>{{ n('sites.noMatches') }}</p>
+        <button type="button" class="nginx-text-btn" @click="$emit('clearSearch')">{{ n('toolbar.clearSearch') }}</button>
+      </template>
+      <div v-else class="nginx-site-start">
+        <p>{{ n('sites.empty') }}</p>
+        <small>{{ n('sites.emptyHint') }}</small>
+        <div class="nginx-starter-list">
+          <button v-for="type in siteTypes" :key="type" type="button" class="nginx-starter" @click="store.openSite(null, type)">
+            <i :class="typeIcon[type]" aria-hidden="true" />
+            <span>
+              <strong>{{ n(`siteType.${type}`) }}</strong>
+              <small>{{ n(`sites.starter.${type}`) }}</small>
+            </span>
+            <i class="i-mdi-chevron-right" aria-hidden="true" />
+          </button>
+          <button type="button" class="nginx-starter" @click="store.openProvision()">
+            <i class="i-mdi-lightning-bolt-outline" aria-hidden="true" />
+            <span>
+              <strong>{{ n('toolbar.provision') }}</strong>
+              <small>{{ n('sites.starter.provisionDesc') }}</small>
+            </span>
+            <i class="i-mdi-chevron-right" aria-hidden="true" />
+          </button>
+        </div>
       </div>
     </div>
 
@@ -143,37 +149,77 @@ async function remove(site: Site) {
     <div v-else class="nginx-table-wrap">
       <table class="nginx-table is-sites" :aria-label="n('tabs.sites')">
         <thead><tr>
-          <th scope="col">{{ n('sites.domain') }}</th><th scope="col">{{ n('sites.target') }}</th><th scope="col">HTTPS</th>
-          <th scope="col">Cloudflare</th><th scope="col">{{ n('sites.status') }}</th><th scope="col">{{ n('sites.enabled') }}</th><th scope="col">{{ n('common.actions') }}</th>
+          <th scope="col">
+            <div class="nginx-site-route"><span>{{ n('sites.domain') }}</span><span>{{ n('sites.target') }}</span></div>
+          </th>
+          <th scope="col">
+            <div class="nginx-site-network"><span>HTTPS</span><span>Cloudflare</span></div>
+          </th>
+          <th scope="col">{{ n('sites.status') }}</th>
+          <th scope="col">{{ n('sites.enabled') }}</th>
+          <th scope="col">{{ n('common.actions') }}</th>
         </tr></thead>
         <tbody v-if="!loaded && loading">
-          <tr v-for="row in 4" :key="row" class="is-skeleton" aria-hidden="true"><td v-for="cell in 7" :key="cell"><span class="nginx-skeleton" /></td></tr>
+          <tr v-for="row in 4" :key="row" class="is-skeleton" aria-hidden="true"><td v-for="cell in 5" :key="cell"><span class="nginx-skeleton" /></td></tr>
         </tbody>
         <TransitionGroup v-else tag="tbody" name="nginx-row">
           <tr v-for="site in items" :key="site.id" data-motion-row :class="{ 'is-disabled': !site.enabled }">
             <td>
-              <div class="nginx-domain">
-                <i class="nginx-type-icon" :class="typeIcon[site.siteType]" :title="n(`siteType.${site.siteType}`)" aria-hidden="true" />
-                <span class="nginx-truncate" :title="site.domain">{{ site.domain }}</span>
-                <span v-if="site.aliases.length" class="nginx-count" :title="site.aliases.join('\n')">+{{ site.aliases.length }}</span>
-                <a class="nginx-icon-btn is-ghost" :href="url(site)" target="_blank" rel="noopener noreferrer" :title="n('sites.open')" :aria-label="`${n('sites.open')} ${site.domain}`"><i class="i-mdi-open-in-new" aria-hidden="true" /></a>
+              <div class="nginx-site-route">
+                <div class="nginx-site-identity">
+                  <i class="nginx-type-icon" :class="typeIcon[site.siteType]" aria-hidden="true" />
+                  <div class="nginx-site-name">
+                    <div class="nginx-domain">
+                      <a :href="url(site)" target="_blank" rel="noopener noreferrer" :title="site.domain" :aria-label="`${n('sites.open')} ${site.domain}`">
+                        <span class="nginx-truncate">{{ site.domain }}</span>
+                        <i class="i-mdi-open-in-new" aria-hidden="true" />
+                      </a>
+                      <span v-if="site.aliases.length" class="nginx-count" :title="site.aliases.join('\n')">
+                        +{{ site.aliases.length }}
+                        <span class="nginx-visually-hidden">{{ n('sites.aliases') }} {{ site.aliases.join(', ') }}</span>
+                      </span>
+                    </div>
+                    <small class="nginx-sub nginx-truncate" :title="site.remark || undefined">{{ n(`siteType.${site.siteType}`) }}<template v-if="site.remark"> · {{ site.remark }}</template></small>
+                  </div>
+                </div>
+                <div class="nginx-site-target">
+                  <span class="nginx-truncate nginx-mono" :title="target(site)">{{ target(site) }}</span>
+                  <Transition name="nginx-fade">
+                    <small v-if="probes[site.id]" class="nginx-badge" :class="`is-${probes[site.id]!.tone}`" :title="probes[site.id]!.label">{{ probes[site.id]!.label }}</small>
+                  </Transition>
+                </div>
               </div>
-              <small v-if="site.remark" class="nginx-sub nginx-truncate" :title="site.remark">{{ site.remark }}</small>
             </td>
             <td>
-              <span class="nginx-truncate nginx-mono" :title="target(site)">{{ target(site) }}</span>
-              <Transition name="nginx-fade"><small v-if="probes[site.id]" class="nginx-badge" :class="`is-${probes[site.id]!.tone}`">{{ probes[site.id]!.label }}</small></Transition>
+              <div class="nginx-site-network">
+                <span class="nginx-site-https" :class="`is-${https(site).tone}`">
+                  <i :class="site.httpsEnabled ? 'i-mdi-lock-outline' : 'i-mdi-lock-open-variant-outline'" aria-hidden="true" />
+                  {{ https(site).label }}
+                </span>
+                <span class="nginx-site-cf">
+                  <i v-if="site.cfProxied != null" :class="site.cfProxied ? 'i-mdi-cloud' : 'i-mdi-cloud-outline'" aria-hidden="true" />
+                  {{ cloudflare(site) }}
+                </span>
+              </div>
             </td>
-            <td><span class="nginx-badge" :class="`is-${https(site).tone}`">{{ https(site).label }}</span></td>
-            <td><span :class="{ 'nginx-cf-proxied': site.cfProxied === true }">{{ cloudflare(site) }}</span></td>
             <td><span class="nginx-status" :class="`is-${siteTone(site.status)}`">{{ n(`siteStatus.${site.status}`) }}</span></td>
             <td><el-switch :model-value="site.enabled" :loading="busy[site.id] === 'toggle'" :aria-label="`${n('sites.enabled')} ${site.domain}`" @update:model-value="value => toggle(site, !!value)" /></td>
             <td>
               <div class="nginx-row-actions">
                 <button type="button" class="nginx-text-btn" @click="store.openSite(site)">{{ n('common.edit') }}</button>
-                <button type="button" class="nginx-text-btn" @click="store.openSiteLogs(site)">{{ n('sites.logs') }}</button>
-                <button v-if="site.siteType === 'PROXY'" type="button" class="nginx-text-btn" :disabled="!!busy[site.id]" @click="probe(site)"><span v-if="busy[site.id] === 'probe'" class="nginx-spinner" aria-hidden="true" />{{ n('sites.probe') }}</button>
-                <button type="button" class="nginx-text-btn is-danger" :disabled="!!busy[site.id]" @click="remove(site)">{{ n('common.delete') }}</button>
+                <el-dropdown trigger="click" placement="bottom-end" @command="onSiteAction($event, site)">
+                  <button type="button" class="nginx-site-more" :title="n('sites.more')" :aria-label="`${n('sites.more')} ${site.domain}`">
+                    <span v-if="busy[site.id] === 'probe' || busy[site.id] === 'delete'" class="nginx-spinner" aria-hidden="true" />
+                    <i v-else class="i-mdi-dots-horizontal" aria-hidden="true" />
+                  </button>
+                  <template #dropdown>
+                    <el-dropdown-menu class="nginx-site-menu">
+                      <el-dropdown-item command="logs"><i class="i-mdi-text-box-outline" aria-hidden="true" />{{ n('sites.logs') }}</el-dropdown-item>
+                      <el-dropdown-item v-if="site.siteType === 'PROXY'" command="probe" :disabled="!!busy[site.id]"><i class="i-mdi-pulse" aria-hidden="true" />{{ n('sites.probe') }}</el-dropdown-item>
+                      <el-dropdown-item command="delete" class="nginx-site-delete" divided :disabled="!!busy[site.id]"><i class="i-mdi-trash-can-outline" aria-hidden="true" />{{ n('common.delete') }}</el-dropdown-item>
+                    </el-dropdown-menu>
+                  </template>
+                </el-dropdown>
               </div>
             </td>
           </tr>

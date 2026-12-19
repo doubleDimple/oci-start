@@ -181,8 +181,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <section ref="root" class="nginx-page" :aria-label="n(`tabs.${activeTab}`)">
-    <!-- Single unified workspace toolbar -->
+  <section ref="root" class="nginx-page" :class="{ 'nginx-sites-page': activeTab === 'sites' }" :aria-label="n(`tabs.${activeTab}`)">
     <header class="nginx-bar">
       <div class="nginx-bar-left">
         <template v-if="activeTab === 'sites'">
@@ -245,7 +244,7 @@ onMounted(async () => {
 
       <div class="nginx-bar-right">
         <button
-          v-if="activeTab !== 'service'"
+          v-if="activeTab === 'certs' || activeTab === 'streams'"
           type="button"
           class="nginx-beta-trigger"
           :title="n('beta.chipTitle')"
@@ -258,8 +257,10 @@ onMounted(async () => {
           </svg>
           <span>{{ n('beta.chip') }}</span>
         </button>
-        <NginxStatusStrip v-if="activeTab !== 'service'" @jump="handleJump" />
-        <span v-if="activeTab !== 'service'" class="nginx-bar-divider" aria-hidden="true" />
+        <template v-if="activeTab === 'certs' || activeTab === 'streams'">
+          <NginxStatusStrip @jump="handleJump" />
+          <span class="nginx-bar-divider" aria-hidden="true" />
+        </template>
 
         <div class="nginx-toolbar">
           <button
@@ -274,17 +275,14 @@ onMounted(async () => {
             <i v-else class="i-mdi-refresh" aria-hidden="true" />
           </button>
 
-          <template v-if="activeTab === 'sites'">
-            <GhostBtn @click="store.openSite(null)">
+          <div v-if="activeTab === 'sites'" class="nginx-site-actions">
+            <GhostBtn @click="store.openProvision()">
+              <i class="i-mdi-lightning-bolt" aria-hidden="true" />{{ n('toolbar.provision') }}
+            </GhostBtn>
+            <component :is="setupHasPrimary ? GhostBtn : PrimaryBtn" @click="store.openSite(null)">
               <i class="i-mdi-plus" aria-hidden="true" />{{ n('toolbar.newSite') }}
-            </GhostBtn>
-            <GhostBtn v-if="setupHasPrimary" @click="store.openProvision()">
-              <i class="i-mdi-lightning-bolt" aria-hidden="true" />{{ n('toolbar.provision') }}
-            </GhostBtn>
-            <PrimaryBtn v-else @click="store.openProvision()">
-              <i class="i-mdi-lightning-bolt" aria-hidden="true" />{{ n('toolbar.provision') }}
-            </PrimaryBtn>
-          </template>
+            </component>
+          </div>
 
           <template v-else-if="activeTab === 'certs'">
             <GhostBtn @click="openAcme">
@@ -325,6 +323,7 @@ onMounted(async () => {
           :loaded="store.sitesState.value.loaded"
           :filtered="!!siteQuery.trim()"
           :compact="compact"
+          @clear-search="siteQuery = ''"
         />
       </div>
 
@@ -373,6 +372,13 @@ onMounted(async () => {
         <ServicePanel ref="servicePanel" :primary-taken="setupHasPrimary" />
       </div>
     </div>
+
+    <footer v-if="activeTab === 'sites'" class="nginx-site-runtime">
+      <NginxStatusStrip @jump="handleJump" />
+      <button type="button" class="nginx-site-beta" :title="n('beta.chipTitle')" :aria-label="n('beta.chipTitle')" @click="betaDialog?.open()">
+        <i class="i-mdi-flask-outline" aria-hidden="true" />{{ n('beta.chip') }}
+      </button>
+    </footer>
 
     <!-- Drawers & Dialogs -->
     <NginxBetaDialog ref="betaDialog" />

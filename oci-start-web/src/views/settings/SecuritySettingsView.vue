@@ -10,6 +10,7 @@ import { setSiteLogoName } from '@/composables/useSiteBrand'
 import { useUserStore } from '@/stores/user'
 import { normalizeAccountSecurity, normalizeGithubSecurity, normalizeGoogleSecurity, normalizeLoginSecurity, normalizeLoginTenancyName,
   normalizeMfaSecurity, normalizeNickname, normalizeTurnstileSecurity, type SecuritySettingsApiError } from '@/api/securitySettings'
+import SettingsPanel from './SettingsPanel.vue'
 import SecuritySecretInput from './security/SecuritySecretInput.vue'
 import SecurityVaultPanel from './security/SecurityVaultPanel.vue'
 import SecurityIpWhitelistPanel from './security/SecurityIpWhitelistPanel.vue'
@@ -70,14 +71,9 @@ watch(
     if (resolved.anchorId) scrollToAnchor(resolved.anchorId)
   },
 )
-const formHeading = ref<HTMLElement>()
 const scrollArea = ref<HTMLElement>()
 const vaultPanelRef = ref<InstanceType<typeof SecurityVaultPanel> | null>(null)
-const vaultEnabled = computed(() => Boolean(vaultPanelRef.value?.isEnabled))
-const vaultLoaded = computed(() => Boolean(vaultPanelRef.value?.loaded))
 const ipWhitelistPanelRef = ref<InstanceType<typeof SecurityIpWhitelistPanel> | null>(null)
-const ipWhitelistEnabled = computed(() => Boolean(ipWhitelistPanelRef.value?.isEffectiveEnabled))
-const ipWhitelistLoaded = computed(() => Boolean(ipWhitelistPanelRef.value?.loaded))
 const ipWhitelistDirty = computed(() => Boolean(ipWhitelistPanelRef.value?.isDirty))
 const account = reactive({ currentPassword: '', newUsername: '', newPassword: '', confirmPassword: '' })
 const nickname = ref('')
@@ -123,6 +119,8 @@ const turnstile = reactive({ enabled: false, siteKey: '', secretKey: '' })
 const modes = reactive<Record<'github' | 'google' | 'turnstile', SecretMode>>({ github: 'replace', google: 'replace', turnstile: 'replace' })
 const code = ref('')
 const validation = ref('')
+const validationTarget = ref<SecurityMutationKind>()
+const validationHint = computed(() => validation.value ? t(`securitySettings.validation.${validation.value}`) : '')
 const confirmation = ref<SecurityMutationKind | null>(null)
 const discardVisible = ref(false)
 let discardAction: (() => void) | undefined
@@ -166,6 +164,7 @@ const oauthDraft = computed(() => authTab.value === 'github' ? github : google)
 const secretSection = computed(() => authTab.value === 'github' ? 'github' : authTab.value === 'google' ? 'google' : 'turnstile')
 const hasSecret = computed(() => secretSection.value === 'turnstile'
   ? !!settings.value?.turnstile.hasSecretKey : !!settings.value?.[secretSection.value].hasClientSecret)
+const secretModeId = computed(() => authTab.value === 'turnstile' ? 'security-turnstile-mode' : 'security-secret-mode')
 const secretMode = computed({
   get: () => modes[secretSection.value],
   set(value: SecretMode) {
@@ -301,7 +300,7 @@ async function activate(section: Section) {
   if (!requiresReview.value) page.clearMutation()
   await nextTick()
   if (scrollArea.value) scrollArea.value.scrollTop = 0
-  formHeading.value?.focus({ preventScroll: true })
+  scrollArea.value?.focus({ preventScroll: true })
 }
 function selectSection(section: Section) {
   if (section === active.value || contextLocked.value || confirmation.value || needRelogin.value) return
@@ -383,6 +382,7 @@ async function copyTenancyBookmark() {
 function prepare(kind: SecurityMutationKind) {
   if (!canMutate.value || confirmation.value) return
   validation.value = ''
+  validationTarget.value = kind
   if (kind === 'account' && account.newPassword !== account.confirmPassword) { validation.value = 'passwordMismatch'; return }
   if (kind === 'account' && account.newUsername.trim() && settings.value?.loginTenancyName
     && account.newUsername.trim().toLowerCase() === settings.value.loginTenancyName.trim().toLowerCase()) {
@@ -506,13 +506,9 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="security-settings" :aria-label="t('securitySettings.title')">
+  <section class="security-settings settings-page" :aria-label="t('securitySettings.title')">
     <header class="security-toolbar" data-page-error-anchor>
       <PageBackButton :disabled="contextLocked || requiresReview || !!confirmation" @click="back" />
-      <span class="security-read-time">{{ loading ? t('securitySettings.loading') : updatedLabel }}</span>
-      <GhostBtn :loading="loading" :disabled="contextLocked || needRelogin || !!confirmation" @click="requestRefresh"><i class="i-mdi-refresh" aria-hidden="true" />{{ t('securitySettings.refresh') }}</GhostBtn>
-    </header>
-    <div class="security-workspace">
       <nav class="security-nav" :aria-label="t('securitySettings.title')">
         <button v-for="section in sections" :key="section.id" type="button" :class="{ 'is-active': active === section.id }"
           :title="t(`securitySettings.sections.${section.id}`)"
@@ -520,305 +516,344 @@ onBeforeUnmount(() => {
           <i :class="section.icon" aria-hidden="true" /><span>{{ t(`securitySettings.sections.${section.id}`) }}</span>
         </button>
       </nav>
-      <div v-loading="loading" :element-loading-text="t('securitySettings.loading')" class="security-content">
-        <div ref="scrollArea" class="security-scroll">
-          <div v-if="needRelogin" class="security-notice" role="status">
-            <p>{{ t(`securitySettings.${mutation.outcome === 'unknown' ? 'reloginUnknown' : 'relogin'}`) }}</p>
-            <PrimaryBtn @click="login">{{ t('securitySettings.login') }}</PrimaryBtn>
-          </div>
-          <div v-else-if="requiresReview" class="security-notice is-warning" role="alert">
-            <p>{{ t('securitySettings.unknownResult') }}</p>
-            <div class="security-actions"><GhostBtn :loading="loading" :disabled="contextLocked" @click="requestRefresh">{{ t('securitySettings.recheck') }}</GhostBtn><GhostBtn :disabled="!reviewReady" @click="acknowledge">{{ t('securitySettings.reviewed') }}</GhostBtn></div>
-          </div>
-          <div v-else-if="mutation.outcome === 'success' && !contextLocked" class="security-notice" role="status">
-            <p>{{ successLabel }}</p><GhostBtn @click="page.clearMutation">{{ t('securitySettings.dismiss') }}</GhostBtn>
-          </div>
-          <PageErrorNotice v-if="problem">{{ errorLabel(problem) }} {{ loaded ? t('securitySettings.retained') : '' }}</PageErrorNotice>
-          <PageErrorNotice v-if="mutation.outcome === 'failed'">{{ errorLabel(mutation.problem) }}</PageErrorNotice>
-          <div class="security-section-title">
-            <div class="security-section-lead">
-              <span class="security-section-icon" aria-hidden="true"><i :class="sections.find(item => item.id === active)?.icon || 'i-mdi-shield-outline'" /></span>
-              <div><h2 ref="formHeading" tabindex="-1">{{ t(`securitySettings.sections.${active}`) }}</h2><p>{{ t(`securitySettings.descriptions.${active}`) }}</p></div>
-            </div>
-            <span v-if="active === 'vault'" class="security-status-pill" :class="{ 'is-active': vaultLoaded && vaultEnabled }">
-              <span class="security-status-dot" aria-hidden="true" />
-              {{ vaultLoaded ? t(`securitySettings.vault.${vaultEnabled ? 'stateEnabled' : 'stateDisabled'}`) : '—' }}
-            </span>
-            <span v-else-if="active === 'ipWhitelist'" class="security-status-pill" :class="{ 'is-active': ipWhitelistLoaded && ipWhitelistEnabled }">
-              <span class="security-status-dot" aria-hidden="true" />
-              {{ ipWhitelistLoaded ? t(`securitySettings.ipWhitelist.${ipWhitelistEnabled ? 'stateEnabled' : 'stateDisabled'}`) : '—' }}
-            </span>
-            <label v-else-if="active === 'auth'" class="security-toggle"><span>{{ loaded ? t(`securitySettings.${enabled ? 'enabled' : 'disabled'}`) : '—' }}</span><input v-model="enabled" type="checkbox" role="switch" :aria-label="t('securitySettings.enable')" :disabled="disabled" /><span class="security-switch" aria-hidden="true" /></label>
-          </div>
-          <div v-if="active === 'auth'" class="security-subtabs" role="tablist">
-            <button
-              v-for="tab in authSubTabs"
-              :key="tab.id"
-              type="button"
-              role="tab"
-              :aria-selected="authTab === tab.id"
-              :class="{ 'is-active': authTab === tab.id }"
-              :disabled="contextLocked || needRelogin || !!confirmation"
-              @click="selectAuthTab(tab.id)"
-            >
-              <i :class="tab.icon" aria-hidden="true" />
-              <span>{{ t(`securitySettings.sections.${tab.id}`) }}</span>
-            </button>
-          </div>
-          <div v-if="active === 'vault'" class="security-form">
-            <SecurityVaultPanel ref="vaultPanelRef" />
-          </div>
-          <div v-else-if="active === 'ipWhitelist'" class="security-form">
-            <SecurityIpWhitelistPanel ref="ipWhitelistPanelRef" @saved="handleIpWhitelistSaved" />
-          </div>
-          <form v-else id="security-settings-form" class="security-form" :aria-busy="loading || contextLocked" @submit.prevent="prepareActive">
-            <fieldset :disabled="disabled">
-              <div v-if="active === 'account'" class="security-stack">
-                <section id="security-group-account" class="security-group">
-                  <div class="security-group-head">
-                    <div>
-                      <h3>{{ t('securitySettings.currentUser') }} &amp; {{ t('securitySettings.siteName') }}</h3>
-                    </div>
-                    <div class="security-group-actions">
-                      <PrimaryBtn :loading="contextLocked" :disabled="!canMutate || !accountChanged || !!confirmation" @click="prepare('account')">
-                        <i class="i-mdi-check" aria-hidden="true" />{{ t('securitySettings.accountSave') }}
-                      </PrimaryBtn>
-                    </div>
-                  </div>
-                  <div class="security-cards">
-                    <div class="security-card">
-                      <div class="security-field"><span class="security-label">{{ t('securitySettings.currentUser') }}</span><strong class="security-current-user">{{ settings?.currentUsername || '—' }}</strong></div>
-                      <div class="security-field"><label for="security-user-nickname">{{ t('securitySettings.nickname') }}</label><div class="security-input-action"><input id="security-user-nickname" v-model="nickname" type="text" maxlength="32" autocomplete="off" :placeholder="t('securitySettings.nicknamePlaceholder')" @keydown.enter="nicknameEnter" /><GhostBtn :disabled="!canMutate || nickname.trim() === (settings?.currentNickname || '')" @click="prepare('nickname')"><i class="i-mdi-check" aria-hidden="true" />{{ t('securitySettings.saveNickname') }}</GhostBtn></div><small>{{ t('securitySettings.nicknameHint') }}</small></div>
-                      <div class="security-field"><label for="security-site-name">{{ t('securitySettings.siteName') }}</label><div class="security-input-action"><input id="security-site-name" v-model="siteName" type="text" maxlength="15" autocomplete="off" @keydown.enter="siteNameEnter" /><GhostBtn :disabled="!canMutate || siteName.trim() === settings?.siteLogoName" @click="prepare('logo')"><i class="i-mdi-check" aria-hidden="true" />{{ t('securitySettings.saveSite') }}</GhostBtn></div><small>{{ t('securitySettings.siteHint') }}</small></div>
-                    </div>
-                    <div class="security-card">
-                      <SecuritySecretInput id="security-current-password" v-model="account.currentPassword" :disabled="disabled" :label="t('securitySettings.currentPassword')" autocomplete="current-password" />
-                      <div class="security-field"><label for="security-new-username">{{ t('securitySettings.newUsername') }}</label><input id="security-new-username" v-model="account.newUsername" type="text" autocomplete="username" :placeholder="settings?.currentUsername" autocapitalize="off" :spellcheck="false" /></div>
-                      <div class="security-pair"><SecuritySecretInput id="security-new-password" v-model="account.newPassword" :disabled="disabled" :label="t('securitySettings.newPassword')" /><SecuritySecretInput id="security-confirm-password" v-model="account.confirmPassword" :disabled="disabled" :label="t('securitySettings.confirmPassword')" /></div>
-                      <p class="security-help">{{ t('securitySettings.accountHint') }}</p>
-                    </div>
-                  </div>
-                </section>
-
-                <div class="security-divider" />
-
-                <section id="security-group-tenancy" class="security-group">
-                  <div class="security-group-head">
-                    <div>
-                      <h3>{{ t('securitySettings.sections.tenancy') }}</h3>
-                      <p>{{ t('securitySettings.descriptions.tenancy') }}</p>
-                    </div>
-                    <div class="security-group-actions">
-                      <span class="security-status-pill" :class="{ 'is-active': loaded && tenancyEnabled }">
-                        <span class="security-status-dot" aria-hidden="true" />
-                        {{ loaded ? t(`securitySettings.${tenancyEnabled ? 'tenancyActive' : 'tenancyInactive'}`) : '—' }}
-                      </span>
-                      <PrimaryBtn :loading="contextLocked" :disabled="!canMutate || !tenancyDirty || !!confirmation" @click="prepare('tenancy')">
-                        <i class="i-mdi-check" aria-hidden="true" />{{ t('securitySettings.save') }}
-                      </PrimaryBtn>
-                    </div>
-                  </div>
-                  <div class="security-cards">
-                    <div class="security-card">
-                      <div class="security-field">
-                        <label for="security-login-tenancy">{{ t('securitySettings.tenancyLabel') }}</label>
-                        <div class="security-input-action">
-                          <input
-                            id="security-login-tenancy"
-                            v-model="loginTenancy"
-                            type="text"
-                            maxlength="32"
-                            autocomplete="off"
-                            autocapitalize="off"
-                            :spellcheck="false"
-                            :placeholder="t('securitySettings.tenancyPlaceholder')"
-                          />
-                          <GhostBtn v-if="loginTenancy.trim()" :disabled="disabled" @click="clearLoginTenancyDraft">
-                            <i class="i-mdi-close-circle-outline" aria-hidden="true" />{{ t('securitySettings.tenancyClear') }}
-                          </GhostBtn>
-                        </div>
-                        <small>{{ t('securitySettings.tenancyFormatHint') }}</small>
-                      </div>
-                    </div>
-                    <div class="security-card">
-                      <div class="security-field">
-                        <label for="security-tenancy-bookmark">{{ t('securitySettings.tenancyBookmarkLabel') }}</label>
-                        <div class="security-input-action">
-                          <input
-                            id="security-tenancy-bookmark"
-                            :value="tenancyBookmarkUrl"
-                            type="text"
-                            readonly
-                            :placeholder="t('securitySettings.tenancyBookmarkPlaceholder')"
-                          />
-                          <GhostBtn :disabled="disabled || !tenancyBookmarkUrl" @click="copyTenancyBookmark">
-                            <i :class="tenancyCopied ? 'i-mdi-check' : 'i-mdi-content-copy'" aria-hidden="true" />
-                            {{ tenancyCopied ? t('securitySettings.copied') : t('securitySettings.tenancyCopy') }}
-                          </GhostBtn>
-                        </div>
-                        <small v-if="tenancyCopyError" class="security-inline-error" role="alert">{{ t('securitySettings.copyFailed') }}</small>
-                        <small v-else>{{ t('securitySettings.tenancyBookmarkHint') }}</small>
-                      </div>
-                      <div class="security-divider" />
-                      <p class="security-help">{{ t('securitySettings.tenancyGuardNote') }}</p>
-                    </div>
-                  </div>
-                </section>
-
-                <div class="security-divider" />
-
-                <section id="security-group-login-security" class="security-group">
-                  <div class="security-group-head">
-                    <div>
-                      <h3>{{ t('securitySettings.sections.loginSecurity') }}</h3>
-                      <p>{{ t('securitySettings.descriptions.loginSecurity') }}</p>
-                    </div>
-                    <div class="security-group-actions">
-                      <span class="security-status-pill" :class="{ 'is-active': loaded && loginSecurityQuestionActive }">
-                        <span class="security-status-dot" aria-hidden="true" />
-                        {{ loaded ? t(`securitySettings.${loginSecurityQuestionActive ? 'loginSecurityActive' : 'loginSecurityInactive'}`) : '—' }}
-                      </span>
-                      <PrimaryBtn :loading="contextLocked" :disabled="!canMutate || !loginSecurityDirty || !!confirmation" @click="prepare('loginSecurity')">
-                        <i class="i-mdi-check" aria-hidden="true" />{{ t('securitySettings.save') }}
-                      </PrimaryBtn>
-                    </div>
-                  </div>
-                  <div class="security-cards">
-                    <div class="security-card">
-                      <div class="security-field">
-                        <label for="security-tenancy-max-failures">{{ t('securitySettings.tenancyMaxFailures') }}</label>
-                        <input id="security-tenancy-max-failures" v-model.number="loginSecurity.tenancyMaxFailures" type="number" min="1" max="20" step="1" />
-                        <small>{{ t('securitySettings.tenancyMaxFailuresHint') }}</small>
-                      </div>
-                      <div class="security-field">
-                        <label for="security-credential-max-failures">{{ t('securitySettings.credentialMaxFailures') }}</label>
-                        <input id="security-credential-max-failures" v-model.number="loginSecurity.credentialMaxFailures" type="number" min="1" max="20" step="1" />
-                        <small>{{ t('securitySettings.credentialMaxFailuresHint') }}</small>
-                      </div>
-                      <div class="security-field">
-                        <label for="security-question-max-failures">{{ t('securitySettings.securityQuestionMaxFailures') }}</label>
-                        <input id="security-question-max-failures" v-model.number="loginSecurity.securityQuestionMaxFailures" type="number" min="1" max="10" step="1" />
-                        <small>{{ t('securitySettings.securityQuestionMaxFailuresHint') }}</small>
-                      </div>
-                      <div class="security-divider" />
-                      <div class="security-field">
-                        <label class="security-toggle is-block">
-                          <span>{{ t('securitySettings.globalLockEnabledLabel') }}</span>
-                          <input v-model="loginSecurity.globalLockEnabled" type="checkbox" role="switch" :disabled="disabled" />
-                          <span class="security-switch" aria-hidden="true" />
-                        </label>
-                        <small>{{ t('securitySettings.globalLockEnabledHint') }}</small>
-                      </div>
-                      <div v-if="loginSecurity.globalLockEnabled" class="security-field">
-                        <label for="security-global-lock-max">{{ t('securitySettings.globalLockMaxFailures') }}</label>
-                        <input id="security-global-lock-max" v-model.number="loginSecurity.globalLockMaxFailures" type="number" min="1" max="50" step="1" />
-                        <small>{{ t('securitySettings.globalLockMaxFailuresHint') }}</small>
-                      </div>
-                    </div>
-                    <div class="security-card">
-                      <div class="security-field">
-                        <label for="security-question-preset">{{ t('securitySettings.securityQuestionPresetLabel') }}</label>
-                        <el-select id="security-question-preset" v-model="selectedQuestionPreset" :disabled="disabled" :teleported="true">
-                          <el-option value="__custom__" :label="t('securitySettings.securityQuestionPresetCustom')" />
-                          <el-option v-for="preset in securityQuestionPresets" :key="preset" :value="preset" :label="preset" />
-                        </el-select>
-                      </div>
-                      <div class="security-field">
-                        <label for="security-custom-question">{{ t('securitySettings.securityQuestionLabel') }}</label>
-                        <div class="security-input-action">
-                          <input
-                            id="security-custom-question"
-                            v-model="loginSecurity.securityQuestion"
-                            type="text"
-                            maxlength="120"
-                            autocomplete="off"
-                            :placeholder="t('securitySettings.securityQuestionPlaceholder')"
-                          />
-                          <GhostBtn v-if="loginSecurity.securityQuestion.trim()" :disabled="disabled" @click="clearSecurityQuestionDraft">
-                            <i class="i-mdi-close-circle-outline" aria-hidden="true" />{{ t('securitySettings.securityQuestionClear') }}
-                          </GhostBtn>
-                        </div>
-                        <small>{{ t('securitySettings.securityQuestionHint') }}</small>
-                      </div>
-                      <template v-if="loginSecurity.securityQuestion.trim()">
-                        <div v-if="settings?.loginSecurity.hasSecurityAnswer" class="security-field">
-                          <label for="security-answer-mode">{{ t('securitySettings.securityAnswerMode') }}</label>
-                          <el-select id="security-answer-mode" v-model="securityAnswerMode" :disabled="disabled" :teleported="true" @change="loginSecurity.securityAnswer = ''">
-                            <el-option value="keep" :label="t('securitySettings.keepSecurityAnswer')" />
-                            <el-option value="replace" :label="t('securitySettings.replaceSecurityAnswer')" />
-                          </el-select>
-                          <small>{{ t(`securitySettings.${securityAnswerMode === 'keep' ? 'securityAnswerKeepHint' : 'securityAnswerNewHint'}`) }}</small>
-                        </div>
-                        <div v-if="!settings?.loginSecurity.hasSecurityAnswer || securityAnswerMode === 'replace'" class="security-field">
-                          <label for="security-custom-answer">{{ t('securitySettings.securityAnswerLabel') }}</label>
-                          <input
-                            id="security-custom-answer"
-                            v-model="loginSecurity.securityAnswer"
-                            type="text"
-                            maxlength="120"
-                            autocomplete="off"
-                            :disabled="disabled"
-                            :placeholder="t('securitySettings.securityAnswerPlaceholder')"
-                          />
-                          <small v-if="!settings?.loginSecurity.hasSecurityAnswer">{{ t('securitySettings.securityAnswerNewHint') }}</small>
-                        </div>
-                      </template>
-                    </div>
-                  </div>
-                </section>
-              </div>
-              <div v-else-if="active === 'auth' && (authTab === 'github' || authTab === 'google')" class="security-cards">
-                <div class="security-card">
-                  <template v-if="authTab === 'github'">
-                    <div class="security-field"><label for="security-github-user">{{ t('securitySettings.githubUsername') }}</label><div class="security-input-action"><input id="security-github-user" v-model="github.userName" type="text" autocomplete="off" autocapitalize="off" :spellcheck="false" @input="changeGithubName" @keydown.enter="githubEnter" /><GhostBtn :loading="githubLookup.loading" :disabled="disabled || !github.userName.trim()" @click="lookupGithub"><i class="i-mdi-account-search-outline" aria-hidden="true" />{{ t('securitySettings.lookupGithub') }}</GhostBtn></div><small>{{ t('securitySettings.lookupHint') }}</small><PageErrorNotice v-if="githubLookup.problem">{{ errorLabel(githubLookup.problem) }}</PageErrorNotice></div>
-                    <div class="security-field"><label for="security-github-id">{{ t('securitySettings.githubId') }}</label><input id="security-github-id" :value="github.githubId" type="text" readonly placeholder="—" /></div>
+      <div class="settings-tools">
+        <span v-if="active === 'account' || active === 'auth'" class="settings-read-time">
+          {{ loading ? t('securitySettings.loading') : updatedLabel }}
+        </span>
+        <GhostBtn :loading="loading" :disabled="contextLocked || needRelogin || !!confirmation" @click="requestRefresh"><i class="i-mdi-refresh" aria-hidden="true" />{{ t('securitySettings.refresh') }}</GhostBtn>
+      </div>
+    </header>
+    <div v-loading="loading" :element-loading-text="t('securitySettings.loading')" class="security-content">
+      <div ref="scrollArea" class="security-scroll" tabindex="-1" role="region" :aria-label="t(`securitySettings.sections.${active}`)">
+        <div v-if="needRelogin" class="settings-notice" role="status">
+          <p>{{ t(`securitySettings.${mutation.outcome === 'unknown' ? 'reloginUnknown' : 'relogin'}`) }}</p>
+          <PrimaryBtn @click="login">{{ t('securitySettings.login') }}</PrimaryBtn>
+        </div>
+        <div v-else-if="requiresReview" class="settings-notice is-warning" role="alert">
+          <p>{{ t('securitySettings.unknownResult') }}</p>
+          <div class="settings-actions"><GhostBtn :loading="loading" :disabled="contextLocked" @click="requestRefresh">{{ t('securitySettings.recheck') }}</GhostBtn><GhostBtn :disabled="!reviewReady" @click="acknowledge">{{ t('securitySettings.reviewed') }}</GhostBtn></div>
+        </div>
+        <div v-else-if="mutation.outcome === 'success' && !contextLocked" class="settings-notice" role="status">
+          <p>{{ successLabel }}</p><GhostBtn @click="page.clearMutation">{{ t('securitySettings.dismiss') }}</GhostBtn>
+        </div>
+        <PageErrorNotice v-if="problem">{{ errorLabel(problem) }} {{ loaded ? t('securitySettings.retained') : '' }}</PageErrorNotice>
+        <PageErrorNotice v-if="mutation.outcome === 'failed'">{{ errorLabel(mutation.problem) }}</PageErrorNotice>
+        <div v-if="active === 'vault'" class="settings-form">
+          <SecurityVaultPanel ref="vaultPanelRef" />
+        </div>
+        <div v-else-if="active === 'ipWhitelist'" class="settings-form">
+          <SecurityIpWhitelistPanel ref="ipWhitelistPanelRef" @saved="handleIpWhitelistSaved" />
+        </div>
+        <form v-else id="security-settings-form" class="settings-form" :aria-busy="loading || contextLocked" @submit.prevent="prepareActive">
+          <fieldset :disabled="disabled">
+            <div v-if="active === 'account'" class="settings-stack">
+              <div id="security-group-account" class="settings-cards">
+                <SettingsPanel
+                  :title="t('securitySettings.profileTitle')" icon="i-mdi-account-circle-outline"
+                  :error="validationTarget === 'nickname' || validationTarget === 'logo' ? validationHint : ''"
+                >
+                  <template #status>
+                    <span class="security-current-user">{{ t('securitySettings.currentUser') }} <strong>{{ settings?.currentUsername || '—' }}</strong></span>
                   </template>
-                  <div v-else class="security-field"><label for="security-google-email">{{ t('securitySettings.googleEmail') }}</label><input id="security-google-email" v-model="google.email" type="email" autocomplete="off" :spellcheck="false" /></div>
-                  <div class="security-field"><label for="security-oauth-callback">{{ t('securitySettings.callback') }}</label><input id="security-oauth-callback" v-model="oauthDraft.redirectUri" type="url" autocomplete="off" :spellcheck="false" :placeholder="t(`securitySettings.${authTab === 'github' ? 'githubCallback' : 'googleCallback'}`)" /></div>
-                </div>
-                <div class="security-card">
-                  <div class="security-field"><label for="security-oauth-client-id">{{ t('securitySettings.clientId') }}</label><input id="security-oauth-client-id" v-model="oauthDraft.clientId" type="text" autocomplete="off" :spellcheck="false" /></div>
-                  <div class="security-field"><label for="security-secret-mode">{{ t('securitySettings.secretMode') }}</label><el-select id="security-secret-mode" v-model="secretMode" :disabled="disabled" :teleported="true"><el-option v-if="hasSecret" value="keep" :label="t('securitySettings.keepSecret')" /><el-option value="replace" :label="t('securitySettings.replaceSecret')" /><el-option value="clear" :disabled="enabled" :label="t('securitySettings.clearSecret')" /></el-select><small>{{ t(`securitySettings.${secretMode === 'clear' ? 'clearHint' : hasSecret ? 'keepHint' : 'noSecret'}`) }}</small></div>
-                  <SecuritySecretInput v-if="secretMode === 'replace'" :key="authTab" id="security-oauth-secret" v-model="oauthDraft.clientSecret" :disabled="disabled" :label="t('securitySettings.clientSecret')" />
-                </div>
+                  <div class="settings-field">
+                    <label for="security-user-nickname">{{ t('securitySettings.nickname') }}</label>
+                    <div class="settings-input-action">
+                      <input id="security-user-nickname" v-model="nickname" type="text" maxlength="32" autocomplete="off" :placeholder="t('securitySettings.nicknamePlaceholder')" @keydown.enter="nicknameEnter" />
+                      <GhostBtn :disabled="!canMutate || nickname.trim() === (settings?.currentNickname || '')" @click="prepare('nickname')">
+                        <i class="i-mdi-check" aria-hidden="true" />{{ t('securitySettings.saveNickname') }}
+                      </GhostBtn>
+                    </div>
+                    <small>{{ t('securitySettings.nicknameHint') }}</small>
+                  </div>
+                  <div class="settings-field">
+                    <label for="security-site-name">{{ t('securitySettings.siteName') }}</label>
+                    <div class="settings-input-action">
+                      <input id="security-site-name" v-model="siteName" type="text" maxlength="15" autocomplete="off" @keydown.enter="siteNameEnter" />
+                      <GhostBtn :disabled="!canMutate || siteName.trim() === settings?.siteLogoName" @click="prepare('logo')">
+                        <i class="i-mdi-check" aria-hidden="true" />{{ t('securitySettings.saveSite') }}
+                      </GhostBtn>
+                    </div>
+                    <small>{{ t('securitySettings.siteHint') }}</small>
+                  </div>
+                </SettingsPanel>
+
+                <SettingsPanel
+                  :title="t('securitySettings.credentialsTitle')" icon="i-mdi-key-outline"
+                  :error="validationTarget === 'account' ? validationHint : ''"
+                >
+                  <div class="settings-pair">
+                    <SecuritySecretInput id="security-current-password" v-model="account.currentPassword" :disabled="disabled" :label="t('securitySettings.currentPassword')" autocomplete="current-password" />
+                    <div class="settings-field"><label for="security-new-username">{{ t('securitySettings.newUsername') }}</label><input id="security-new-username" v-model="account.newUsername" type="text" autocomplete="username" :placeholder="settings?.currentUsername" autocapitalize="off" :spellcheck="false" /></div>
+                    <SecuritySecretInput id="security-new-password" v-model="account.newPassword" :disabled="disabled" :label="t('securitySettings.newPassword')" />
+                    <SecuritySecretInput id="security-confirm-password" v-model="account.confirmPassword" :disabled="disabled" :label="t('securitySettings.confirmPassword')" />
+                  </div>
+                  <template #footer>
+                    <p class="settings-help">{{ t('securitySettings.accountHint') }}</p>
+                    <PrimaryBtn :loading="contextLocked" :disabled="!canMutate || !accountChanged || !!confirmation" @click="prepare('account')">
+                      <i class="i-mdi-check" aria-hidden="true" />{{ t('securitySettings.accountSave') }}
+                    </PrimaryBtn>
+                  </template>
+                </SettingsPanel>
               </div>
-              <div v-else-if="active === 'auth' && authTab === 'mfa'" class="security-cards">
-                <div class="security-card">
-                  <div class="security-field"><label for="security-mfa-issuer">{{ t('securitySettings.issuer') }}</label><input id="security-mfa-issuer" v-model="mfa.issuer" type="text" placeholder="OCI-Start Verify" autocomplete="off" /><small>{{ t('securitySettings.issuerHint') }}</small></div>
-                  <div class="security-divider" />
+
+              <SettingsPanel
+                id="security-group-tenancy" :title="t('securitySettings.sections.tenancy')" icon="i-mdi-domain"
+                :error="validationTarget === 'tenancy' ? validationHint : ''"
+              >
+                <template #status>
+                  <span class="security-state" :class="{ 'is-active': loaded && tenancyEnabled }">
+                    {{ loaded ? t(`securitySettings.${tenancyEnabled ? 'tenancyActive' : 'tenancyInactive'}`) : '—' }}
+                  </span>
+                </template>
+                <div class="settings-columns">
+                  <div class="settings-field">
+                    <label for="security-login-tenancy">{{ t('securitySettings.tenancyLabel') }}</label>
+                    <div class="settings-input-action">
+                      <input
+                        id="security-login-tenancy"
+                        v-model="loginTenancy"
+                        type="text"
+                        maxlength="32"
+                        autocomplete="off"
+                        autocapitalize="off"
+                        :spellcheck="false"
+                        :placeholder="t('securitySettings.tenancyPlaceholder')"
+                      />
+                      <GhostBtn v-if="loginTenancy.trim()" :disabled="disabled" @click="clearLoginTenancyDraft">
+                        <i class="i-mdi-close-circle-outline" aria-hidden="true" />{{ t('securitySettings.tenancyClear') }}
+                      </GhostBtn>
+                    </div>
+                    <small>{{ t('securitySettings.tenancyFormatHint') }}</small>
+                  </div>
+                  <div class="settings-field">
+                    <label for="security-tenancy-bookmark">{{ t('securitySettings.tenancyBookmarkLabel') }}</label>
+                    <div class="settings-input-action">
+                      <input
+                        id="security-tenancy-bookmark"
+                        :value="tenancyBookmarkUrl"
+                        type="text"
+                        readonly
+                        :placeholder="t('securitySettings.tenancyBookmarkPlaceholder')"
+                      />
+                      <GhostBtn :disabled="disabled || !tenancyBookmarkUrl" @click="copyTenancyBookmark">
+                        <i :class="tenancyCopied ? 'i-mdi-check' : 'i-mdi-content-copy'" aria-hidden="true" />
+                        {{ tenancyCopied ? t('securitySettings.copied') : t('securitySettings.tenancyCopy') }}
+                      </GhostBtn>
+                    </div>
+                    <small v-if="tenancyCopyError" class="settings-inline-error" role="alert">{{ t('securitySettings.copyFailed') }}</small>
+                    <small v-else>{{ t('securitySettings.tenancyBookmarkHint') }}</small>
+                  </div>
+                </div>
+                <template #footer>
+                  <div class="settings-help">
+                    {{ t('securitySettings.descriptions.tenancy') }}
+                    <details>
+                      <summary>{{ t('securitySettings.tenancyMore') }}</summary>
+                      <p>{{ t('securitySettings.tenancyGuardNote') }}</p>
+                    </details>
+                  </div>
+                  <PrimaryBtn :loading="contextLocked" :disabled="!canMutate || !tenancyDirty || !!confirmation" @click="prepare('tenancy')">
+                    <i class="i-mdi-check" aria-hidden="true" />{{ t('securitySettings.save') }}
+                  </PrimaryBtn>
+                </template>
+              </SettingsPanel>
+
+              <SettingsPanel
+                id="security-group-login-security" :title="t('securitySettings.sections.loginSecurity')" icon="i-mdi-shield-lock-outline"
+                :error="validationTarget === 'loginSecurity' ? validationHint : ''"
+              >
+                <template #status>
+                  <span class="security-state" :class="{ 'is-active': loaded && loginSecurityQuestionActive }">
+                    {{ loaded ? t(`securitySettings.${loginSecurityQuestionActive ? 'loginSecurityActive' : 'loginSecurityInactive'}`) : '—' }}
+                  </span>
+                </template>
+                <div class="settings-columns">
+                  <div class="security-limits">
+                    <div class="settings-field security-limit">
+                      <label for="security-tenancy-max-failures">{{ t('securitySettings.tenancyMaxFailures') }}</label>
+                      <input id="security-tenancy-max-failures" v-model.number="loginSecurity.tenancyMaxFailures" type="number" min="1" max="20" step="1" />
+                      <small>{{ t('securitySettings.tenancyMaxFailuresHint') }}</small>
+                    </div>
+                    <div class="settings-field security-limit">
+                      <label for="security-credential-max-failures">{{ t('securitySettings.credentialMaxFailures') }}</label>
+                      <input id="security-credential-max-failures" v-model.number="loginSecurity.credentialMaxFailures" type="number" min="1" max="20" step="1" />
+                      <small>{{ t('securitySettings.credentialMaxFailuresHint') }}</small>
+                    </div>
+                    <div class="settings-field security-limit">
+                      <label for="security-question-max-failures">{{ t('securitySettings.securityQuestionMaxFailures') }}</label>
+                      <input id="security-question-max-failures" v-model.number="loginSecurity.securityQuestionMaxFailures" type="number" min="1" max="10" step="1" />
+                      <small>{{ t('securitySettings.securityQuestionMaxFailuresHint') }}</small>
+                    </div>
+                    <div class="settings-field security-limit">
+                      <label class="settings-toggle is-block">
+                        <span>{{ t('securitySettings.globalLockEnabledLabel') }}</span>
+                        <input v-model="loginSecurity.globalLockEnabled" type="checkbox" role="switch" :disabled="disabled" />
+                        <span class="settings-switch" aria-hidden="true" />
+                      </label>
+                      <small>{{ t('securitySettings.globalLockEnabledHint') }}</small>
+                    </div>
+                    <div v-if="loginSecurity.globalLockEnabled" class="settings-field security-limit">
+                      <label for="security-global-lock-max">{{ t('securitySettings.globalLockMaxFailures') }}</label>
+                      <input id="security-global-lock-max" v-model.number="loginSecurity.globalLockMaxFailures" type="number" min="1" max="50" step="1" />
+                      <small>{{ t('securitySettings.globalLockMaxFailuresHint') }}</small>
+                    </div>
+                  </div>
+                  <div class="settings-column">
+                    <div class="settings-field">
+                      <label for="security-question-preset">{{ t('securitySettings.securityQuestionPresetLabel') }}</label>
+                      <el-select id="security-question-preset" v-model="selectedQuestionPreset" :disabled="disabled" :teleported="true">
+                        <el-option value="__custom__" :label="t('securitySettings.securityQuestionPresetCustom')" />
+                        <el-option v-for="preset in securityQuestionPresets" :key="preset" :value="preset" :label="preset" />
+                      </el-select>
+                    </div>
+                    <div class="settings-field">
+                      <label for="security-custom-question">{{ t('securitySettings.securityQuestionLabel') }}</label>
+                      <div class="settings-input-action">
+                        <input
+                          id="security-custom-question"
+                          v-model="loginSecurity.securityQuestion"
+                          type="text"
+                          maxlength="120"
+                          autocomplete="off"
+                          :placeholder="t('securitySettings.securityQuestionPlaceholder')"
+                        />
+                        <GhostBtn v-if="loginSecurity.securityQuestion.trim()" :disabled="disabled" @click="clearSecurityQuestionDraft">
+                          <i class="i-mdi-close-circle-outline" aria-hidden="true" />{{ t('securitySettings.securityQuestionClear') }}
+                        </GhostBtn>
+                      </div>
+                      <small>{{ t('securitySettings.securityQuestionHint') }}</small>
+                    </div>
+                    <template v-if="loginSecurity.securityQuestion.trim()">
+                      <div v-if="settings?.loginSecurity.hasSecurityAnswer" class="settings-field">
+                        <label for="security-answer-mode">{{ t('securitySettings.securityAnswerMode') }}</label>
+                        <el-select id="security-answer-mode" v-model="securityAnswerMode" :disabled="disabled" :teleported="true" @change="loginSecurity.securityAnswer = ''">
+                          <el-option value="keep" :label="t('securitySettings.keepSecurityAnswer')" />
+                          <el-option value="replace" :label="t('securitySettings.replaceSecurityAnswer')" />
+                        </el-select>
+                        <small>{{ t(`securitySettings.${securityAnswerMode === 'keep' ? 'securityAnswerKeepHint' : 'securityAnswerNewHint'}`) }}</small>
+                      </div>
+                      <div v-if="!settings?.loginSecurity.hasSecurityAnswer || securityAnswerMode === 'replace'" class="settings-field">
+                        <label for="security-custom-answer">{{ t('securitySettings.securityAnswerLabel') }}</label>
+                        <input
+                          id="security-custom-answer"
+                          v-model="loginSecurity.securityAnswer"
+                          type="text"
+                          maxlength="120"
+                          autocomplete="off"
+                          :disabled="disabled"
+                          :placeholder="t('securitySettings.securityAnswerPlaceholder')"
+                        />
+                        <small v-if="!settings?.loginSecurity.hasSecurityAnswer">{{ t('securitySettings.securityAnswerNewHint') }}</small>
+                      </div>
+                    </template>
+                  </div>
+                </div>
+                <template #footer>
+                  <p class="settings-help">{{ t('securitySettings.descriptions.loginSecurity') }}</p>
+                  <PrimaryBtn :loading="contextLocked" :disabled="!canMutate || !loginSecurityDirty || !!confirmation" @click="prepare('loginSecurity')">
+                    <i class="i-mdi-check" aria-hidden="true" />{{ t('securitySettings.save') }}
+                  </PrimaryBtn>
+                </template>
+              </SettingsPanel>
+            </div>
+
+            <SettingsPanel v-else class="security-auth" :title="t(`securitySettings.sections.${authTab}`)" :error="validationHint">
+              <template #heading>
+                <div class="security-subtabs" role="group" :aria-label="t('securitySettings.sections.auth')">
+                  <button
+                    v-for="tab in authSubTabs"
+                    :key="tab.id"
+                    type="button"
+                    :aria-pressed="authTab === tab.id"
+                    :class="{ 'is-active': authTab === tab.id }"
+                    :disabled="contextLocked || needRelogin || !!confirmation"
+                    @click="selectAuthTab(tab.id)"
+                  >
+                    <i :class="tab.icon" aria-hidden="true" />
+                    <span>{{ t(`securitySettings.sections.${tab.id}`) }}</span>
+                  </button>
+                </div>
+              </template>
+              <template #status>
+                <label class="settings-toggle">
+                  <span>{{ loaded ? t(`securitySettings.${enabled ? 'enabled' : 'disabled'}`) : '—' }}</span>
+                  <input v-model="enabled" type="checkbox" role="switch" :aria-label="t(`securitySettings.sections.${authTab}`)" :disabled="disabled" />
+                  <span class="settings-switch" aria-hidden="true" />
+                </label>
+              </template>
+
+              <div v-if="authTab === 'mfa'" class="settings-columns">
+                <div class="settings-column">
+                  <div class="settings-field"><label for="security-mfa-issuer">{{ t('securitySettings.issuer') }}</label><input id="security-mfa-issuer" v-model="mfa.issuer" type="text" placeholder="OCI-Start Verify" autocomplete="off" /><small>{{ t('securitySettings.issuerHint') }}</small></div>
+                  <div class="settings-divider" />
                   <div class="security-material-heading"><h3>{{ t('securitySettings.material') }}</h3><span>{{ loaded ? t(`securitySettings.${settings?.mfa.hasSecretKey ? 'configured' : 'notConfigured'}`) : '—' }}</span></div>
-                  <div class="security-actions"><GhostBtn v-if="settings?.mfa.hasSecretKey && !mfaEnrollment" :loading="mfaLoading" :disabled="disabled" @click="page.loadMfaEnrollment"><i class="i-mdi-qrcode" aria-hidden="true" />{{ t('securitySettings.revealMfa') }}</GhostBtn><GhostBtn v-if="mfaEnrollment" @click="hideMfa"><i class="i-mdi-eye-off-outline" aria-hidden="true" />{{ t('securitySettings.hideMfa') }}</GhostBtn><GhostBtn :disabled="!canMutate || dirty" @click="prepare('regenerateMfa')"><i class="i-mdi-key-plus" aria-hidden="true" />{{ t(`securitySettings.${settings?.mfa.hasSecretKey ? 'regenerateMfa' : 'generateMfa'}`) }}</GhostBtn></div>
-                  <p v-if="!settings?.mfa.hasSecretKey" class="security-help">{{ t('securitySettings.mfaMissing') }}</p>
+                  <div class="settings-actions"><GhostBtn v-if="settings?.mfa.hasSecretKey && !mfaEnrollment" :loading="mfaLoading" :disabled="disabled" @click="page.loadMfaEnrollment"><i class="i-mdi-qrcode" aria-hidden="true" />{{ t('securitySettings.revealMfa') }}</GhostBtn><GhostBtn v-if="mfaEnrollment" @click="hideMfa"><i class="i-mdi-eye-off-outline" aria-hidden="true" />{{ t('securitySettings.hideMfa') }}</GhostBtn><GhostBtn :disabled="!canMutate || dirty" @click="prepare('regenerateMfa')"><i class="i-mdi-key-plus" aria-hidden="true" />{{ t(`securitySettings.${settings?.mfa.hasSecretKey ? 'regenerateMfa' : 'generateMfa'}`) }}</GhostBtn></div>
+                  <p v-if="!settings?.mfa.hasSecretKey" class="settings-help">{{ t('securitySettings.mfaMissing') }}</p>
                   <PageErrorNotice v-if="mfaProblem">{{ errorLabel(mfaProblem) }}</PageErrorNotice>
                   <div v-if="mfaEnrollment" class="security-enrollment">
                     <img v-if="mfaEnrollment.qrCode" :src="`data:image/png;base64,${mfaEnrollment.qrCode}`" :alt="t('securitySettings.qrAlt')" width="180" height="180" />
-                    <div><SecuritySecretInput id="security-mfa-secret" :model-value="mfaEnrollment.secretKey || ''" :label="t('securitySettings.mfaSecret')" readonly copyable autocomplete="off" :disabled="disabled" /><p class="security-help">{{ t('securitySettings.mfaMaterialHint') }}</p></div>
+                    <div><SecuritySecretInput id="security-mfa-secret" :model-value="mfaEnrollment.secretKey || ''" :label="t('securitySettings.mfaSecret')" readonly copyable autocomplete="off" :disabled="disabled" /><p class="settings-help">{{ t('securitySettings.mfaMaterialHint') }}</p></div>
                   </div>
                 </div>
-                <div v-if="settings?.mfa.hasSecretKey || settings?.mfa.enabled" class="security-card">
-                  <div v-if="settings?.mfa.hasSecretKey" class="security-field">
-                    <label for="security-mfa-code">{{ t('securitySettings.verificationCode') }}</label><div class="security-input-action security-code"><input id="security-mfa-code" :value="code" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="000000" :disabled="verification.state === 'checking'" @input="updateCode" @keydown.enter="codeEnter" /><GhostBtn :loading="verification.state === 'checking'" :disabled="disabled || !/^\d{6}$/.test(code)" @click="verify"><i class="i-mdi-check" aria-hidden="true" />{{ t('securitySettings.verify') }}</GhostBtn></div>
+                <div class="settings-column">
+                  <div v-if="settings?.mfa.hasSecretKey" class="settings-field">
+                    <label for="security-mfa-code">{{ t('securitySettings.verificationCode') }}</label><div class="settings-input-action security-code"><input id="security-mfa-code" :value="code" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="000000" :disabled="verification.state === 'checking'" @input="updateCode" @keydown.enter="codeEnter" /><GhostBtn :loading="verification.state === 'checking'" :disabled="disabled || !/^\d{6}$/.test(code)" @click="verify"><i class="i-mdi-check" aria-hidden="true" />{{ t('securitySettings.verify') }}</GhostBtn></div>
                     <small>{{ t('securitySettings.mfaVerifyHint') }}</small><small v-if="verification.state === 'passed'" role="status">{{ t('securitySettings.verificationPassed') }}</small>
-                    <small v-if="verification.state === 'failed' && verification.problem?.key === 'verifyFailed'" class="security-inline-error" role="alert">{{ errorLabel(verification.problem) }}</small>
+                    <small v-if="verification.state === 'failed' && verification.problem?.key === 'verifyFailed'" class="settings-inline-error" role="alert">{{ errorLabel(verification.problem) }}</small>
                     <PageErrorNotice v-else-if="verification.state === 'failed'">{{ errorLabel(verification.problem) }}</PageErrorNotice>
+                  </div>
+                  <div v-else class="settings-field">
+                    <span class="settings-label">{{ t('securitySettings.setupTitle') }}</span>
+                    <ol class="security-setup">
+                      <li>{{ t('securitySettings.setupKey') }}</li>
+                      <li>{{ t('securitySettings.mfaMaterialHint') }}</li>
+                      <li>{{ t('securitySettings.setupVerify') }}</li>
+                    </ol>
                   </div>
                   <div v-if="settings?.mfa.hasSecretKey || settings?.mfa.enabled" class="security-danger-row"><GhostBtn danger :disabled="!canMutate || dirty" @click="prepare('deleteMfa')"><i class="i-mdi-delete-outline" aria-hidden="true" />{{ t('securitySettings.deleteMfa') }}</GhostBtn></div>
                 </div>
               </div>
-              <div v-else-if="active === 'auth' && authTab === 'turnstile'" class="security-cards">
-                <div class="security-card">
-                  <div class="security-field"><label for="security-turnstile-site">{{ t('securitySettings.siteKey') }}</label><input id="security-turnstile-site" v-model="turnstile.siteKey" type="text" autocomplete="off" :spellcheck="false" /><small>{{ t('securitySettings.turnstileHint') }}</small></div>
+
+              <div v-else class="settings-columns">
+                <div v-if="authTab === 'turnstile'" class="settings-column">
+                  <div class="settings-field"><label for="security-turnstile-site">{{ t('securitySettings.siteKey') }}</label><input id="security-turnstile-site" v-model="turnstile.siteKey" type="text" autocomplete="off" :spellcheck="false" /><small>{{ t('securitySettings.turnstileHint') }}</small></div>
                 </div>
-                <div class="security-card">
-                  <div class="security-field"><label for="security-turnstile-mode">{{ t('securitySettings.secretMode') }}</label><el-select id="security-turnstile-mode" v-model="secretMode" :disabled="disabled" :teleported="true"><el-option v-if="hasSecret" value="keep" :label="t('securitySettings.keepSecret')" /><el-option value="replace" :label="t('securitySettings.replaceSecret')" /><el-option value="clear" :disabled="enabled" :label="t('securitySettings.clearSecret')" /></el-select><small>{{ t(`securitySettings.${secretMode === 'clear' ? 'clearHint' : hasSecret ? 'keepHint' : 'noSecret'}`) }}</small></div>
-                  <SecuritySecretInput v-if="secretMode === 'replace'" id="security-turnstile-secret" v-model="turnstile.secretKey" :disabled="disabled" :label="t('securitySettings.secretKey')" />
+                <div v-else class="settings-column">
+                  <template v-if="authTab === 'github'">
+                    <div class="settings-field"><label for="security-github-user">{{ t('securitySettings.githubUsername') }}</label><div class="settings-input-action"><input id="security-github-user" v-model="github.userName" type="text" autocomplete="off" autocapitalize="off" :spellcheck="false" @input="changeGithubName" @keydown.enter="githubEnter" /><GhostBtn :loading="githubLookup.loading" :disabled="disabled || !github.userName.trim()" @click="lookupGithub"><i class="i-mdi-account-search-outline" aria-hidden="true" />{{ t('securitySettings.lookupGithub') }}</GhostBtn></div><small>{{ t('securitySettings.lookupHint') }}</small><PageErrorNotice v-if="githubLookup.problem">{{ errorLabel(githubLookup.problem) }}</PageErrorNotice></div>
+                    <div class="settings-field"><label for="security-github-id">{{ t('securitySettings.githubId') }}</label><input id="security-github-id" :value="github.githubId" type="text" readonly placeholder="—" /></div>
+                  </template>
+                  <div v-else class="settings-field"><label for="security-google-email">{{ t('securitySettings.googleEmail') }}</label><input id="security-google-email" v-model="google.email" type="email" autocomplete="off" :spellcheck="false" /></div>
+                  <div class="settings-field"><label for="security-oauth-callback">{{ t('securitySettings.callback') }}</label><input id="security-oauth-callback" v-model="oauthDraft.redirectUri" type="url" autocomplete="off" :spellcheck="false" :placeholder="t(`securitySettings.${authTab === 'github' ? 'githubCallback' : 'googleCallback'}`)" /></div>
+                </div>
+                <div class="settings-column">
+                  <div v-if="authTab !== 'turnstile'" class="settings-field"><label for="security-oauth-client-id">{{ t('securitySettings.clientId') }}</label><input id="security-oauth-client-id" v-model="oauthDraft.clientId" type="text" autocomplete="off" :spellcheck="false" /></div>
+                  <div class="settings-field">
+                    <label :for="secretModeId">{{ t('securitySettings.secretMode') }}</label>
+                    <el-select :id="secretModeId" v-model="secretMode" :disabled="disabled" :teleported="true">
+                      <el-option v-if="hasSecret" value="keep" :label="t('securitySettings.keepSecret')" />
+                      <el-option value="replace" :label="t('securitySettings.replaceSecret')" />
+                      <el-option value="clear" :disabled="enabled" :label="t('securitySettings.clearSecret')" />
+                    </el-select>
+                    <small>{{ t(`securitySettings.${secretMode === 'clear' ? 'clearHint' : hasSecret ? 'keepHint' : 'noSecret'}`) }}</small>
+                  </div>
+                  <template v-if="secretMode === 'replace'">
+                    <SecuritySecretInput v-if="authTab === 'turnstile'" id="security-turnstile-secret" v-model="turnstile.secretKey" :disabled="disabled" :label="t('securitySettings.secretKey')" />
+                    <SecuritySecretInput v-else :key="authTab" id="security-oauth-secret" v-model="oauthDraft.clientSecret" :disabled="disabled" :label="t('securitySettings.clientSecret')" />
+                  </template>
                 </div>
               </div>
-            </fieldset>
-            <p v-if="validation" class="security-inline-error" role="alert">{{ t(`securitySettings.validation.${validation}`) }}</p>
-          </form>
-        </div>
-        <footer v-if="active === 'auth'" class="security-footer"><span role="status">{{ contextLocked ? t('securitySettings.submitting') : dirty ? t('securitySettings.dirty') : '' }}</span><PrimaryBtn type="submit" form="security-settings-form" :loading="contextLocked" :disabled="!canMutate || !activeChanged || !!confirmation"><i class="i-mdi-check" aria-hidden="true" />{{ t('securitySettings.save') }}</PrimaryBtn></footer>
+              <template #footer>
+                <span class="settings-help" role="status">
+                  {{ contextLocked ? t('securitySettings.submitting') : dirty ? t('securitySettings.dirty') : t(`securitySettings.descriptions.${authTab}`) }}
+                </span>
+                <PrimaryBtn type="submit" :loading="contextLocked" :disabled="!canMutate || !activeChanged || !!confirmation">
+                  <i class="i-mdi-check" aria-hidden="true" />{{ t('securitySettings.save') }}
+                </PrimaryBtn>
+              </template>
+            </SettingsPanel>
+          </fieldset>
+        </form>
       </div>
     </div>
     <el-dialog :model-value="!!confirmation" class="security-confirm-dialog" :title="confirmTitle" width="520px" append-to-body :close-on-click-modal="false" :close-on-press-escape="!contextLocked" :show-close="!contextLocked" :before-close="closeConfirmation">

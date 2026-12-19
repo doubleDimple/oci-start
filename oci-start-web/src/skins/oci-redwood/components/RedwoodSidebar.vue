@@ -2,11 +2,10 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
-import { useSecurityOnboarding } from '@/composables/useSecurityOnboarding'
 import { accountDisplayName, useRedwoodScopeStore } from '../stores/useRedwoodScope'
 import {
   FLEET_NAV_ITEMS,
-  PLATFORM_OPS_GROUPS,
+  PLATFORM_SIDEBAR_GROUPS,
   SINGLE_ACCOUNT_GROUPS,
   buildScopedLocation,
   isPlatformPath,
@@ -32,7 +31,6 @@ const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const scope = useRedwoodScopeStore()
-const onboarding = useSecurityOnboarding()
 
 const currentPath = computed(() =>
   typeof route.meta.canonicalPath === 'string' ? route.meta.canonicalPath : route.path,
@@ -113,7 +111,7 @@ function handleClickItem(item: RedwoodNavItem, event: MouseEvent) {
         </button>
         <div v-if="!isCollapsed" class="rw-rail-divider" />
 
-        <template v-for="(group, gIdx) in PLATFORM_OPS_GROUPS" :key="group.id">
+        <template v-for="(group, gIdx) in PLATFORM_SIDEBAR_GROUPS" :key="group.id">
           <div v-if="gIdx > 0" class="rw-rail-divider" />
           <div v-if="!isCollapsed" class="rw-group-label">{{ t(group.labelKey) }}</div>
           <a
@@ -126,23 +124,9 @@ function handleClickItem(item: RedwoodNavItem, event: MouseEvent) {
             :aria-current="isItemActive(item) ? 'page' : undefined"
             @click="handleClickItem(item, $event)"
           >
-            <i
-              :class="[
-                item.action === 'security-onboarding' ? onboarding.shieldIcon.value : item.icon,
-                'rw-nav-ic',
-                item.action === 'security-onboarding' ? `rw-shield-${onboarding.postureTone.value}` : '',
-              ]"
-              aria-hidden="true"
-            />
+            <i :class="[item.icon, 'rw-nav-ic']" aria-hidden="true" />
             <span v-if="!isCollapsed" class="rw-nav-label">{{ t(item.labelKey) }}</span>
-            <span
-              v-if="!isCollapsed && item.action === 'security-onboarding'"
-              class="rw-onboard-pill"
-              :class="`is-${onboarding.postureTone.value}`"
-            >
-              {{ onboarding.completedCount.value }}/{{ onboarding.totalSteps }}
-            </span>
-            <span v-else-if="!isCollapsed && item.badge" class="rw-nav-badge">{{ item.badge }}</span>
+            <span v-if="!isCollapsed && item.badge" class="rw-nav-badge">{{ item.badge }}</span>
           </a>
         </template>
       </template>
@@ -510,36 +494,6 @@ function handleClickItem(item: RedwoodNavItem, event: MouseEvent) {
   background: var(--rw-pine-bg);
   color: var(--rw-pine);
 }
-.rw-shield-done {
-  color: #16a34a !important;
-}
-.rw-shield-warn {
-  color: #d97706 !important;
-}
-.rw-shield-danger {
-  color: #dc2626 !important;
-}
-.rw-onboard-pill {
-  font-family: var(--mono);
-  font-size: 10.5px;
-  font-weight: 700;
-  padding: 1px 6px;
-  border-radius: 999px;
-  flex-shrink: 0;
-}
-.rw-onboard-pill.is-done {
-  background: rgba(22, 163, 74, 0.14);
-  color: #15803d;
-}
-.rw-onboard-pill.is-warn {
-  background: rgba(217, 119, 6, 0.15);
-  color: #b45309;
-}
-.rw-onboard-pill.is-danger {
-  background: rgba(220, 38, 38, 0.14);
-  color: #dc2626;
-}
-
 .rw-rail-divider {
   height: 1px;
   background: var(--rw-divider);

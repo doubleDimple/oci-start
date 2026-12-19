@@ -81,12 +81,14 @@ test('security onboarding tracks all 4 hardening steps including ipWhitelist', a
   assert.match(settingsView, /SecurityIpWhitelistPanel/)
   assert.match(settingsView, /id:\s*'ipWhitelist'/)
 
-  // Ensure no hardcoded /3 badge counters remain in layout shells
+  assert.match(sidebar, /PLATFORM_SIDEBAR_GROUPS/)
+  assert.doesNotMatch(sidebar, /rw-onboard-pill|security-onboarding/)
+  // Both avatar menus retain the live onboarding counter.
   for (const [name, src] of [
     ['RedwoodTopbar.vue', topbar],
-    ['RedwoodSidebar.vue', sidebar],
     ['DefaultLayout.vue', defaultLayout],
   ]) {
+    assert.match(src, /command="securityOnboarding"/)
     assert.doesNotMatch(src, /completedCount\.value\}\}\/3/, `${name} should use onboarding.totalSteps`)
     assert.match(src, /onboarding\.totalSteps/, `${name} should render dynamic onboarding.totalSteps`)
   }

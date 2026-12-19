@@ -141,7 +141,11 @@ public class MigrationController extends BaseController {
             body.put("tables", result.getTables());
             return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "no-store").body(body);
         } catch (MigrationImportException exception) {
-            log.warn("迁移导入未完成: {} / {}", exception.getCode(), exception.getOutcome());
+            if (exception.getDiagnostic() != null && !exception.getDiagnostic().isEmpty()) {
+                log.warn("迁移导入未完成: {} / {} ({})", exception.getCode(), exception.getOutcome(), exception.getDiagnostic());
+            } else {
+                log.warn("迁移导入未完成: {} / {}", exception.getCode(), exception.getOutcome());
+            }
             return importFailure(exception.getCode(), exception.getOutcome());
         } catch (Exception exception) {
             // Without a transaction completion receipt, rollback must not be assumed.

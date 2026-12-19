@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import SettingsPanel from '../SettingsPanel.vue'
 import PrimaryBtn from '@/components/PrimaryBtn.vue'
 import GhostBtn from '@/components/GhostBtn.vue'
 import PageErrorNotice from '@/components/PageErrorNotice.vue'
@@ -407,24 +408,24 @@ defineExpose({ refresh, isEnabled, loaded })
 
 <template>
   <div class="vault-panel">
-    <div v-if="actionNotice" class="security-notice" role="status">
+    <div v-if="actionNotice" class="settings-notice" role="status">
       <p>{{ actionNotice }}</p>
       <GhostBtn @click="actionNotice = ''">{{ t('securitySettings.dismiss') }}</GhostBtn>
     </div>
     <PageErrorNotice v-if="loadError">{{ loadError }}</PageErrorNotice>
     <PageErrorNotice v-if="actionError">{{ actionError }}</PageErrorNotice>
 
-    <div class="security-cards">
-      <!-- Left Card: Encryption Switch & Live Metrics -->
-      <div class="security-card">
-        <div class="security-material-heading">
-          <h3>{{ t('securitySettings.vault.switchHeading') }}</h3>
-          <span v-if="status?.envAutoUnlocked" class="vault-env-badge">
-            {{ t('securitySettings.vault.envAutoTag') }}
+    <div class="settings-cards">
+      <SettingsPanel :title="t('securitySettings.vault.switchHeading')" icon="i-mdi-lock-outline">
+        <template #status>
+          <span class="security-state" :class="{ 'is-active': loaded && isEnabled }">
+            {{ loaded ? t(`securitySettings.vault.${isEnabled ? 'stateEnabled' : 'stateDisabled'}`) : '—' }}
           </span>
-        </div>
-
-        <p class="security-help">{{ t('securitySettings.vault.summary') }}</p>
+        </template>
+        <span v-if="status?.envAutoUnlocked" class="vault-env-badge">
+          {{ t('securitySettings.vault.envAutoTag') }}
+        </span>
+        <p class="settings-help">{{ t('securitySettings.vault.summary') }}</p>
 
         <div class="vault-metrics">
           <div class="vault-metric">
@@ -456,10 +457,7 @@ defineExpose({ refresh, isEnabled, loaded })
             {{ t('securitySettings.vault.encryptPendingBtn') }}
           </GhostBtn>
         </div>
-
-        <div class="security-divider" />
-
-        <div class="security-actions">
+        <template #footer>
           <PrimaryBtn v-if="!isEnabled" :disabled="loading || busy" @click="openEnable">
             <i class="i-mdi-lock-plus-outline" aria-hidden="true" />
             {{ t('securitySettings.vault.enableBtn') }}
@@ -478,14 +476,13 @@ defineExpose({ refresh, isEnabled, loaded })
               {{ t('securitySettings.vault.disableBtn') }}
             </GhostBtn>
           </template>
-        </div>
-      </div>
+        </template>
+      </SettingsPanel>
 
-      <!-- Right Card: Offline CLI Inspection & Security Guarantees -->
-      <div class="security-card">
-        <div class="security-field">
+      <SettingsPanel :title="t('securitySettings.vault.guideTitle')" icon="i-mdi-book-open-outline">
+        <div class="settings-field">
           <label for="vault-cli-cmd">{{ t('securitySettings.vault.cliTitle') }}</label>
-          <div class="security-input-action">
+          <div class="settings-input-action">
             <input
               id="vault-cli-cmd"
               :value="status?.cliCatCommand || 'java -jar oci-server.jar --vault-cat <file>'"
@@ -501,7 +498,7 @@ defineExpose({ refresh, isEnabled, loaded })
           <small>{{ t('securitySettings.vault.cliHint') }}</small>
         </div>
 
-        <div class="security-divider" />
+        <div class="settings-divider" />
 
         <ul class="vault-notes">
           <li>{{ t('securitySettings.vault.noteRam') }}</li>
@@ -509,7 +506,7 @@ defineExpose({ refresh, isEnabled, loaded })
           <li>{{ t('securitySettings.vault.noteRestart') }}</li>
           <li>{{ t('securitySettings.vault.noteEnv') }}</li>
         </ul>
-      </div>
+      </SettingsPanel>
     </div>
 
     <!-- Dialog 1: Enable Encryption -->
@@ -575,7 +572,7 @@ defineExpose({ refresh, isEnabled, loaded })
           @update:model-value="handleEnableManualInput"
         />
         <small class="vault-rule-hint">{{ t('securitySettings.vault.passwordRuleSummary') }}</small>
-        <p v-if="dialogError" class="security-inline-error" role="alert">{{ dialogError }}</p>
+        <p v-if="dialogError" class="settings-inline-error" role="alert">{{ dialogError }}</p>
       </div>
       <template #footer>
         <GhostBtn :disabled="busy" @click="enableOpen = false">{{ t('securitySettings.cancel') }}</GhostBtn>
@@ -601,7 +598,7 @@ defineExpose({ refresh, isEnabled, loaded })
           :disabled="busy"
           autocomplete="off"
         />
-        <p v-if="dialogError" class="security-inline-error" role="alert">{{ dialogError }}</p>
+        <p v-if="dialogError" class="settings-inline-error" role="alert">{{ dialogError }}</p>
       </div>
       <template #footer>
         <GhostBtn :disabled="busy" @click="disableOpen = false">{{ t('securitySettings.cancel') }}</GhostBtn>
@@ -679,7 +676,7 @@ defineExpose({ refresh, isEnabled, loaded })
           @update:model-value="handleRotateManualInput"
         />
         <small class="vault-rule-hint">{{ t('securitySettings.vault.passwordRuleSummary') }}</small>
-        <p v-if="dialogError" class="security-inline-error" role="alert">{{ dialogError }}</p>
+        <p v-if="dialogError" class="settings-inline-error" role="alert">{{ dialogError }}</p>
       </div>
       <template #footer>
         <GhostBtn :disabled="busy" @click="rotateOpen = false">{{ t('securitySettings.cancel') }}</GhostBtn>
@@ -762,12 +759,13 @@ defineExpose({ refresh, isEnabled, loaded })
 .vault-panel {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: var(--panel-gap);
   min-width: 0;
 }
 .vault-env-badge {
   display: inline-flex;
   align-items: center;
+  align-self: flex-start;
   padding: 2px 9px;
   border-radius: var(--r-pill, 999px);
   border: 1px solid var(--border);
@@ -779,18 +777,17 @@ defineExpose({ refresh, isEnabled, loaded })
 .vault-metrics {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
+  border-block: 1px solid var(--border);
 }
 .vault-metric {
-  padding: 11px 13px;
-  border: 1px solid var(--border);
-  border-radius: var(--r-sm, 8px);
-  background: var(--bg-card);
+  padding: 12px 0;
   display: flex;
   flex-direction: column;
   gap: 4px;
   min-width: 0;
 }
+.vault-metric:nth-child(-n+2) { border-bottom: 1px solid var(--border); }
+.vault-metric:nth-child(even) { padding-left: var(--panel-pad); }
 .vault-metric-label {
   font-size: var(--font-size-caption, 12px);
   color: var(--text-muted);
@@ -799,9 +796,7 @@ defineExpose({ refresh, isEnabled, loaded })
   font-size: var(--font-size-body, 14px);
   font-weight: 600;
   color: var(--text-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .vault-metric-value.is-ok {
   color: var(--status-ok);

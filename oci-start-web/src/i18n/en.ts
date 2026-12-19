@@ -273,7 +273,7 @@ export default {
     tools: 'Tools',
     notify: 'Notifications',
     notes: 'Memos',
-    migration: 'Migration',
+    migration: 'Data Backup',
     mfa: 'MFA backup',
     dev: 'Developer',
     token: 'API tokens',

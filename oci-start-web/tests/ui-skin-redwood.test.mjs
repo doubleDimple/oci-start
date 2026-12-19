@@ -273,6 +273,9 @@ test('redwood navigation routes tenancy workspace tabs and instance detail paths
   // Delay test moved into Platform Ops; storage / email / ai models are tenant-scoped
   assert.equal(mod.isPlatformPath('/delayTest'), true)
   const opsHrefs = mod.PLATFORM_OPS_GROUPS.flatMap(g => g.items.map(i => i.href))
+  const sidebarHrefs = mod.PLATFORM_SIDEBAR_GROUPS.flatMap(g => g.items.map(i => i.href))
+  assert.deepEqual(sidebarHrefs, opsHrefs.filter(href => href !== '#security-onboarding'))
+  assert.ok(sidebarHrefs.includes('/system/settings'))
   const singleHrefs = mod.SINGLE_ACCOUNT_GROUPS.flatMap(g => g.items.map(i => i.href))
   assert.equal(opsHrefs.includes('/delayTest'), true)
   assert.equal(singleHrefs.includes('/delayTest'), false)

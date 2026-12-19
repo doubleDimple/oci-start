@@ -306,6 +306,7 @@ async function signOut() {
 
 function userCommand(value: unknown) {
   if (value === 'securityOnboarding') onboarding.openSecurityOnboardingModal()
+  else if (value === 'dataMigration') void router.push('/migration/migPage')
   else if (value === 'auditLogs') void router.push('/system/auditLogs')
   else if (value === 'about') version.value?.open()
   else if (value === 'logout') void signOut()
@@ -508,6 +509,7 @@ function retryNavigation() {
                   <span>{{ t('securitySettings.onboarding.navLabel') }}</span>
                   <span class="rw-onboard-pill rw-menu-pill" :class="`is-${onboarding.postureTone.value}`">{{ onboarding.completedCount.value }}/{{ onboarding.totalSteps }}</span>
                 </el-dropdown-item>
+                <el-dropdown-item command="dataMigration"><i class="i-mdi-database-sync-outline" aria-hidden="true" />{{ t('header.dataMigration') }}</el-dropdown-item>
                 <el-dropdown-item command="auditLogs"><i class="i-mdi-shield-check-outline" aria-hidden="true" />{{ t('header.auditLogs') }}</el-dropdown-item>
                 <el-dropdown-item command="about"><i class="i-mdi-information-outline" aria-hidden="true" />
                   {{ t(compactViewport && headerVersionSnapshot?.needUpdate ? 'headerVersion.updateAvailable' : 'about') }}

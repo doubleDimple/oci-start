@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import PageErrorNotice from '@/components/PageErrorNotice.vue'
+import { copyCredentialText } from '@/utils/initialCredentials'
 
 const props = withDefaults(defineProps<{
   id: string
@@ -30,10 +31,13 @@ const copyLabel = computed(() => t('securitySettings.copySecret', { field: props
 let disposed = false
 let copyGeneration = 0
 let revealTimer: number | undefined
+let copyFeedbackTimer: number | undefined
 
 function resetPresentation() {
   window.clearTimeout(revealTimer)
   revealTimer = undefined
+  window.clearTimeout(copyFeedbackTimer)
+  copyFeedbackTimer = undefined
   copyGeneration += 1
   visible.value = false
   copying.value = false
@@ -57,11 +61,20 @@ function toggleVisibility() {
 async function copy() {
   if (props.disabled || !props.copyable || copying.value || !props.modelValue) return
   const generation = ++copyGeneration
+  window.clearTimeout(copyFeedbackTimer)
+  copyFeedbackTimer = undefined
   copying.value = true
   copyState.value = 'none'
   try {
-    await navigator.clipboard.writeText(props.modelValue)
-    if (!disposed && generation === copyGeneration) copyState.value = 'copied'
+    const ok = await copyCredentialText(props.modelValue)
+    if (!disposed && generation === copyGeneration) {
+      copyState.value = ok ? 'copied' : 'copyFailed'
+      if (ok) {
+        copyFeedbackTimer = window.setTimeout(() => {
+          if (!disposed && generation === copyGeneration) copyState.value = 'none'
+        }, 2500)
+      }
+    }
   } catch {
     if (!disposed && generation === copyGeneration) copyState.value = 'copyFailed'
   } finally {
@@ -103,8 +116,18 @@ onBeforeUnmount(() => {
       <button type="button" :disabled="disabled" :aria-label="visibilityLabel" :title="visibilityLabel" :aria-pressed="visible" @click="toggleVisibility">
         <i :class="visible ? 'i-mdi-eye-off-outline' : 'i-mdi-eye-outline'" aria-hidden="true" />
       </button>
-      <button v-if="copyable" type="button" :disabled="disabled || copying || !modelValue" :aria-label="copyLabel" :title="copyLabel" :aria-busy="copying" @click="copy">
-        <i class="i-mdi-content-copy" aria-hidden="true" />
+      <button
+        v-if="copyable"
+        type="button"
+        :disabled="disabled || !modelValue"
+        :aria-label="copyLabel"
+        :title="copyLabel"
+        :aria-busy="copying || undefined"
+        :data-copied="copyState === 'copied' ? '' : undefined"
+        :data-failed="copyState === 'copyFailed' ? '' : undefined"
+        @click="copy"
+      >
+        <i :class="copyState === 'copied' ? 'i-mdi-check' : 'i-mdi-content-copy'" aria-hidden="true" />
       </button>
     </div>
     <PageErrorNotice v-if="copyState === 'copyFailed'" :label="t('securitySettings.copyFailed')">{{ t('securitySettings.copyFailed') }}</PageErrorNotice>
@@ -170,6 +193,8 @@ onBeforeUnmount(() => {
 }
 .security-secret-control button i { width: 18px; height: 18px; }
 .security-secret-control button:hover:not(:disabled) { background: var(--bg-hover); }
+.security-secret-control button[data-copied] { color: var(--status-ok); }
+.security-secret-control button[data-failed] { color: var(--status-danger); }
 .security-secret-control button:focus-visible { outline: 2px solid var(--brand); outline-offset: -3px; }
 .security-secret-control :disabled { cursor: not-allowed; }
 .security-secret-control button:disabled { opacity: .5; }

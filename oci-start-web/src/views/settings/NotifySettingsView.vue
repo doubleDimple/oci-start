@@ -8,6 +8,7 @@ import PrimaryBtn from '@/components/PrimaryBtn.vue'
 import GhostBtn from '@/components/GhostBtn.vue'
 import { normalizeNotificationInput, type NotificationApiError, type NotificationInputMap,
   type NotificationKind } from '@/api/notificationSettings'
+import SettingsPanel from './SettingsPanel.vue'
 import SecuritySecretInput from './security/SecuritySecretInput.vue'
 import TelegramAiDialog from './notifications/TelegramAiDialog.vue'
 import { useNotificationSettings } from './notifications/useNotificationSettings'
@@ -21,6 +22,11 @@ const sections: { id: NotificationKind; icon: string }[] = [
   { id: 'proxy', icon: 'i-mdi-server-network-outline' }, { id: 'bark', icon: 'i-mdi-cellphone-message' },
   { id: 'dingTalk', icon: 'i-mdi-bell-outline' }, { id: 'feishu', icon: 'i-mdi-message-outline' },
 ]
+const dailyChecks = [
+  { key: 'enableAccountCheck', label: 'accountCheck', icon: 'i-mdi-account-check-outline' },
+  { key: 'enableBootLog', label: 'bootLog', icon: 'i-mdi-file-chart-outline' },
+  { key: 'enableCostCheck', label: 'costCheck', icon: 'i-mdi-cash-multiple' },
+] as const
 const secretFields: Record<NotificationKind, SecretField[]> = {
   task: [],
   telegram: [{ key: 'botToken', keep: 'keepBotToken', has: 'hasBotToken' }],
@@ -33,7 +39,7 @@ const { t, locale } = useI18n()
 const router = useRouter(), page = useNotificationSettings()
 const { settings, loading, loaded, problem, lastUpdated, mutation, canMutate, contextLocked, requiresReview, reviewReady } = page
 const active = ref<NotificationKind>('task'), aiOpen = ref(false)
-const formHeading = ref<HTMLElement>(), scrollArea = ref<HTMLElement>()
+const scrollArea = ref<HTMLElement>()
 const drafts = reactive<NotificationInputMap>({
   task: { enabled: false, executeHour: 9, enableAccountCheck: false, enableBootLog: false, enableCostCheck: false },
   telegram: { enabled: false, chatId: '', chatName: '', botToken: '', keepBotToken: false },
@@ -53,6 +59,14 @@ const dirty = computed(() => loaded.value && snapshot(active.value) !== baseline
 const navigationLocked = computed(() => contextLocked.value || !!confirmation.value || aiOpen.value)
 const disabled = computed(() => !loaded.value || loading.value || navigationLocked.value || requiresReview.value || !!problem.value)
 const enabled = computed({ get: () => drafts[active.value].enabled, set: (value: boolean) => { drafts[active.value].enabled = value } })
+const sectionIcon = computed(() => sections.find(section => section.id === active.value)?.icon)
+const footerHint = computed(() => {
+  if (contextLocked.value) return t('notificationSettings.submitting')
+  if (dirty.value) return t(active.value === 'task' || active.value === 'proxy' ? 'notificationSettings.dirty' : 'notificationSettings.savedConfigRequired')
+  if (active.value === 'task') return t('notificationSettings.taskHint')
+  if (active.value === 'proxy') return t('notificationSettings.proxyHint')
+  return t(active.value === 'telegram' ? 'notificationSettings.telegramTestHint' : 'notificationSettings.testHint')
+})
 const currentSecrets = computed(() => secretFields[active.value])
 const storedTestReady = computed(() => {
   const saved = settings.value
@@ -140,7 +154,7 @@ async function activate(kind: NotificationKind) {
   if (!requiresReview.value) page.clearMutation()
   await nextTick()
   if (scrollArea.value) scrollArea.value.scrollTop = 0
-  formHeading.value?.focus({ preventScroll: true })
+  scrollArea.value?.focus({ preventScroll: true })
 }
 function selectSection(kind: NotificationKind) {
   if (kind === active.value || navigationLocked.value) return
@@ -212,99 +226,135 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="notification-settings" :aria-label="t('notificationSettings.title')">
+  <section class="notification-settings settings-page" :aria-label="t('notificationSettings.title')">
     <header class="notification-toolbar" data-page-error-anchor>
       <PageBackButton :disabled="navigationLocked || requiresReview" @click="back" />
-      <span class="notification-read-time">{{ loading ? t('notificationSettings.loading') : updatedLabel }}</span>
-      <GhostBtn :loading="loading" :disabled="navigationLocked" @click="requestRefresh"><i class="i-mdi-refresh" aria-hidden="true" />{{ t('notificationSettings.refresh') }}</GhostBtn>
-    </header>
-    <div class="notification-workspace">
       <nav class="notification-nav" :aria-label="t('notificationSettings.title')">
         <button v-for="section in sections" :key="section.id" type="button" :class="{ 'is-active': active === section.id }"
           :aria-current="active === section.id ? 'page' : undefined" :disabled="navigationLocked" @click="selectSection(section.id)">
           <i :class="section.icon" aria-hidden="true" /><span>{{ t(`notificationSettings.sections.${section.id}`) }}</span>
         </button>
       </nav>
-      <div v-loading="loading" :element-loading-text="t('notificationSettings.loading')" class="notification-content">
-        <div ref="scrollArea" class="notification-scroll">
-          <div v-if="requiresReview" class="notification-notice is-warning" role="alert">
-            <p>{{ t(`notificationSettings.${unknownKey}`) }}</p>
-            <p>{{ t(`notificationSettings.${mutation.action === 'save' ? 'reviewSaveHint' : mutation.action === 'start' ? 'reviewBotHint' : 'reviewTestHint'}`) }}</p>
-            <div class="notification-actions"><GhostBtn :loading="loading" :disabled="navigationLocked" @click="requestRefresh"><i class="i-mdi-refresh" aria-hidden="true" />{{ t('notificationSettings.recheck') }}</GhostBtn><GhostBtn :disabled="!reviewReady" @click="acknowledge"><i class="i-mdi-check" aria-hidden="true" />{{ t('notificationSettings.reviewed') }}</GhostBtn></div>
-          </div>
-          <PageErrorNotice v-else-if="mutation.outcome === 'success' && !contextLocked && mutation.result?.connected === false"><p>{{ successLabel }}</p><GhostBtn @click="page.clearMutation">{{ t('notificationSettings.dismiss') }}</GhostBtn></PageErrorNotice>
-          <div v-else-if="mutation.outcome === 'success' && !contextLocked" class="notification-notice" role="status">
-            <p>{{ successLabel }}</p><GhostBtn @click="page.clearMutation">{{ t('notificationSettings.dismiss') }}</GhostBtn>
-          </div>
-          <PageErrorNotice v-if="problem">{{ errorLabel(problem) }} {{ loaded ? t('notificationSettings.retained') : '' }}</PageErrorNotice>
-          <PageErrorNotice v-if="mutation.outcome === 'failed'">{{ errorLabel(mutation.problem) }}</PageErrorNotice>
-          <div class="notification-section-title">
-            <div class="notification-section-lead">
-              <span class="notification-section-icon" aria-hidden="true"><i :class="sections.find(item => item.id === active)?.icon || 'i-mdi-bell-outline'" /></span>
-              <div><h2 ref="formHeading" tabindex="-1">{{ t(`notificationSettings.sections.${active}`) }}</h2><p>{{ t(`notificationSettings.descriptions.${active}`) }}</p></div>
-            </div>
-            <label class="notification-toggle"><span>{{ loaded ? t(`notificationSettings.${enabled ? 'enabled' : 'disabled'}`) : '—' }}</span><input v-model="enabled" type="checkbox" role="switch" :aria-label="t('notificationSettings.enable')" :disabled="disabled" /><span class="notification-switch" aria-hidden="true" /></label>
-          </div>
-          <form id="notification-settings-form" class="notification-form" :aria-busy="loading || contextLocked" @submit.prevent="prepareSave">
-            <fieldset :disabled="disabled">
-              <div v-if="active === 'task'" class="notification-cards">
-                <div class="notification-card">
-                  <div class="notification-field"><label for="notification-hour">{{ t('notificationSettings.executeHour') }}</label><el-select id="notification-hour" v-model="drafts.task.executeHour" :disabled="disabled" :teleported="true"><el-option v-for="hour in 24" :key="hour" :value="hour - 1" :label="t('notificationSettings.hour', { hour: String(hour - 1).padStart(2, '0') })" /></el-select></div>
-                  <div class="notification-field"><span class="notification-label">{{ t('notificationSettings.timeZone') }}</span><span class="notification-value">{{ settings?.serverTimeZone || '—' }}</span></div>
-                </div>
-                <div class="notification-card">
-                  <div class="notification-field"><span class="notification-label" id="notification-task-items">{{ t('notificationSettings.taskItems') }}</span>
-                    <div class="notification-checks" role="group" aria-labelledby="notification-task-items">
-                      <label><input v-model="drafts.task.enableAccountCheck" type="checkbox" /><span>{{ t('notificationSettings.accountCheck') }}</span></label>
-                      <label><input v-model="drafts.task.enableBootLog" type="checkbox" /><span>{{ t('notificationSettings.bootLog') }}</span></label>
-                      <label><input v-model="drafts.task.enableCostCheck" type="checkbox" /><span>{{ t('notificationSettings.costCheck') }}</span></label>
-                    </div><small>{{ t('notificationSettings.taskHint') }}</small>
-                  </div>
-                </div>
-              </div>
-              <div v-else class="notification-cards">
-                <div v-if="active === 'telegram' || active === 'proxy' || active === 'bark'" class="notification-card">
-                  <template v-if="active === 'telegram'">
-                    <div class="notification-field"><label for="notification-chat-id">{{ t('notificationSettings.chatId') }}</label><input id="notification-chat-id" v-model="drafts.telegram.chatId" type="text" autocomplete="off" autocapitalize="off" :spellcheck="false" /><small>{{ t('notificationSettings.chatIdHint') }}</small></div>
-                    <div class="notification-field"><label for="notification-chat-name">{{ t('notificationSettings.chatName') }}</label><input id="notification-chat-name" v-model="drafts.telegram.chatName" type="text" autocomplete="off" :spellcheck="false" /></div>
-                  </template>
-                  <template v-else-if="active === 'proxy'">
-                    <div class="notification-field"><label for="notification-proxy-type">{{ t('notificationSettings.proxyType') }}</label><el-select id="notification-proxy-type" v-model="drafts.proxy.type" :disabled="disabled" :teleported="true"><el-option v-if="!['HTTP', 'SOCKS5'].includes(drafts.proxy.type)" :value="drafts.proxy.type" :label="drafts.proxy.type" disabled /><el-option value="HTTP" label="HTTP" /><el-option value="SOCKS5" label="SOCKS5" /></el-select></div>
-                    <div class="notification-pair notification-host-port">
-                      <div class="notification-field"><label for="notification-proxy-host">{{ t('notificationSettings.proxyHost') }}</label><input id="notification-proxy-host" v-model="drafts.proxy.host" type="text" autocomplete="off" autocapitalize="off" :spellcheck="false" placeholder="127.0.0.1" /></div>
-                      <div class="notification-field"><label for="notification-proxy-port">{{ t('notificationSettings.proxyPort') }}</label><input id="notification-proxy-port" v-model.number="drafts.proxy.port" type="number" min="1" max="65535" step="1" inputmode="numeric" /></div>
-                    </div>
-                    <div class="notification-field"><label for="notification-proxy-username">{{ t('notificationSettings.proxyUsername') }}</label><input id="notification-proxy-username" v-model="drafts.proxy.username" type="text" autocomplete="off" autocapitalize="off" :spellcheck="false" /></div>
-                  </template>
-                  <div v-else class="notification-field"><label for="notification-bark-url">{{ t('notificationSettings.barkUrl') }}</label><input id="notification-bark-url" v-model="drafts.bark.url" type="url" autocomplete="off" autocapitalize="off" :spellcheck="false" placeholder="https://api.day.app" /><small>{{ t('notificationSettings.barkHint') }}</small></div>
-                </div>
-                <div v-for="field in currentSecrets" :key="`${active}-${field.key}`" class="notification-card">
-                  <div class="notification-field">
-                    <label :for="`notification-mode-${field.key}`">{{ t(`notificationSettings.${field.key}`) }}<span v-if="field.optional">{{ t('notificationSettings.optional') }}</span></label>
-                    <el-select :id="`notification-mode-${field.key}`" :model-value="modeOf(field)" :disabled="disabled" :teleported="true" :aria-label="`${t(`notificationSettings.${field.key}`)} · ${t('notificationSettings.secretMode')}`" @update:model-value="updateMode(field, $event)">
-                      <el-option v-if="hasSaved(field)" value="keep" :label="t('notificationSettings.keepSecret')" /><el-option value="replace" :label="t('notificationSettings.replaceSecret')" /><el-option v-if="hasSaved(field)" value="clear" :disabled="enabled && !field.optional" :label="t('notificationSettings.clearSecret')" />
-                    </el-select>
-                    <small v-if="modeOf(field) !== 'replace'">{{ t(`notificationSettings.${modeOf(field) === 'clear' ? 'clearHint' : 'keepHint'}`) }}</small>
-                  </div>
-                  <SecuritySecretInput v-if="modeOf(field) === 'replace'" :id="`notification-secret-${field.key}`" :model-value="secretValue(field)" :disabled="disabled"
-                    :label="t('notificationSettings.newValue', { field: t(`notificationSettings.${field.key}`) })" @update:model-value="updateSecret(field, $event)" />
-                </div>
-              </div>
-            </fieldset>
-            <p v-if="validation" class="notification-error" role="alert">{{ t(`notificationSettings.validation.${validation}`) }}</p>
-          </form>
-          <div v-if="active !== 'task'" class="notification-tools">
-            <div class="notification-actions">
-              <GhostBtn :disabled="!canMutate || navigationLocked || (active !== 'proxy' && !storedTestReady)" @click="prepare('test')"><i :class="active === 'proxy' ? 'i-mdi-lan-connect' : 'i-mdi-send-outline'" aria-hidden="true" />{{ t(`notificationSettings.${active === 'proxy' ? 'testProxy' : 'test'}`) }}</GhostBtn>
-              <template v-if="active === 'telegram'">
-                <GhostBtn :disabled="!canMutate || navigationLocked || !storedTestReady || !settings?.telegram.enabled" @click="prepare('start')"><i class="i-mdi-restart" aria-hidden="true" />{{ t('notificationSettings.startBot') }}</GhostBtn>
-                <GhostBtn :disabled="navigationLocked || requiresReview || loading" @click="openAi"><i class="i-mdi-creation-outline" aria-hidden="true" />{{ t('notificationSettings.aiConfig') }}</GhostBtn>
-              </template>
-            </div>
-            <p class="notification-help">{{ t(`notificationSettings.${active === 'proxy' ? 'proxyHint' : dirty ? 'savedConfigRequired' : active === 'telegram' ? 'telegramTestHint' : 'testHint'}`) }}</p>
-          </div>
+      <div class="settings-tools">
+        <span class="settings-read-time">{{ loading ? t('notificationSettings.loading') : updatedLabel }}</span>
+        <GhostBtn :loading="loading" :disabled="navigationLocked" @click="requestRefresh"><i class="i-mdi-refresh" aria-hidden="true" />{{ t('notificationSettings.refresh') }}</GhostBtn>
+      </div>
+    </header>
+    <div v-loading="loading" :element-loading-text="t('notificationSettings.loading')" class="notification-content">
+      <div ref="scrollArea" class="notification-scroll" tabindex="-1" role="region" :aria-label="t(`notificationSettings.sections.${active}`)">
+        <div v-if="requiresReview" class="settings-notice is-warning" role="alert">
+          <p>{{ t(`notificationSettings.${unknownKey}`) }}</p>
+          <p>{{ t(`notificationSettings.${mutation.action === 'save' ? 'reviewSaveHint' : mutation.action === 'start' ? 'reviewBotHint' : 'reviewTestHint'}`) }}</p>
+          <div class="settings-actions"><GhostBtn :loading="loading" :disabled="navigationLocked" @click="requestRefresh"><i class="i-mdi-refresh" aria-hidden="true" />{{ t('notificationSettings.recheck') }}</GhostBtn><GhostBtn :disabled="!reviewReady" @click="acknowledge"><i class="i-mdi-check" aria-hidden="true" />{{ t('notificationSettings.reviewed') }}</GhostBtn></div>
         </div>
-        <footer class="notification-footer"><span role="status">{{ contextLocked ? t('notificationSettings.submitting') : dirty ? t('notificationSettings.dirty') : '' }}</span><PrimaryBtn type="submit" form="notification-settings-form" :loading="contextLocked && mutation.action === 'save'" :disabled="!canMutate || !dirty || navigationLocked"><i class="i-mdi-check" aria-hidden="true" />{{ t('notificationSettings.save') }}</PrimaryBtn></footer>
+        <PageErrorNotice v-else-if="mutation.outcome === 'success' && !contextLocked && mutation.result?.connected === false"><p>{{ successLabel }}</p><GhostBtn @click="page.clearMutation">{{ t('notificationSettings.dismiss') }}</GhostBtn></PageErrorNotice>
+        <div v-else-if="mutation.outcome === 'success' && !contextLocked" class="settings-notice" role="status">
+          <p>{{ successLabel }}</p><GhostBtn @click="page.clearMutation">{{ t('notificationSettings.dismiss') }}</GhostBtn>
+        </div>
+        <PageErrorNotice v-if="problem">{{ errorLabel(problem) }} {{ loaded ? t('notificationSettings.retained') : '' }}</PageErrorNotice>
+        <PageErrorNotice v-if="mutation.outcome === 'failed'">{{ errorLabel(mutation.problem) }}</PageErrorNotice>
+        <div class="settings-stack">
+          <form id="notification-settings-form" class="settings-form" :aria-busy="loading || contextLocked" @submit.prevent="prepareSave">
+            <SettingsPanel
+              :title="t(`notificationSettings.headings.${active}`)" :icon="sectionIcon"
+              :error="validation ? t(`notificationSettings.validation.${validation}`) : ''"
+            >
+              <template #status>
+                <label class="settings-toggle">
+                  <span>{{ loaded ? t(`notificationSettings.${enabled ? 'enabled' : 'disabled'}`) : '—' }}</span>
+                  <input v-model="enabled" type="checkbox" role="switch" :aria-label="t(`notificationSettings.headings.${active}`)" :disabled="disabled" />
+                  <span class="settings-switch" aria-hidden="true" />
+                </label>
+              </template>
+
+              <fieldset :disabled="disabled">
+                <div v-if="active === 'task'" class="settings-columns">
+                  <div class="settings-column">
+                    <div class="settings-field">
+                      <label for="notification-hour">{{ t('notificationSettings.executeHour') }}</label>
+                      <el-select id="notification-hour" v-model="drafts.task.executeHour" :disabled="disabled" :teleported="true">
+                        <el-option v-for="hour in 24" :key="hour" :value="hour - 1" :label="t('notificationSettings.hour', { hour: String(hour - 1).padStart(2, '0') })" />
+                      </el-select>
+                    </div>
+                    <div class="notification-zone">
+                      <i class="i-mdi-web" aria-hidden="true" />
+                      <span>{{ t('notificationSettings.timeZone') }}</span>
+                      <strong>{{ settings?.serverTimeZone || '—' }}</strong>
+                    </div>
+                  </div>
+                  <div class="settings-field">
+                    <span class="settings-label" id="notification-task-items">{{ t('notificationSettings.taskItems') }}</span>
+                    <div class="notification-checks" role="group" aria-labelledby="notification-task-items">
+                      <label v-for="item in dailyChecks" :key="item.key">
+                        <i :class="item.icon" aria-hidden="true" />
+                        <span>{{ t(`notificationSettings.${item.label}`) }}</span>
+                        <input v-model="drafts.task[item.key]" type="checkbox" />
+                      </label>
+                    </div>
+                  </div>
+                </div>
+                <div v-else class="settings-columns">
+                  <div v-if="active === 'telegram' || active === 'proxy' || active === 'bark'" class="settings-column">
+                    <template v-if="active === 'telegram'">
+                      <div class="settings-field"><label for="notification-chat-id">{{ t('notificationSettings.chatId') }}</label><input id="notification-chat-id" v-model="drafts.telegram.chatId" type="text" autocomplete="off" autocapitalize="off" :spellcheck="false" /><small>{{ t('notificationSettings.chatIdHint') }}</small></div>
+                      <div class="settings-field"><label for="notification-chat-name">{{ t('notificationSettings.chatName') }}</label><input id="notification-chat-name" v-model="drafts.telegram.chatName" type="text" autocomplete="off" :spellcheck="false" /></div>
+                    </template>
+                    <template v-else-if="active === 'proxy'">
+                      <div class="settings-field"><label for="notification-proxy-type">{{ t('notificationSettings.proxyType') }}</label><el-select id="notification-proxy-type" v-model="drafts.proxy.type" :disabled="disabled" :teleported="true"><el-option v-if="!['HTTP', 'SOCKS5'].includes(drafts.proxy.type)" :value="drafts.proxy.type" :label="drafts.proxy.type" disabled /><el-option value="HTTP" label="HTTP" /><el-option value="SOCKS5" label="SOCKS5" /></el-select></div>
+                      <div class="settings-pair notification-host-port">
+                        <div class="settings-field"><label for="notification-proxy-host">{{ t('notificationSettings.proxyHost') }}</label><input id="notification-proxy-host" v-model="drafts.proxy.host" type="text" autocomplete="off" autocapitalize="off" :spellcheck="false" placeholder="127.0.0.1" /></div>
+                        <div class="settings-field"><label for="notification-proxy-port">{{ t('notificationSettings.proxyPort') }}</label><input id="notification-proxy-port" v-model.number="drafts.proxy.port" type="number" min="1" max="65535" step="1" inputmode="numeric" /></div>
+                      </div>
+                    </template>
+                    <div v-else class="settings-field"><label for="notification-bark-url">{{ t('notificationSettings.barkUrl') }}</label><input id="notification-bark-url" v-model="drafts.bark.url" type="url" autocomplete="off" autocapitalize="off" :spellcheck="false" placeholder="https://api.day.app" /><small>{{ t('notificationSettings.barkHint') }}</small></div>
+                  </div>
+                  <div v-for="field in currentSecrets" :key="`${active}-${field.key}`" class="settings-column">
+                    <div v-if="active === 'proxy'" class="settings-field"><label for="notification-proxy-username">{{ t('notificationSettings.proxyUsername') }}</label><input id="notification-proxy-username" v-model="drafts.proxy.username" type="text" autocomplete="off" autocapitalize="off" :spellcheck="false" /></div>
+                    <div class="settings-field">
+                      <label :for="`notification-mode-${field.key}`">{{ t(`notificationSettings.${field.key}`) }}<span v-if="field.optional">{{ t('notificationSettings.optional') }}</span></label>
+                      <el-select :id="`notification-mode-${field.key}`" :model-value="modeOf(field)" :disabled="disabled" :teleported="true" :aria-label="`${t(`notificationSettings.${field.key}`)} · ${t('notificationSettings.secretMode')}`" @update:model-value="updateMode(field, $event)">
+                        <el-option v-if="hasSaved(field)" value="keep" :label="t('notificationSettings.keepSecret')" /><el-option value="replace" :label="t('notificationSettings.replaceSecret')" /><el-option v-if="hasSaved(field)" value="clear" :disabled="enabled && !field.optional" :label="t('notificationSettings.clearSecret')" />
+                      </el-select>
+                      <small v-if="modeOf(field) !== 'replace'">{{ t(`notificationSettings.${modeOf(field) === 'clear' ? 'clearHint' : 'keepHint'}`) }}</small>
+                    </div>
+                    <SecuritySecretInput v-if="modeOf(field) === 'replace'" :id="`notification-secret-${field.key}`" :model-value="secretValue(field)" :disabled="disabled"
+                      :label="t('notificationSettings.newValue', { field: t(`notificationSettings.${field.key}`) })" @update:model-value="updateSecret(field, $event)" />
+                  </div>
+                </div>
+              </fieldset>
+
+              <template #footer>
+                <span class="settings-help" role="status">{{ footerHint }}</span>
+                <div class="settings-actions">
+                  <GhostBtn
+                    v-if="active !== 'task'"
+                    :disabled="!canMutate || navigationLocked || (active !== 'proxy' && !storedTestReady)"
+                    @click="prepare('test')"
+                  >
+                    <i :class="active === 'proxy' ? 'i-mdi-lan-connect' : 'i-mdi-send-outline'" aria-hidden="true" />
+                    {{ t(`notificationSettings.${active === 'proxy' ? 'testProxy' : 'test'}`) }}
+                  </GhostBtn>
+                  <PrimaryBtn type="submit" :loading="contextLocked && mutation.action === 'save'" :disabled="!canMutate || !dirty || navigationLocked">
+                    <i class="i-mdi-check" aria-hidden="true" />{{ t('notificationSettings.save') }}
+                  </PrimaryBtn>
+                </div>
+              </template>
+            </SettingsPanel>
+          </form>
+
+          <SettingsPanel v-if="active === 'telegram'" :title="t('notificationSettings.botTools')" icon="i-mdi-robot-outline">
+            <div class="settings-columns">
+              <div class="notification-bot-action">
+                <p class="settings-help">{{ t('notificationSettings.ai.intro') }}</p>
+                <GhostBtn :disabled="navigationLocked || requiresReview || loading" @click="openAi"><i class="i-mdi-creation-outline" aria-hidden="true" />{{ t('notificationSettings.aiConfig') }}</GhostBtn>
+              </div>
+              <div class="notification-bot-action">
+                <p class="settings-help">{{ t('notificationSettings.restartHint') }}</p>
+                <GhostBtn :disabled="!canMutate || navigationLocked || !storedTestReady || !settings?.telegram.enabled" @click="prepare('start')"><i class="i-mdi-restart" aria-hidden="true" />{{ t('notificationSettings.startBot') }}</GhostBtn>
+              </div>
+            </div>
+          </SettingsPanel>
+        </div>
       </div>
     </div>
     <el-dialog :model-value="!!confirmation" class="notification-confirm-dialog" :title="confirmTitle" width="520px" append-to-body :close-on-click-modal="false" :close-on-press-escape="!contextLocked" :show-close="!contextLocked" :before-close="closeConfirmation">

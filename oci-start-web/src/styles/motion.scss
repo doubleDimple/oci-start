@@ -32,7 +32,21 @@
 .el-dialog__title { font-weight: 600; letter-spacing: -.022em; }
 .el-dialog__body { min-height: 0; overflow: auto; overscroll-behavior: contain; }
 .el-dialog__footer { flex-shrink: 0; }
-.el-message-box { max-width: calc(100vw - 32px); }
+
+// Element Plus uses width: 100% and caps it with --el-messagebox-width.
+// Keep that cap independent of the viewport gutter and custom prompt widths.
+html:root .el-message-box {
+  --el-messagebox-padding-primary: 20px;
+  width: var(--el-messagebox-width, 420px);
+  max-width: calc(100vw - 32px);
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+html:root .el-message-box__headerbtn { top: 10px; right: 8px; }
+html:root .el-message-box__container { align-items: flex-start; }
+html:root .el-message-box__message p { line-height: 1.65; }
 
 .el-overlay.dialog-fade-enter-active,
 .el-overlay.fade-in-linear-enter-active {

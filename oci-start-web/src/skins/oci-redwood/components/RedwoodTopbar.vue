@@ -264,6 +264,7 @@ function handleUserCommand(value: unknown) {
   else if (value === 'themeSystem') handleChangeTheme('system')
   else if (value === 'toggleLocale') void handleChangeLocale(locale.value === 'zh' ? 'en' : 'zh')
   else if (value === 'securityOnboarding') onboarding.openSecurityOnboardingModal()
+  else if (value === 'dataMigration') void router.push('/migration/migPage')
   else if (value === 'auditLogs') void router.push('/system/auditLogs')
   else if (value === 'about') versionRef.value?.open()
   else if (value === 'logout') void handleSignOut()
@@ -706,6 +707,9 @@ onBeforeUnmount(() => {
             </el-dropdown-item>
             <el-dropdown-item command="announcements">
               <i class="i-mdi-bullhorn-outline" aria-hidden="true" />{{ t('redwood.nav.tenantAnnouncements') }}
+            </el-dropdown-item>
+            <el-dropdown-item command="dataMigration">
+              <i class="i-mdi-database-sync-outline" aria-hidden="true" />{{ t('header.dataMigration') }}
             </el-dropdown-item>
             <el-dropdown-item command="auditLogs">
               <i class="i-mdi-shield-check-outline" aria-hidden="true" />{{ t('header.auditLogs') }}

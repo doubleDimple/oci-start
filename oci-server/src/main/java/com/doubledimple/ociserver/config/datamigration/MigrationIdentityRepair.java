@@ -22,7 +22,7 @@ final class MigrationIdentityRepair {
                        Map<String, MigrationSchema.TableInfo> schema) {
         Map<String, Set<String>> identities = new LinkedHashMap<>();
         for (MigrationSqlParser.Row row : rows) {
-            if (row.preserved) continue;
+            if (row.preserved || row.skipped) continue;
             MigrationSchema.TableInfo table = schema.get(row.table);
             for (String name : row.values.keySet()) {
                 MigrationSchema.ColumnInfo column = table.columns.get(name);
