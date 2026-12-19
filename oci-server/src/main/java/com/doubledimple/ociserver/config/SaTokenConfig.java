@@ -105,6 +105,8 @@ public class SaTokenConfig implements WebMvcConfigurer {
                         "/api/send-verification-code",
                         "/api/network-quality/agent/poll",
                         "/api/network-quality/agent/report",
+                        // 资源探针使用安装时签发的 Bearer 凭据，安装和卸载仍需登录。
+                        "/api/monitor/report",
                         "/js/**",
                         "/images/**",
                         "/script/**",

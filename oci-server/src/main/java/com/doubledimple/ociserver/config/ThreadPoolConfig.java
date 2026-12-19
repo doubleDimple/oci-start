@@ -124,6 +124,17 @@ public class ThreadPoolConfig {
         );
     }
 
+    /** Ping 会等待系统进程，不能与通用任务或负责等待结果的 jobExecutor 共用线程。 */
+    @Bean(name = "pingExecutor", destroyMethod = "shutdownNow")
+    public ThreadPoolExecutor pingExecutor() {
+        ThreadPoolExecutor executor = new MdcThreadPoolExecutor(
+                8, 8, 60, TimeUnit.SECONDS, new LinkedBlockingQueue<>(128),
+                new ThreadFactoryBuilder().setNameFormat("ping-%d").setDaemon(true).build(),
+                new ThreadPoolExecutor.AbortPolicy());
+        executor.allowCoreThreadTimeOut(true);
+        return executor;
+    }
+
     /**
      * 专用于抢机任务的线程池
      */

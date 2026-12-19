@@ -1229,8 +1229,9 @@ public class OracleInstanceServiceImpl implements OracleInstanceService {
 
     @Override
     public ApiResponse batchPing(int i) {
-        pingConnTimeTask.batchPing();
-        return ApiResponse.success("批量ping成功");
+        return pingConnTimeTask.batchPing()
+                ? ApiResponse.success("批量ping成功")
+                : ApiResponse.error("部分实例未完成 Ping 检测，请稍后重试");
     }
 
     private Vnic getVnicById(String vnicId,ComputeClient computeClient,SimpleAuthenticationDetailsProvider provider,VirtualNetworkClient vnClient) {

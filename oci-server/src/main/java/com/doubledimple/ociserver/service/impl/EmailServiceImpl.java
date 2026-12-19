@@ -259,21 +259,19 @@ public class EmailServiceImpl implements EmailService {
     @Override
     @Transactional
     public ApiResponse enableEmailForTenant(Tenant tenant, String emailDomainName,long tenantId) {
-        //检查是否配置了cf
         CloudflareConfig cloudflareConfig = systemConfigService.getCloudflareConfig();
-        if (cloudflareConfig == null){
-            log.error("请先配置Cloudflare");
-            return ApiResponse.error("请先配置Cloudflare");
-        }
-        if (!cloudflareConfig.isEnabled()){
-            log.error("Cloudflare已被禁用,请先使用");
-            return ApiResponse.error("Cloudflare已被禁用,请先使用");
+        if (cloudflareConfig == null || !cloudflareConfig.isEnabled()
+                || !StringUtils.hasText(cloudflareConfig.getApiToken()) || !StringUtils.hasText(cloudflareConfig.getEmail())) {
+            return ApiResponse.error("请先在「密钥配置」中填写 Cloudflare 账户邮箱和 Global API Key，并启用 Cloudflare");
         }
 
-        Optional<TenantEmailConfig> byDomainName = tenantEmailConfigRepository.findByDomainName(emailDomainName);
-        if (byDomainName.isPresent()){
-            //删除
-            tenantEmailConfigRepository.delete(byDomainName.get());
+        // 租户重新导入后，原绑定已失效且 OCI 中仍有该域名时，复用原有配置。
+        TenantEmailConfig existing = getTenantEmailConfigByName(emailDomainName);
+        if (tenant.getEmailEnable() == 1 && existing != null
+                && !tenantRepository.findById(existing.getTenantId()).isPresent()
+                && OciEmailUtils.findEmailDomainByName(tenant, emailDomainName) != null) {
+            update(tenant, existing);
+            return ApiResponse.success();
         }
 
         //第一步:创建域名邮件
@@ -301,7 +299,18 @@ public class EmailServiceImpl implements EmailService {
         OciEmailUtils.DkimResult dkimResult = (OciEmailUtils.DkimResult) dkim.getData();
         log.info("添加DKIM记录成功: {}", JSON.toJSONString(dkimResult));
 
-        //第四步:创建SMTP凭据
+        // 先确认 DNS 写入成功，避免失败重试时重复生成 SMTP 凭据。
+        TenantEmailConfig config = new TenantEmailConfig();
+        config.setCnameRecordValue(dkimResult.getCnameRecordValue());
+        ApiResponse dns = cloudflareService.addOracleEmailDnsRecords(emailDomainName, config);
+        if (dns == null || !dns.isSuccess()) {
+            return dns == null ? ApiResponse.error("未收到 Cloudflare DNS 记录处理结果") : dns;
+        }
+        Map<String, Object> data = (Map<String, Object>) dns.getData();
+        List<String> addedRecords = (List<String>) data.get("addedRecords");
+        config.setDbsRecordIdsStr(String.join(",", addedRecords));
+
+        // 第五步：创建 SMTP 凭据
         ApiResponse smtpCredentialsRes = ociEmailUtils.generateSmtpCredentialsForCurrentUser(tenant, "Email credentials for tenant " + tenantId);
         if (!smtpCredentialsRes.isSuccess()) {
             return smtpCredentialsRes;
@@ -309,12 +318,9 @@ public class EmailServiceImpl implements EmailService {
         OciEmailUtils.SmtpCredentialsResult smtpResult = (OciEmailUtils.SmtpCredentialsResult) smtpCredentialsRes.getData();
         log.info("创建SMTP凭据成功，租户ID:{},凭据ID:{}", tenantId, smtpResult.getCredentialId());
 
-        // 第五步. 获取邮件配置
         String smtpHost = "smtp.email." + RegionEnum.getRegionCode(tenant.getRegion()) + ".oci.oraclecloud.com";
 
-
-        // 第六步: 保存SMTP配置到数据库
-        TenantEmailConfig config = new TenantEmailConfig();
+        // 所有步骤成功后才替换本地配置，重新配置失败时保留已有服务。
         config.setTenantId(tenantId);
         config.setCredentialId(smtpResult.getCredentialId());
         config.setDomainId(emailDomainResult.getDomainId());
@@ -322,19 +328,14 @@ public class EmailServiceImpl implements EmailService {
         config.setSenderId(senderCreationResult.getSenderId());
         config.setSmtpUsername(smtpResult.getSmtpUsername());
         config.setDkimId(dkimResult.getDkimId());
-        config.setCnameRecordValue(dkimResult.getCnameRecordValue());
         config.setSmtpPassword(smtpResult.getSmtpPassword());
         config.setSmtpHost(extractHostFromEndpoint(smtpHost));
         config.setSmtpPort("587");
         config.setSenderEmail(defaultSenderEmail);
-        config.setCredentialId(smtpResult.getCredentialId());
         config.setActive(true);
         config.setCreatedTime(LocalDateTime.now());
-        ApiResponse apiResponse = cloudflareService.addOracleEmailDnsRecords(emailDomainName, config);
-        if (apiResponse.isSuccess()){
-            Map<String, Object> data = (Map<String, Object>) apiResponse.getData();
-            List<String> addedRecords = (List<String>) data.get("addedRecords");
-            config.setDbsRecordIdsStr(String.join(",", addedRecords));
+        if (existing != null) {
+            tenantEmailConfigRepository.delete(existing);
         }
         tenantEmailConfigRepository.save(config);
         return ApiResponse.success();

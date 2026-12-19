@@ -63,13 +63,14 @@ public interface OracleInstanceDetailRepository extends JpaRepository<InstanceDe
     @Query("UPDATE InstanceDetails i SET i.enablePing = :enablePing WHERE i.cloudType = :cloudType")
     int updateEnablePingByCloudType(@Param("cloudType") int cloudType, @Param("enablePing") int enablePing);
 
-    /**
-     * 只更新心跳时间
-     */
+    @Query("select i.instanceId from InstanceDetails i where i.id = ?1")
+    String findMonitorInstanceId(Long localId);
+
+    /** 心跳只属于凭据绑定的本地实例记录。 */
     @Modifying
     @Transactional
-    @Query("update InstanceDetails i set i.lastHeartbeat = ?2 where i.instanceId = ?1")
-    void updateHeartbeat(String instanceId, Date time);
+    @Query("update InstanceDetails i set i.lastHeartbeat = ?2 where i.id = ?1 and i.monitorInstalled = true")
+    void updateHeartbeat(Long localId, Date time);
 
     /**
      * 查找离线机器

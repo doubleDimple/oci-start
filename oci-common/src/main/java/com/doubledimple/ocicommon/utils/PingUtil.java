@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -46,18 +47,22 @@ public class PingUtil {
         String os = System.getProperty("os.name").toLowerCase();
         List<String> command = buildPingCommand(os, count, safeTimeoutMs, target);
 
+        Process process = null;
         try {
-            Process process = new ProcessBuilder(command).start();
-
-            BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()));
+            process = new ProcessBuilder(command).start();
+            // 仅发送五个包。先限时等进程结束，避免 readLine 在取消检测后仍阻塞工作线程。
+            if (!process.waitFor(count * (safeTimeoutMs + 1000L), TimeUnit.MILLISECONDS)) {
+                return new PingResult(ip, false, "Ping process timed out", null);
+            }
             StringBuilder output = new StringBuilder();
-            String line;
-
-            while ((line = reader.readLine()) != null) {
-                output.append(line).append("\n");
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    output.append(line).append("\n");
+                }
             }
 
-            int exitCode = process.waitFor();
+            int exitCode = process.exitValue();
             String outputStr = output.toString();
 
             // 解析ping结果
@@ -77,8 +82,15 @@ public class PingUtil {
 
             return new PingResult(ip, reachable, outputStr, stats);
 
-        } catch (IOException | InterruptedException e) {
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return new PingResult(ip, false, "Ping interrupted", null);
+        } catch (IOException e) {
             return new PingResult(ip, false, "Error: " + e.getMessage(), null);
+        } finally {
+            if (process != null && process.isAlive()) {
+                process.destroyForcibly();
+            }
         }
     }
 

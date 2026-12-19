@@ -10,7 +10,6 @@ import com.doubledimple.dao.entity.InstanceDetails;
 import com.doubledimple.dao.entity.OtherBootInstance;
 import com.doubledimple.dao.entity.RegisterDetail;
 import com.doubledimple.dao.entity.Tenant;
-import com.doubledimple.dao.entity.TenantEmailConfig;
 import com.doubledimple.dao.entity.VpnProxyRecord;
 import com.doubledimple.dao.entity.VpnProxyTenantBind;
 import com.doubledimple.dao.repository.BootInstanceRepository;
@@ -65,7 +64,6 @@ import com.doubledimple.ociserver.service.BootInstanceService;
 import com.doubledimple.ociserver.service.RegisterDetailService;
 import com.doubledimple.ociserver.service.TenantService;
 import com.doubledimple.ociserver.config.task.CreateInstanceTaskV2;
-import com.doubledimple.ociserver.utils.oracle.OciEmailUtils;
 import com.doubledimple.ociserver.utils.oracle.OciGateWayUtils;
 import com.doubledimple.ociserver.utils.oracle.OciUtils;
 import com.doubledimple.ociserver.utils.oracle.SignOnPolicyUtils;
@@ -79,7 +77,6 @@ import com.oracle.bmc.core.requests.ListBootVolumesRequest;
 import com.oracle.bmc.core.requests.UpdateBootVolumeRequest;
 import com.oracle.bmc.core.responses.ListBootVolumesResponse;
 import com.oracle.bmc.core.responses.UpdateBootVolumeResponse;
-import com.oracle.bmc.email.model.EmailDomain;
 import com.oracle.bmc.identity.Identity;
 import com.oracle.bmc.identity.IdentityClient;
 import com.oracle.bmc.identity.model.RegionSubscription;
@@ -217,9 +214,6 @@ public class TenantServiceImpl implements TenantService {
 
     @Resource
     AuditLogUtils auditLogUtils;
-
-    @Resource
-    OciEmailUtils ociEmailUtils;
 
     @Resource
     ChatAiService chatAiService;
@@ -986,33 +980,12 @@ public class TenantServiceImpl implements TenantService {
                 return ApiResponse.error("租户不存在");
             }
 
-            // 检查是否已经启用过邮件服务
-            if (tenant.getEmailEnable() == 1) {
-                EmailDomain emailDomainByName = ociEmailUtils.findEmailDomainByName(tenant, emailDomainName);
-                if (emailDomainByName != null){
-                    log.warn("当前租户已经启用过邮件服务,且输入的邮箱域名和当前租户的邮箱域名一致");
-                    TenantEmailConfig tenantEmailConfig = emailService.getTenantEmailConfigByName(emailDomainName);
-                    if (tenantEmailConfig != null){
-                        //查询租户id是否存在
-                        Optional<Tenant> byId = tenantRepository.findById(tenantEmailConfig.getTenantId());
-                        if (!byId.isPresent()){
-                            //需要重新绑定
-                            emailService.update(tenant,tenantEmailConfig);
-                            log.info("租户[{}]邮件服务重新绑定成功", tenantId);
-                            return ApiResponse.success();
-                        }
-                    }
-                }
-
-            }
-
             ApiResponse apiResponse = emailService.enableEmailForTenant(tenant, emailDomainName, tenantId);
-            if (null == apiResponse || !apiResponse.isSuccess()){
-                tenant.setEmailEnable(0);
-            }else{
-                // 更新租户邮件启用状态
-                tenant.setEmailEnable(1);
+            if (apiResponse == null || !apiResponse.isSuccess()) {
+                log.warn("租户[{}]邮件服务启用失败", tenantId);
+                return apiResponse == null ? ApiResponse.error("启用邮件服务失败，未收到操作结果") : apiResponse;
             }
+            tenant.setEmailEnable(1);
             tenantRepository.save(tenant);
             log.info("租户[{}]邮件服务启用成功", tenantId);
             return ApiResponse.success();

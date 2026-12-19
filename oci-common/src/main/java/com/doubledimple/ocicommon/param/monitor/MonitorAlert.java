@@ -7,7 +7,7 @@ import lombok.Data;
 @AllArgsConstructor
 public class MonitorAlert {
 
-    private String instanceId;
+    private Long localInstanceId;
     private String type;    //CPU_HIGH
     private String message; //CPU 负载过高: 95%
 }

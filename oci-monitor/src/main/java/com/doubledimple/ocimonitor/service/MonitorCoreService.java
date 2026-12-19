@@ -2,15 +2,16 @@ package com.doubledimple.ocimonitor.service;
 
 import com.doubledimple.dao.entity.InstanceDetails;
 import com.doubledimple.dao.repository.OracleInstanceDetailRepository;
-import com.doubledimple.ocicommon.param.ApiResponse;
+import com.doubledimple.ocicommon.param.monitor.MonitorAlert;
 import com.doubledimple.ocicommon.param.monitor.MonitorReportDTO;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.env.Environment;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StreamUtils;
-import com.doubledimple.ocicommon.param.monitor.MonitorAlert;
 
 import javax.annotation.Resource;
 import java.io.InputStream;
@@ -23,6 +24,7 @@ import java.util.Map;
 import java.util.LinkedHashMap;
 import java.util.Base64;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 
 import static com.doubledimple.ocicommon.utils.IpUtils.getPublicIp2;
 
@@ -43,9 +45,10 @@ public class MonitorCoreService {
     @Resource
     private Environment environment;
 
-    private final Map<String, Date> HEARTBEAT_BUFFER = new ConcurrentHashMap<>();
+    private final Map<Long, Date> HEARTBEAT_BUFFER = new ConcurrentHashMap<>();
 
-    private final Map<String, Long> ALERT_COOLDOWN = new ConcurrentHashMap<>();
+    private final Cache<Long, Boolean> alertCooldown = Caffeine.newBuilder()
+            .expireAfterWrite(5, TimeUnit.MINUTES).build();
 
     public String generateInstallScript(String token, int interval) {
         return generateResourceScript(token, interval, getPublicServerUrl(), "");
@@ -152,32 +155,9 @@ public class MonitorCoreService {
         return "'" + value.replace("'", "'\"'\"'") + "'";
     }
 
-    /**
-     * 处理上报的监控数据
-     * @param reportDto 脚本发上来的 JSON 数据
-     */
-    public ApiResponse processReportData(MonitorReportDTO reportDto) {
-        MonitorAlert monitorAlert = null;
-        try {
-            String instanceId = reportDto.getToken();
-            HEARTBEAT_BUFFER.put(instanceId, new Date());
-            log.debug("收到上报: Host={}, CPU={}%, MemUsed={}MB",
-                    reportDto.getHost().getName(),
-                    reportDto.getCpu().getUsage(),
-                    reportDto.getMemory().getUsed());
-            monitorAlert = checkResourceThresholds(reportDto);
-        } catch (NumberFormatException e) {
-            log.error("上报 Token 格式错误，非数字 ID: {}", reportDto.getToken());
-        } catch (Exception e) {
-            log.error("处理监控数据异常", e);
-        }
-        return ApiResponse.success(monitorAlert);
-    }
-
-    /**
-     * 检查资源是否超过阈值
-     */
-    private MonitorAlert checkResourceThresholds(MonitorReportDTO dto) {
+    /** 已通过探针鉴权和指标校验。心跳立即记录，只有超阈值通知需要异步发送。 */
+    public MonitorAlert processReportData(Long localId, MonitorReportDTO dto) {
+        HEARTBEAT_BUFFER.put(localId, new Date());
         List<String> warningDetails = new ArrayList<>();
         if (dto.getCpu().getUsage() > 80.0) {
             warningDetails.add(String.format("CPU(%.0f%%)", dto.getCpu().getUsage()));
@@ -186,25 +166,10 @@ public class MonitorCoreService {
         if (memUsage > 90.0) {
             warningDetails.add(String.format("内存(%.0f%%)", memUsage));
         }
-        if (warningDetails.isEmpty()) {
+        if (warningDetails.isEmpty() || alertCooldown.asMap().putIfAbsent(localId, true) != null) {
             return null;
         }
-        String finalMsg = String.join(" | ", warningDetails);
-        return new MonitorAlert(dto.getToken(), "RESOURCE_OVERLOAD", finalMsg);
-    }
-
-    /**
-     * 触发告警 (带冷却机制)
-     */
-    private void triggerAlert(String instanceId, String alertType, String message) {
-        String key = instanceId + ":" + alertType;
-        long now = System.currentTimeMillis();
-        long lastAlert = ALERT_COOLDOWN.getOrDefault(key, 0L);
-        // 冷却时间 5 分钟 (300000 毫秒)
-        if (now - lastAlert > 300000) {
-            log.warn("【发送告警】实例ID: {}, 内容: {}", instanceId, message);
-            ALERT_COOLDOWN.put(key, now);
-        }
+        return new MonitorAlert(localId, "RESOURCE_OVERLOAD", String.join(" | ", warningDetails));
     }
 
     // 2. 定时任务调用：把内存里的时间刷进数据库 (每 15 秒)
@@ -213,11 +178,12 @@ public class MonitorCoreService {
         HEARTBEAT_BUFFER.forEach((id, time) -> {
             try {
                 oracleInstanceDetailRepository.updateHeartbeat(id, time);
+                // 写库期间可能已有新上报，失败或被替换的心跳留到下一轮。
+                HEARTBEAT_BUFFER.remove(id, time);
             } catch (Exception e) {
                 log.error("更新心跳失败: {}", id);
             }
         });
-        HEARTBEAT_BUFFER.clear();
     }
 
     // 3. 定时任务调用：检查离线 (每 1 分钟)
@@ -226,7 +192,10 @@ public class MonitorCoreService {
         List<InstanceDetails> offlineList = oracleInstanceDetailRepository.findOfflineInstances(threshold);
 
         for (InstanceDetails vm : offlineList) {
-            log.warn("机器离线: {}", vm.getDisplayName());
+            Date pending = HEARTBEAT_BUFFER.get(vm.getId());
+            if (pending == null || pending.before(threshold)) {
+                log.warn("机器离线: {}", vm.getDisplayName());
+            }
         }
     }
 }

@@ -11,6 +11,7 @@ import javax.persistence.Table;
 import java.util.Date;
 import java.util.List;
 import org.hibernate.annotations.CreationTimestamp;
+import org.hibernate.annotations.DynamicUpdate;
 
 /**
  * @author doubleDimple
@@ -19,6 +20,7 @@ import org.hibernate.annotations.CreationTimestamp;
 @Data
 @Entity
 @Table(name = "instance_detail")
+@DynamicUpdate // Ping 检测期间探针可能已单独更新心跳，避免用旧快照覆盖未修改的字段。
 public class InstanceDetails {
 
     @Id

@@ -1738,21 +1738,8 @@ public class CloudflareService {
 
             // 1. 检查并添加SPF记录
             if (!spfRecordExists(existingRecords, emailDomainName)) {
-                ApiResponse apiResponse = null;
-                try {
-                    apiResponse = createDnsRecord(zoneId, "TXT", emailDomainName,
-                           "v=spf1 include:emaildelivery.oracle.com ~all",
-                           600,
-                           false
-                   );
-                    DnsRecordDetail dnsRecordDetail = (DnsRecordDetail) apiResponse.getData();
-                    if (dnsRecordDetail.getFlag() == 1) {
-                        addedRecords.add(dnsRecordDetail.getDnsId());
-                        log.info("SPF记录添加成功: {}", emailDomainName);
-                    }
-                } catch (Exception e) {
-                    log.warn("添加SPF记录失败: {}", emailDomainName);
-                }
+                addedRecords.add(createEmailDnsRecord(zoneId, "TXT", emailDomainName,
+                        "v=spf1 include:emaildelivery.oracle.com ~all"));
             } else {
                 skippedRecords.add("SPF记录已存在");
                 log.info("SPF记录已存在，跳过添加: {}", emailDomainName);
@@ -1765,18 +1752,7 @@ public class CloudflareService {
                 String dkimTarget = extractDkimTarget(cnameRecordValue);
 
                 if (!dkimRecordExists(existingRecords, dkimName)) {
-                    ApiResponse cname = null;
-                    try {
-                        cname = createDnsRecord(zoneId, "CNAME", dkimName, dkimTarget, 600, false
-                        );
-                        DnsRecordDetail dnsRecordDetail = (DnsRecordDetail) cname.getData();
-                        if (dnsRecordDetail.getFlag() == 1) {
-                            addedRecords.add(dnsRecordDetail.getDnsId());
-                            log.info("DKIM记录添加成功: {} -> {}", dkimName, dkimTarget);
-                        }
-                    } catch (Exception e) {
-                        log.warn("添加DKIM CNAME记录失败: {}", dkimName);
-                    }
+                    addedRecords.add(createEmailDnsRecord(zoneId, "CNAME", dkimName, dkimTarget));
                 } else {
                     skippedRecords.add("DKIM记录已存在");
                     log.info("DKIM记录已存在，跳过添加: {}", dkimName);
@@ -1789,14 +1765,24 @@ public class CloudflareService {
             result.put("addedCount", addedRecords.size());
             result.put("skippedCount", skippedRecords.size());
 
-            String message = String.format("DNS记录处理完成。新增: %d条, 跳过: %d条",
-                    addedRecords.size(), skippedRecords.size());
             return ApiResponse.success(result);
 
         } catch (Exception e) {
             log.error("添加邮件DNS记录失败", e);
             return ApiResponse.error("添加DNS记录失败: " + e.getMessage());
         }
+    }
+
+    private String createEmailDnsRecord(String zoneId, String type, String name, String value) {
+        ApiResponse response = createDnsRecord(zoneId, type, name, value, 600, false);
+        if (response == null || !response.isSuccess() || !(response.getData() instanceof DnsRecordDetail)) {
+            throw new IllegalStateException("Cloudflare 未确认创建 " + type + " 记录");
+        }
+        DnsRecordDetail record = (DnsRecordDetail) response.getData();
+        if (!Integer.valueOf(1).equals(record.getFlag()) || StringUtils.isBlank(record.getDnsId())) {
+            throw new IllegalStateException("Cloudflare 未返回有效的 " + type + " 记录 ID");
+        }
+        return record.getDnsId();
     }
 
     /**

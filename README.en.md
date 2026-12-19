@@ -121,6 +121,14 @@ server:
   port: 18423
 ```
 
+### Resource agent reports
+
+Agents with valid credentials resume reporting after the upgraded panel restarts. Reinstall the agent from the panel if it lacks credentials or you want the updated script's error logs. Run `journalctl -u vps-agent -n 30` on the instance to see recent errors. A reverse proxy must forward the `Authorization` header for `POST /api/monitor/report`. If the panel uses an IP allowlist, include the agent's egress IP.
+
+### Instance Ping checks
+
+Every five minutes, the panel host or container pings the public IP of each instance with automatic checks enabled. If a running instance appears offline, check that the panel can run `ping` and that the VCN security lists, network security groups, and instance firewall allow ICMP Echo requests from the panel's egress IP. Ping status only reflects reachability along this path.
+
 ### Nginx Reverse Proxy
 
 #### Trusted proxies

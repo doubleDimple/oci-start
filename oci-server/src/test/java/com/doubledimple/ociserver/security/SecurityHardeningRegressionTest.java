@@ -5,6 +5,7 @@ import com.doubledimple.ocicommon.param.PingResult;
 import com.doubledimple.ocicommon.utils.PingUtil;
 import com.doubledimple.dao.repository.LoginUserRepository;
 import com.doubledimple.dao.repository.TelegramUserRepository;
+import com.doubledimple.ocimonitor.service.quality.NetworkQualityService;
 import com.doubledimple.ociserver.config.MetricsConfig;
 import com.doubledimple.ociserver.config.init.Init;
 import com.doubledimple.ociserver.config.socket.WebsockifyConfig;
@@ -26,6 +27,7 @@ import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.filter.CorsFilter;
 
@@ -40,6 +42,8 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 class SecurityHardeningRegressionTest {
 
@@ -146,16 +150,22 @@ class SecurityHardeningRegressionTest {
     }
 
     @Test
-    void unauthenticatedMonitorAndLegacyMetricsReportEndpointsAreRemoved() {
+    void monitorRequiresAgentCredentialsAndLegacyEndpointsStayRemoved() throws Exception {
         boolean hasReportMetrics = Arrays.stream(ApiController.class.getDeclaredMethods())
                 .map(Method::getName)
                 .anyMatch("reportMetrics"::equals);
         assertFalse(hasReportMetrics, "Legacy /api/metrics/reportMetrics endpoint must be removed");
 
-        boolean hasMonitorReport = Arrays.stream(MonitorApiController.class.getDeclaredMethods())
+        boolean hasDownload = Arrays.stream(MonitorApiController.class.getDeclaredMethods())
                 .map(Method::getName)
-                .anyMatch(name -> "receiveReport".equals(name) || "downloadScript".equals(name));
-        assertFalse(hasMonitorReport, "Unauthenticated /api/monitor/report and /download endpoints must be removed");
+                .anyMatch("downloadScript"::equals);
+        assertFalse(hasDownload, "Anonymous monitor script download must stay disabled");
+
+        MonitorApiController controller = new MonitorApiController();
+        ReflectionTestUtils.setField(controller, "networkQualityService", new NetworkQualityService());
+        MockMvcBuilders.standaloneSetup(controller).build()
+                .perform(post("/api/monitor/report").contentType("application/json").content("{\"token\":\"vm-1\"}"))
+                .andExpect(status().isUnauthorized());
     }
 
     @Test

@@ -8,6 +8,19 @@ AUTH_TOKEN={{AUTH_TOKEN}}
 INTERVAL={{INTERVAL}}
 DEBUG=false
 # ===========================================
+export LC_NUMERIC=C
+
+send_report() {
+    local status
+    # 请求头走标准输入，避免凭据出现在进程参数或日志里。不要跟随登录重定向。
+    if ! status=$(curl -q -sS --connect-timeout 5 -m 5 -o /dev/null -w '%{http_code}' \
+            -H "Content-Type: application/json" -H @- --data "$JSON_DATA" "$SERVER_URL" \
+            <<< "Authorization: Bearer $AUTH_TOKEN"); then
+        echo "资源探针上报失败，请检查面板地址和网络连接。" >&2
+    elif [[ "$status" != 2[0-9][0-9] ]]; then
+        echo "资源探针上报失败 (HTTP $status)。" >&2
+    fi
+}
 
 # 获取主网卡名称 (自动识别流量最大的网卡或默认路由网卡)
 MAIN_INTERFACE=$(ip route | grep default | awk '{print $5}' | head -n1)
@@ -141,12 +154,7 @@ EOF
         if [ "$DEBUG" = true ]; then
             echo "$JSON_DATA"
         else
-            # -k 允许不安全HTTPS, -s 静默模式, --connect-timeout 设置超时
-            if [ -n "$AUTH_TOKEN" ]; then
-                curl -k -H "Content-Type: application/json" -H "Authorization: Bearer $AUTH_TOKEN" -X POST -d "$JSON_DATA" --connect-timeout 5 -m 5 -s "$SERVER_URL" > /dev/null
-            else
-                curl -k -H "Content-Type: application/json" -X POST -d "$JSON_DATA" --connect-timeout 5 -m 5 -s "$SERVER_URL" > /dev/null
-            fi
+            send_report
         fi
 
         sleep $INTERVAL
