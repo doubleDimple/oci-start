@@ -285,11 +285,18 @@ function openQuickStart(row: InstanceRow, defaultPolling = false) {
   operation.value = 'start'
 }
 
+function firstResource(row: InstanceRow) {
+  if (['TERMINATED', 'TERMINATING'].includes(stateCode(row))) return
+  if (allowsInstanceAction(row.permissionContext, 'config')) return 'config'
+  if (allowsInstanceAction(row.permissionContext, 'volume')) return 'volume'
+}
+
 function openQuickConfig(row: InstanceRow) {
-  if (!allowsInstanceAction(row.permissionContext, 'config')) return
+  const action = firstResource(row)
+  if (!action) return
   selectedRow.value = row
   operationDefaultPolling.value = false
-  operation.value = 'config'
+  operation.value = action
 }
 
 function openCreateBoot() {
@@ -606,13 +613,13 @@ onBeforeUnmount(() => {
                   {{ t('instances.start') }}
                 </button>
                 <button
-                  v-if="allowsInstanceAction(row.permissionContext, 'config') && stateCode(row) !== 'TERMINATED' && stateCode(row) !== 'TERMINATING'"
+                  v-if="firstResource(row)"
                   type="button"
                   class="rw-btn rw-btn-sm"
-                  title="调整 CPU/内存或后台轮询扩容"
+                  :title="t('instanceOperations.titles.resources')"
                   @click="openQuickConfig(row)"
                 >
-                  调配
+                  {{ t('instances.configure') }}
                 </button>
                 <button
                   v-if="allowsInstanceAction(row.permissionContext, 'ssh')"
@@ -663,6 +670,7 @@ onBeforeUnmount(() => {
       :key="`${selectedRow.id}-${operation}-${operationDefaultPolling}`"
       :row="selectedRow"
       :action="operation"
+      resource-tabs
       :default-polling="operationDefaultPolling"
       @close="closeDialogs"
       @changed="loadRows"

@@ -383,7 +383,7 @@ public class OciController  extends BaseController{
     public ResponseEntity<ApiResponse> updateBootVolume(@RequestBody UpdateVolumeDefRequest request) {
         try {
             // 参数验证
-            if (request.getBootVolumeSize() < 47l) {
+            if (request.getBootVolumeSize() == null || request.getBootVolumeSize() < 47L) {
                 return ResponseEntity.badRequest()
                         .body(ApiResponse.builder().success(false).message("引导卷大小不能小于47GB").build()
                 );

@@ -9,6 +9,7 @@ import com.doubledimple.ocicommon.enums.RegionEnum;
 import com.doubledimple.ociserver.config.TenantProxyBinder;
 import com.doubledimple.ociserver.pojo.domain.dto.User;
 import com.doubledimple.ociserver.pojo.response.BootVolumeRes;
+import com.doubledimple.ociserver.service.oracle.OciStartComputeHelper;
 import com.doubledimple.ociserver.utils.oracle.vnic.VnicCreationResult;
 import com.doubledimple.ociserver.utils.oracle.vnic.VnicManagementUtils;
 import com.oracle.bmc.Realm;
@@ -324,7 +325,7 @@ public class OciUtils {
                     //引导卷信息
                     BootVolume bootVolume = null;
                     try {
-                        bootVolume = getBootVolume(blockstorageClient, computeClient, instance, compartmentId);
+                        bootVolume = getBootVolume(blockstorageClient, computeClient, instance);
                     } catch (Exception e) {
                         log.warn("instance get boot volume fail,reason:{}",e.getMessage());
                     }
@@ -440,26 +441,9 @@ public class OciUtils {
         return vnic;
     }
 
-    public static BootVolume getBootVolume(BlockstorageClient blockstorageClient, ComputeClient computeClient, Instance instance, String compartmentId) {
-        // 3. 获取引导卷信息
-        ListBootVolumeAttachmentsRequest bootVolumeRequest = ListBootVolumeAttachmentsRequest.builder()
-                .availabilityDomain(instance.getAvailabilityDomain())
-                .compartmentId(compartmentId)
-                .instanceId(instance.getId())
-                .build();
-        List<BootVolumeAttachment> bootVolumeAttachments = computeClient
-                .listBootVolumeAttachments(bootVolumeRequest)
-                .getItems();
-
-        // 获取引导卷大小
-        if (!bootVolumeAttachments.isEmpty()) {
-            GetBootVolumeRequest getBootVolumeRequest = GetBootVolumeRequest.builder()
-                    .bootVolumeId(bootVolumeAttachments.get(0).getBootVolumeId())
-                    .build();
-            return blockstorageClient.getBootVolume(getBootVolumeRequest)
-                    .getBootVolume();
-        }
-        return null;
+    public static BootVolume getBootVolume(BlockstorageClient storage, ComputeClient compute, Instance instance) {
+        GetBootVolumeResponse response = OciStartComputeHelper.getAttachedBootVolume(compute, storage, instance);
+        return response == null ? null : response.getBootVolume();
     }
 
     /**
@@ -1892,10 +1876,9 @@ public class OciUtils {
 
     public static BootVolume getBootVolume(Instance instance, Tenant tenant) {
         SimpleAuthenticationDetailsProvider provider = getProvider(tenant);
-        String compartmentId = provider.getTenantId();
         try (BlockstorageClient blockstorageClient = BlockstorageClient.builder().clientConfigurator(ProxyContext.get()).build(provider);
              ComputeClient computeClient = ComputeClient.builder().clientConfigurator(ProxyContext.get()).build(provider);) {
-            return getBootVolume(blockstorageClient, computeClient, instance, compartmentId);
+            return getBootVolume(blockstorageClient, computeClient, instance);
         } catch (Exception e) {
             return null;
         }

@@ -9,11 +9,14 @@ import { bootTaskError, createResizePollingTask, createStartPollingTask } from '
 import { tenantError, tenantPost, tenantPut } from '@/api/tenant'
 import GhostBtn from '@/components/GhostBtn.vue'
 import PrimaryBtn from '@/components/PrimaryBtn.vue'
+import BootVolumeGrowthGuide from './BootVolumeGrowthGuide.vue'
 
 type Action = 'start' | 'stop' | 'terminate' | 'remark' | 'name' | 'config' | 'volume' | 'vpu' | 'delete'
+const resourceActions = ['config', 'volume', 'vpu'] as const
+type ResourceAction = typeof resourceActions[number]
 interface OperationResponse { success?: boolean; status?: string; message?: string; msg?: string }
 
-const props = defineProps<{ action: Action; row: InstanceRow; defaultPolling?: boolean }>()
+const props = defineProps<{ action: Action; row: InstanceRow; defaultPolling?: boolean; resourceTabs?: boolean }>()
 const emit = defineEmits<{ close: []; changed: [] }>()
 const { t, n } = useI18n()
 const router = useRouter()
@@ -40,14 +43,21 @@ let resendTimer: ReturnType<typeof setInterval> | undefined
 let generation = 0
 let disposed = false
 
+const activeAction = ref<Action>(props.action)
+const completed = ref(new Set<Action>())
+const tabs = computed(() => props.resourceTabs && resourceActions.some(action => action === props.action)
+  ? resourceActions.filter(action => allowsInstanceAction(props.row.permissionContext, action))
+  : [])
 const working = computed(() => busy.value || sendingCode.value || pollingSubmitting.value)
-const supportsPolling = computed(() => props.action === 'config' || props.action === 'start')
+const supportsPolling = computed(() => activeAction.value === 'config' || activeAction.value === 'start')
+const canSwitch = computed(() => !working.value && state.value !== 'uncertain')
+const pollingResult = computed(() => supportsPolling.value ? pollingSuccessText.value : '')
 const isCapacityError = computed(() => {
   const txt = `${errorText.value || ''}`.toLowerCase()
   return txt.includes('capacity') || txt.includes('容量') || txt.includes('429') || txt.includes('too many') || txt.includes('internalerror')
 })
 const locked = computed(() => working.value || state.value === 'success' || state.value === 'uncertain')
-const danger = computed(() => ['stop', 'terminate', 'delete'].includes(props.action))
+const danger = computed(() => ['stop', 'terminate', 'delete'].includes(activeAction.value))
 const DRAWER_ACTION_ICONS: Record<string, string> = {
   name: 'i-mdi-pencil-outline',
   remark: 'i-mdi-note-edit-outline',
@@ -55,25 +65,28 @@ const DRAWER_ACTION_ICONS: Record<string, string> = {
   volume: 'i-mdi-harddisk',
   vpu: 'i-mdi-tune-vertical',
 }
-const drawerMode = computed(() => props.action in DRAWER_ACTION_ICONS)
-const drawerIcon = computed(() => DRAWER_ACTION_ICONS[props.action] || 'i-mdi-tune')
+const drawerMode = computed(() => activeAction.value in DRAWER_ACTION_ICONS)
+const drawerIcon = computed(() => DRAWER_ACTION_ICONS[activeAction.value] || 'i-mdi-tune')
 const preserveBootVolume = computed(() => isManagedTenant(props.row.permissionContext)
   && !hasTenantPermission(props.row.permissionContext, 'BOOT_VOLUME_DELETE'))
-const actionHintKey = computed(() => props.action === 'terminate' && preserveBootVolume.value ? 'terminatePreserveVolume' : props.action)
+const actionHintKey = computed(() => activeAction.value === 'terminate' && preserveBootVolume.value ? 'terminatePreserveVolume' : activeAction.value)
 const instanceName = computed(() => props.row.displayName || props.row.instanceId || props.row.id)
 const currentVolume = computed(() => props.row.bootVolumeSizeInGBs)
 const knownVolume = computed(() => typeof currentVolume.value === 'number' && Number.isFinite(currentVolume.value) && currentVolume.value > 0)
+const hasVolumeId = computed(() => Boolean(props.row.bootVolumeId?.trim() && props.row.bootVolumeId !== '-1' && props.row.tenantId))
+const missingResource = computed(() => (activeAction.value === 'volume' && !knownVolume.value)
+  || (activeAction.value === 'vpu' && !hasVolumeId.value))
 const error = computed(() => errorKey.value ? t(`instanceOperations.errors.${errorKey.value}`) : errorText.value)
 const actionLabel = computed(() => {
-  if (props.action === 'config' && pollingMode.value) return '加入后台扩容轮询'
-  if (props.action === 'start' && pollingMode.value) return '加入后台轮询启动'
-  if (props.action === 'terminate') return t(`instanceOperations.actions.${codeSent.value ? 'terminate' : 'sendCode'}`)
-  if (props.action === 'volume') return t('instanceOperations.actions.expand')
-  if (['start', 'stop', 'delete'].includes(props.action)) return t(`instanceOperations.actions.${props.action}`)
+  if (activeAction.value === 'config' && pollingMode.value) return t('instanceOperations.polling.enable')
+  if (activeAction.value === 'start' && pollingMode.value) return '加入后台轮询启动'
+  if (activeAction.value === 'terminate') return t(`instanceOperations.actions.${codeSent.value ? 'terminate' : 'sendCode'}`)
+  if (activeAction.value === 'volume') return t('instanceOperations.actions.expand')
+  if (['start', 'stop', 'delete'].includes(activeAction.value)) return t(`instanceOperations.actions.${activeAction.value}`)
   return t('instanceOperations.actions.save')
 })
 const unchanged = computed(() => {
-  switch (props.action) {
+  switch (activeAction.value) {
     case 'name': return name.value.trim() === props.row.displayName
     case 'remark': return remark.value === (props.row.remark || '')
     case 'config': return cpu.value === props.row.ocpus && memory.value === props.row.memoryInGBs
@@ -83,7 +96,24 @@ const unchanged = computed(() => {
   }
 })
 
+function selectResource(action: ResourceAction) {
+  if (!canSwitch.value || action === activeAction.value || !tabs.value.includes(action)) return
+  activeAction.value = action
+  // Preserve drafts and completed operations, but keep validation errors local to their form.
+  state.value = completed.value.has(action) ? 'success' : 'idle'
+  errorKey.value = ''
+  errorText.value = ''
+}
+
+function markSuccess() {
+  completed.value.add(activeAction.value)
+  state.value = 'success'
+  emit('changed')
+}
+
 function reset() {
+  activeAction.value = props.action
+  completed.value.clear()
   generation++
   clearInterval(resendTimer)
   busy.value = false
@@ -136,29 +166,29 @@ function failValidation(key: string) {
 
 function validate() {
   if (!props.row.id) return failValidation('missingId')
-  if (props.action === 'name' && !name.value.trim()) return failValidation('name')
-  if (props.action === 'terminate' && !/^\d{6}$/.test(code.value.trim())) return failValidation('code')
-  if (props.action === 'config') {
+  if (activeAction.value === 'name' && !name.value.trim()) return failValidation('name')
+  if (activeAction.value === 'terminate' && !/^\d{6}$/.test(code.value.trim())) return failValidation('code')
+  if (activeAction.value === 'config') {
     if (!Number.isInteger(cpu.value) || cpu.value! < 1 || cpu.value! > 64) return failValidation('cpu')
     if (!Number.isInteger(memory.value) || memory.value! < 1 || memory.value! > 512) return failValidation('memory')
   }
   if (supportsPolling.value && pollingMode.value) {
     if (!Number.isInteger(loopTime.value) || loopTime.value < 15) {
-      errorText.value = '轮询间隔最低为 15 秒，避免触发云端限流'
+      errorText.value = t('instanceOperations.polling.intervalError')
       return false
     }
     const gap = dayGap.value.trim()
     if (gap && !/^(\d{1,2})-(\d{1,2})$/.test(gap)) {
-      errorText.value = '执行时段格式不正确（例如 0-23）'
+      errorText.value = t('instanceOperations.polling.hoursError')
       return false
     }
   }
-  if (props.action === 'volume') {
+  if (activeAction.value === 'volume') {
     if (!knownVolume.value) return failValidation('volumeUnknown')
     if (!Number.isSafeInteger(volume.value) || volume.value! < 47 || volume.value! <= currentVolume.value!) return failValidation('volume')
   }
-  if (props.action === 'vpu') {
-    if (!props.row.bootVolumeId || props.row.bootVolumeId === '-1' || !props.row.tenantId) return failValidation('missingVolume')
+  if (activeAction.value === 'vpu') {
+    if (!hasVolumeId.value) return failValidation('missingVolume')
     if (!Number.isInteger(vpu.value) || vpu.value < 0 || vpu.value > 120 || vpu.value % 10 !== 0) return failValidation('vpu')
   }
   if (unchanged.value) return failValidation('unchanged')
@@ -200,8 +230,8 @@ async function sendCode() {
 }
 
 async function submitPollingTask() {
-  if (!supportsPolling.value || working.value) return
-  if (!allowsInstanceAction(props.row.permissionContext, props.action)) return
+  if (!supportsPolling.value || locked.value) return
+  if (!allowsInstanceAction(props.row.permissionContext, activeAction.value)) return
   errorKey.value = ''
   errorText.value = ''
   pollingMode.value = true
@@ -209,7 +239,7 @@ async function submitPollingTask() {
   const current = generation
   pollingSubmitting.value = true
   try {
-    const res = props.action === 'config'
+    const res = activeAction.value === 'config'
       ? await createResizePollingTask({
         instanceDetailId: props.row.id,
         ocpu: cpu.value!,
@@ -224,13 +254,12 @@ async function submitPollingTask() {
       })
     if (disposed || current !== generation) return
     pollingSuccessText.value = res.message
-    state.value = 'success'
-    emit('changed')
+    markSuccess()
   } catch (cause) {
     if (disposed || current !== generation) return
     const err = bootTaskError(cause)
     state.value = 'failed'
-    errorText.value = err.detail || tenantError(cause) || '创建后台轮询任务失败'
+    errorText.value = err.detail || tenantError(cause) || t('instanceOperations.polling.failed')
   } finally {
     if (!disposed && current === generation) pollingSubmitting.value = false
   }
@@ -245,18 +274,18 @@ function goToPollingQueue() {
 }
 
 async function submit() {
-  if (!allowsInstanceAction(props.row.permissionContext, props.action)) return
+  if (!allowsInstanceAction(props.row.permissionContext, activeAction.value)) return
   if (locked.value) return
   if (supportsPolling.value && pollingMode.value) {
     await submitPollingTask()
     return
   }
-  if (props.action === 'terminate' && !codeSent.value) { await sendCode(); return }
+  if (activeAction.value === 'terminate' && !codeSent.value) { await sendCode(); return }
   errorKey.value = ''
   errorText.value = ''
   if (!validate()) return
   const current = generation
-  const action = props.action
+  const action = activeAction.value
   const row = props.row
   // instanceId is the local database ID in these controller contracts, not the OCI OCID.
   const payloads = {
@@ -283,9 +312,8 @@ async function submit() {
       : await tenantPost<OperationResponse>(endpoints[action], payloads[action], { timeout: 120000 })
     if (disposed || current !== generation) return
     if (!accepted(result)) throw result || new Error()
-    state.value = 'success'
     code.value = ''
-    emit('changed')
+    markSuccess()
   } catch (cause) {
     if (disposed || current !== generation) return
     if (explicitlyFailed(cause)) {
@@ -301,7 +329,8 @@ async function submit() {
   }
 }
 
-watch(() => [props.action, props.row.id], reset, { immediate: true })
+// Detail refresh replaces the row after a successful operation. Keep the result and server steps open.
+watch([() => props.action, () => props.row.id], reset, { immediate: true })
 onBeforeUnmount(() => { disposed = true; generation++; clearInterval(resendTimer) })
 </script>
 
@@ -322,32 +351,45 @@ onBeforeUnmount(() => { disposed = true; generation++; clearInterval(resendTimer
   >
     <template #header>
       <div class="operation-drawer-header">
-        <span class="operation-drawer-icon" aria-hidden="true"><i :class="drawerIcon" /></span>
+        <span class="operation-drawer-icon" aria-hidden="true"><i :class="tabs.length > 1 ? 'i-mdi-tune' : drawerIcon" /></span>
         <div class="operation-drawer-heading">
-          <h2 class="operation-drawer-title">{{ t(`instanceOperations.titles.${action}`) }}</h2>
+          <h2 class="operation-drawer-title">{{ t(`instanceOperations.titles.${tabs.length > 1 ? 'resources' : activeAction}`) }}</h2>
           <p class="operation-drawer-subtitle">{{ instanceName }}</p>
         </div>
       </div>
     </template>
 
     <div class="operation-drawer-body" :aria-busy="working">
-      <div class="operation-instance">
+      <template v-if="tabs.length > 1">
+        <span v-if="row.instanceId" class="operation-ocid">{{ row.instanceId }}</span>
+        <div class="resource-tabs" role="group" :aria-label="t('instanceOperations.titles.resources')">
+          <button
+            v-for="tab in tabs" :key="tab" type="button"
+            :aria-pressed="tab === activeAction" :disabled="!canSwitch"
+            @click="selectResource(tab)"
+          >
+            <i :class="completed.has(tab) ? 'i-mdi-check-circle-outline' : DRAWER_ACTION_ICONS[tab]" aria-hidden="true" />
+            {{ t(`instanceOperations.resources.${tab}`) }}
+          </button>
+        </div>
+      </template>
+      <div v-else class="operation-instance">
         <strong>{{ instanceName }}</strong>
         <span v-if="row.instanceId">{{ row.instanceId }}</span>
       </div>
       <div class="operation-card">
-        <el-form label-position="top" :disabled="locked" class="operation-form" @submit.prevent="submit">
+        <el-form label-position="top" :disabled="locked || missingResource" class="operation-form" @submit.prevent="submit">
           <button type="submit" class="drawer-hidden-submit" tabindex="-1" aria-hidden="true" />
-          <template v-if="action === 'name'">
+          <template v-if="activeAction === 'name'">
             <el-form-item :label="t('instanceOperations.fields.name')" for="instance-operation-name">
               <el-input id="instance-operation-name" v-model="name" :placeholder="t('instanceOperations.fields.namePlaceholder')" />
             </el-form-item>
             <p class="operation-note operation-last-note">{{ t('instanceOperations.hints.name') }}</p>
           </template>
-          <el-form-item v-else-if="action === 'remark'" :label="t('instanceOperations.fields.remark')" for="instance-operation-remark" class="operation-last-item">
+          <el-form-item v-else-if="activeAction === 'remark'" :label="t('instanceOperations.fields.remark')" for="instance-operation-remark" class="operation-last-item">
             <el-input id="instance-operation-remark" v-model="remark" type="textarea" :rows="4" :placeholder="t('instanceOperations.fields.remarkPlaceholder')" />
           </el-form-item>
-          <template v-else-if="action === 'config'">
+          <template v-else-if="activeAction === 'config'">
             <div class="operation-fields">
               <el-form-item :label="t('instanceOperations.fields.cpu')" for="instance-operation-cpu">
                 <el-input-number id="instance-operation-cpu" v-model="cpu" :min="1" :max="64" :step="1" :precision="0" controls-position="right" />
@@ -359,30 +401,31 @@ onBeforeUnmount(() => { disposed = true; generation++; clearInterval(resendTimer
             <div class="polling-mode-box">
               <div class="polling-mode-head">
                 <div class="polling-mode-copy">
-                  <strong>后台轮询扩容</strong>
-                  <span>区域容量紧张时自动按周期重试，扩容成功后通过通知提醒</span>
+                  <strong>{{ t('instanceOperations.polling.title') }}</strong>
+                  <span>{{ t('instanceOperations.polling.hint') }}</span>
                 </div>
-                <el-switch v-model="pollingMode" :disabled="locked" />
+                <el-switch v-model="pollingMode" :disabled="locked" :aria-label="t('instanceOperations.polling.title')" />
               </div>
               <div v-if="pollingMode" class="operation-fields polling-fields">
-                <el-form-item label="轮询间隔 (秒)" for="instance-polling-loop">
+                <el-form-item :label="t('instanceOperations.polling.interval')" for="instance-polling-loop">
                   <el-input-number id="instance-polling-loop" v-model="loopTime" :min="15" :max="3600" :step="5" :precision="0" controls-position="right" />
                 </el-form-item>
-                <el-form-item label="执行时段 (小时)" for="instance-polling-gap">
+                <el-form-item :label="t('instanceOperations.polling.hours')" for="instance-polling-gap">
                   <el-input id="instance-polling-gap" v-model="dayGap" placeholder="0-23" maxlength="5" />
                 </el-form-item>
               </div>
             </div>
             <p class="operation-note operation-last-note">{{ t('instanceOperations.hints.config') }}</p>
           </template>
-          <template v-else-if="action === 'volume'">
+          <template v-else-if="activeAction === 'volume'">
             <p class="operation-current">{{ knownVolume ? t('instanceOperations.hints.currentVolume', { size: n(currentVolume ?? 0) }) : t('instanceOperations.hints.currentVolumeUnknown') }}</p>
             <el-form-item :label="t('instanceOperations.fields.volume')" for="instance-operation-volume">
               <el-input-number id="instance-operation-volume" v-model="volume" :min="47" :step="1" :precision="0" controls-position="right" />
             </el-form-item>
             <p class="operation-note operation-last-note">{{ t('instanceOperations.hints.volume') }}</p>
           </template>
-          <template v-else-if="action === 'vpu'">
+          <template v-else-if="activeAction === 'vpu'">
+            <p v-if="!hasVolumeId" class="operation-current">{{ t('instanceOperations.errors.missingVolume') }}</p>
             <el-form-item :label="t('instanceOperations.fields.vpu')" for="instance-operation-vpu">
               <el-slider id="instance-operation-vpu" v-model="vpu" :min="0" :max="120" :step="10" show-input :aria-label="t('instanceOperations.fields.vpu')" />
             </el-form-item>
@@ -391,31 +434,32 @@ onBeforeUnmount(() => { disposed = true; generation++; clearInterval(resendTimer
         </el-form>
       </div>
       <div v-if="state === 'success'" class="polling-success-wrap">
-        <el-alert :title="pollingSuccessText || t(`instanceOperations.success.${actionHintKey}`)" type="success" :closable="false" show-icon role="status" />
-        <div v-if="pollingSuccessText" class="polling-success-actions">
-          <GhostBtn @click="goToPollingQueue">查看轮询任务队列 →</GhostBtn>
+        <el-alert :title="pollingResult || t(`instanceOperations.success.${actionHintKey}`)" type="success" :closable="false" show-icon role="status" />
+        <div v-if="pollingResult" class="polling-success-actions">
+          <GhostBtn @click="goToPollingQueue">{{ t('instanceOperations.polling.view') }} →</GhostBtn>
         </div>
       </div>
       <el-alert v-else-if="state === 'uncertain'" :title="t('instanceOperations.hints.uncertain')" type="warning" :closable="false" show-icon role="alert" />
       <template v-else-if="error">
         <PageErrorNotice v-if="state === 'failed' || errorText">{{ error }}</PageErrorNotice>
         <div v-else class="operation-error" role="alert"><p>{{ error }}</p></div>
-        <div v-if="action === 'config' && state === 'failed' && !pollingMode" class="polling-fallback-bar">
+        <div v-if="activeAction === 'config' && state === 'failed' && !pollingMode" class="polling-fallback-bar">
           <p class="polling-fallback-tip">
-            {{ isCapacityError ? '当前宿主机容量不足，可直接转为后台定时轮询扩容：' : '也可加入后台轮询任务，按周期自动重试扩容：' }}
+            {{ t(isCapacityError ? 'instanceOperations.polling.capacity' : 'instanceOperations.polling.fallback') }}
           </p>
           <PrimaryBtn :loading="pollingSubmitting" @click="submitPollingTask">
-            一键转为后台轮询扩容 (每 {{ loopTime }} 秒)
+            {{ t('instanceOperations.polling.retry', { seconds: loopTime }) }}
           </PrimaryBtn>
         </div>
         <p v-else-if="state === 'failed'" class="operation-note">{{ t('instanceOperations.hints.failedCheck') }}</p>
       </template>
+      <BootVolumeGrowthGuide v-if="activeAction === 'volume'" :expanded="state === 'success'" :target-gb="state === 'success' ? volume : currentVolume ?? undefined" />
     </div>
 
     <template #footer>
       <div class="operation-drawer-footer">
         <GhostBtn :disabled="working" @click="close">{{ t(`instanceOperations.actions.${state === 'uncertain' ? 'refresh' : state === 'success' ? 'close' : 'cancel'}`) }}</GhostBtn>
-        <PrimaryBtn v-if="state !== 'success' && state !== 'uncertain'" :loading="working" :disabled="unchanged || (action === 'volume' && !knownVolume)" @click="submit">{{ actionLabel }}</PrimaryBtn>
+        <PrimaryBtn v-if="state !== 'success' && state !== 'uncertain'" :loading="working" :disabled="unchanged || missingResource" @click="submit">{{ actionLabel }}</PrimaryBtn>
       </div>
     </template>
   </el-drawer>
@@ -443,10 +487,10 @@ onBeforeUnmount(() => { disposed = true; generation++; clearInterval(resendTimer
       </div>
       <el-form v-if="pollingMode" label-position="top" :disabled="locked" class="operation-form polling-dialog-form" @submit.prevent="submit">
         <div class="operation-fields">
-          <el-form-item label="轮询间隔 (秒)" for="start-polling-loop">
+          <el-form-item :label="t('instanceOperations.polling.interval')" for="start-polling-loop">
             <el-input-number id="start-polling-loop" v-model="loopTime" :min="15" :max="3600" :step="5" :precision="0" controls-position="right" />
           </el-form-item>
-          <el-form-item label="执行时段 (小时)" for="start-polling-gap">
+          <el-form-item :label="t('instanceOperations.polling.hours')" for="start-polling-gap">
             <el-input id="start-polling-gap" v-model="dayGap" placeholder="0-23" maxlength="5" />
           </el-form-item>
         </div>
@@ -467,7 +511,7 @@ onBeforeUnmount(() => { disposed = true; generation++; clearInterval(resendTimer
     <div v-if="state === 'success'" class="polling-success-wrap">
       <el-alert :title="pollingSuccessText || t(`instanceOperations.success.${actionHintKey}`)" type="success" :closable="false" show-icon role="status" />
       <div v-if="pollingSuccessText" class="polling-success-actions">
-        <GhostBtn @click="goToPollingQueue">查看轮询任务队列 →</GhostBtn>
+        <GhostBtn @click="goToPollingQueue">{{ t('instanceOperations.polling.view') }} →</GhostBtn>
       </div>
     </div>
     <el-alert v-else-if="state === 'uncertain'" :title="t('instanceOperations.hints.uncertain')" type="warning" :closable="false" show-icon role="alert" />
@@ -507,6 +551,14 @@ onBeforeUnmount(() => { disposed = true; generation++; clearInterval(resendTimer
 .operation-drawer-title { margin: 0; font-size: var(--font-size-dialog-title); font-weight: 600; line-height: 1.35; color: var(--text-primary); }
 .operation-drawer-subtitle { margin: 2px 0 0; font-size: var(--font-size-secondary); color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .operation-drawer-body { display: flex; flex-direction: column; gap: 14px; }
+.operation-ocid { overflow-wrap: anywhere; color: var(--text-secondary); font-size: var(--font-size-secondary); }
+.resource-tabs { display: flex; gap: 3px; padding: 3px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--bg-search); }
+.resource-tabs button { display: flex; flex: 1; align-items: center; justify-content: center; gap: 6px; min-width: 0; min-height: 36px; padding: 5px; border: 1px solid transparent; border-radius: calc(var(--r-sm) - 2px); background: transparent; color: var(--text-secondary); font: 500 var(--font-size-body)/1.4 var(--sans); cursor: pointer; }
+.resource-tabs button[aria-pressed="true"] { background: var(--bg-card); border-color: var(--border); color: var(--brand); font-weight: 600; }
+.resource-tabs button[aria-pressed="false"]:not(:disabled):hover { background: var(--bg-hover); color: var(--text-primary); }
+.resource-tabs button:disabled { cursor: default; }
+.resource-tabs button:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+.resource-tabs i { flex-shrink: 0; font-size: 16px; }
 .operation-card { padding: 16px; border-radius: var(--r-card); border: 1px solid var(--border); background: var(--bg-card-subtle); }
 .operation-card .operation-form { margin-top: 0; }
 .operation-last-item { margin-bottom: 0; }
@@ -545,7 +597,7 @@ onBeforeUnmount(() => { disposed = true; generation++; clearInterval(resendTimer
 .polling-mode-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .polling-mode-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .polling-mode-copy strong { font-size: var(--font-size-body); color: var(--text-primary); }
-.polling-mode-copy span { font-size: 12px; color: var(--text-secondary); line-height: 1.45; }
+.polling-mode-copy span { font-size: var(--font-size-secondary); color: var(--text-secondary); line-height: 1.45; }
 .polling-fields { margin-top: 12px; }
 .polling-dialog-form { margin-top: 12px; }
 .polling-dialog-form :deep(.el-form-item) { margin-bottom: 0; }
@@ -561,10 +613,11 @@ onBeforeUnmount(() => { disposed = true; generation++; clearInterval(resendTimer
   :global(.instance-operation-drawer .el-drawer__body) { padding: 14px 16px; }
   .operation-card { padding: 14px; }
   .operation-drawer-footer { display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); gap: 8px; padding: 10px 14px calc(10px + env(safe-area-inset-bottom)); }
-  .operation-drawer-footer :deep(button) { width: 100%; min-block-size: var(--mobile-btn-footer-h, 36px); margin-left: 0; }
+  .operation-drawer-footer :deep(button) { white-space: normal; width: 100%; min-block-size: var(--mobile-btn-footer-h, 36px); margin-left: 0; }
 }
 @media (max-width: 480px) {
   :global(.instance-operation-dialog) { padding: 22px; }
+  .resource-tabs i { display: none; }
   .operation-fields { grid-template-columns: 1fr; gap: 0; }
 }
 @media (prefers-reduced-motion: reduce) {

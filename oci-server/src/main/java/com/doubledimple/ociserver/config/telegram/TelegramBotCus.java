@@ -6,6 +6,7 @@ import com.doubledimple.dao.entity.Tenant;
 import com.doubledimple.ociai.chat.ChatAiService;
 import com.doubledimple.ocicommon.enums.BootInstanceStatusEnum;
 import com.doubledimple.ocicommon.enums.RegionEnum;
+import com.doubledimple.ocicommon.param.ApiResponse;
 import com.doubledimple.ocicommon.utils.PasswordGenerator;
 
 import com.doubledimple.ociserver.config.task.DynamicDailyTask;
@@ -2512,7 +2513,14 @@ public class TelegramBotCus extends TelegramLongPollingBot implements Initializi
                 "💾 <b>正在调整磁盘大小</b>\n" + DIVIDER + "\n\n⏳ 设置为 " + sizeGb + "GB，请稍候…", null);
         executor.submit(() -> {
             try {
-                getOracleInstanceService().handleExpansion(dbId.toString(), sizeGb);
+                ApiResponse result = getOracleInstanceService().handleExpansion(dbId.toString(), sizeGb).getBody();
+                if (result == null || !result.isSuccess()) {
+                    sendOrEdit(chatId, messageId,
+                            "❌ <b>磁盘调整失败</b>\n" + DIVIDER + "\n\n"
+                                    + (result == null ? "未收到扩容结果，请先刷新实例。" : safe(result.getMessage())),
+                            instanceBackMarkup(regionId, dbId));
+                    return;
+                }
                 sendOrEdit(chatId, messageId,
                         "✅ <b>磁盘调整请求已发送</b>\n" + DIVIDER + "\n\n已设置为 <b>" + sizeGb + "GB</b>，请稍后刷新查看。",
                         instanceBackMarkup(regionId, dbId));

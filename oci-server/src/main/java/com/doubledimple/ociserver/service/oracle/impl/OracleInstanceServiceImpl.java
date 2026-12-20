@@ -42,7 +42,9 @@ import com.doubledimple.ociserver.utils.oracle.OciIpv6Utils;
 import com.doubledimple.ociserver.utils.oracle.OciUtils;
 import com.oracle.bmc.auth.AuthenticationDetailsProvider;
 import com.oracle.bmc.auth.SimpleAuthenticationDetailsProvider;
+import com.oracle.bmc.core.Blockstorage;
 import com.oracle.bmc.core.BlockstorageClient;
+import com.oracle.bmc.core.Compute;
 import com.oracle.bmc.core.ComputeClient;
 import com.oracle.bmc.core.ComputeWaiters;
 import com.oracle.bmc.core.VirtualNetworkClient;
@@ -1281,47 +1283,69 @@ public class OracleInstanceServiceImpl implements OracleInstanceService {
     @Override
     @Transactional
     public ResponseEntity<ApiResponse> handleExpansion(String instanceDetailId, Long bootVolumeSize) {
-        Long aLong = Long.valueOf(instanceDetailId);
-        InstanceDetails instanceDetails = oracleInstanceDetailRepository.findById(aLong).get();
-        long tenantId = instanceDetails.getTenantId();
-        Tenant tenant = tenantRepository.findById(tenantId).get();
-        SimpleAuthenticationDetailsProvider provider = OciUtils.getProvider(tenant);
-        String compartmentId = provider.getTenantId();
-
-        try(ComputeClient computeClient = ComputeClient.builder().build(provider);
-                BlockstorageClient blockstorageClient = BlockstorageClient.builder().build(provider)) {
-            // 获取实例信息
-            GetInstanceResponse instanceResponse = computeClient.getInstance(
-                    GetInstanceRequest.builder()
-                            .instanceId(instanceDetails.getInstanceId())
-                            .build()
-            );
-            Instance instance = instanceResponse.getInstance();
-
-            BootVolume bootVolume = OciStartComputeHelper.getBootVolume(blockstorageClient, computeClient, instance, compartmentId);
-
-            if (null != bootVolume){
-                // 直接执行扩容操作
-                UpdateBootVolumeDetails updateDetails = UpdateBootVolumeDetails.builder()
-                        .sizeInGBs(bootVolumeSize)
-                        .build();
-                blockstorageClient.updateBootVolume(
-                        UpdateBootVolumeRequest.builder()
-                                .bootVolumeId(bootVolume.getId())
-                                .updateBootVolumeDetails(updateDetails)
-                                .build());
-                instanceDetails.setBootVolumeSizeInGBs(bootVolumeSize);
-                oracleInstanceDetailRepository.saveAndFlush(instanceDetails);
-                return ResponseEntity.ok(ApiResponse.builder().success(true).message("引导卷扩容成功").build());
-            }else {
-                return ResponseEntity.ok(ApiResponse.builder().success(false).message("原引导卷获取失败").build());
-            }
-
-        } catch (Exception e) {
-            log.error("引导卷扩容失败", e);
-            return ResponseEntity.internalServerError()
-                    .body(ApiResponse.builder().success(false).message("引导卷扩容失败: " + e.getMessage()).build());
+        InstanceDetails record = oracleInstanceDetailRepository.findById(Long.valueOf(instanceDetailId)).orElse(null);
+        if (record == null || record.getCloudType() != CloudTypeEnum.ORACLE_CLOUD.getType()) {
+            return ResponseEntity.ok(ApiResponse.error("未找到 OCI 实例，请刷新实例列表"));
         }
+        Tenant tenant = tenantRepository.findById(record.getTenantId()).orElse(null);
+        if (tenant == null || tenant.getCloudType() != CloudTypeEnum.ORACLE_CLOUD.getType()) {
+            return ResponseEntity.ok(ApiResponse.error("未找到实例所属的 OCI 账号"));
+        }
+
+        try {
+            SimpleAuthenticationDetailsProvider provider = OciUtils.getProvider(tenant);
+            try (ComputeClient compute = ComputeClient.builder().clientConfigurator(ProxyContext.get()).build(provider);
+                 BlockstorageClient storage = BlockstorageClient.builder().clientConfigurator(ProxyContext.get()).build(provider)) {
+                return ResponseEntity.ok(expandBootVolume(record, bootVolumeSize, compute, storage));
+            }
+        } catch (BmcException e) {
+            log.warn("引导卷扩容失败，实例记录 {}，OCI 状态 {}，错误码 {}，请求 ID {}",
+                    instanceDetailId, e.getStatusCode(), e.getServiceCode(), e.getOpcRequestId());
+            if (e.getStatusCode() == 412) {
+                return ResponseEntity.ok(ApiResponse.error("引导卷信息已变更，请重新同步实例后再试"));
+            }
+            if (e.getStatusCode() == 403 || e.getStatusCode() == 404) {
+                return ResponseEntity.ok(ApiResponse.error("无法访问实例或引导卷，请检查资源是否存在及所属区间的访问权限"));
+            }
+            return ResponseEntity.internalServerError().body(ApiResponse.error("引导卷扩容失败，OCI 错误码 " + e.getServiceCode()));
+        } catch (Exception e) {
+            log.error("引导卷扩容失败，实例记录 {}", instanceDetailId, e);
+            return ResponseEntity.internalServerError().body(ApiResponse.error("无法确认扩容结果，请先同步实例并核对云端容量"));
+        } finally {
+            TenantProxyBinder.clear();
+        }
+    }
+
+    ApiResponse expandBootVolume(InstanceDetails record, Long sizeGB, Compute compute, Blockstorage storage) {
+        GetBootVolumeResponse current = OciStartComputeHelper.getAttachedBootVolume(compute, storage, record.getInstanceId());
+        if (current == null) {
+            return ApiResponse.error("无法确认实例当前挂载的引导卷，请检查挂载状态并重新同步实例");
+        }
+        BootVolume volume = current.getBootVolume();
+        if (StringUtils.hasText(record.getBootVolumeId()) && !volume.getId().equals(record.getBootVolumeId())) {
+            return ApiResponse.error("实例挂载的引导卷已变更，请先同步实例并核对引导卷");
+        }
+        if (volume.getSizeInGBs() == null) {
+            return ApiResponse.error("无法读取云端引导卷容量，请稍后重试");
+        }
+        if (sizeGB == null || sizeGB <= volume.getSizeInGBs()) {
+            return ApiResponse.error("新容量必须大于云端当前容量 " + volume.getSizeInGBs() + " GB");
+        }
+
+        UpdateBootVolumeResponse response = storage.updateBootVolume(UpdateBootVolumeRequest.builder()
+                .bootVolumeId(volume.getId())
+                .ifMatch(current.getEtag())
+                .updateBootVolumeDetails(UpdateBootVolumeDetails.builder().sizeInGBs(sizeGB).build())
+                .build());
+        BootVolume updated = response == null ? null : response.getBootVolume();
+        if (updated == null || response.get__httpStatusCode__() < 200 || response.get__httpStatusCode__() >= 300
+                || !volume.getId().equals(updated.getId()) || !sizeGB.equals(updated.getSizeInGBs())) {
+            return ApiResponse.error("云端尚未确认新容量，请先同步实例并核对引导卷");
+        }
+        record.setBootVolumeId(updated.getId());
+        record.setBootVolumeSizeInGBs(updated.getSizeInGBs());
+        oracleInstanceDetailRepository.saveAndFlush(record);
+        return ApiResponse.success("引导卷扩容成功");
     }
 
     private void waitForInstanceUpdate(ComputeClient computeClient, String instanceId) throws Exception {

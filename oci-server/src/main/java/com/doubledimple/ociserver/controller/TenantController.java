@@ -14,6 +14,7 @@ import com.doubledimple.ociserver.pojo.request.ImageInfoReq;
 import com.doubledimple.ociserver.pojo.request.ResetOciPassRequest;
 import com.doubledimple.ociserver.pojo.request.UpdateOciUserStateRequest;
 import com.doubledimple.ociserver.service.permissions.ManagedAccountAccessService;
+import com.doubledimple.ociserver.service.permissions.OciPermissionDeniedException;
 import com.doubledimple.ociserver.service.security.ExportVerificationGuard;
 import com.doubledimple.ociserver.pojo.request.UpdateCustomNameRequest;
 import com.doubledimple.ociserver.pojo.request.UpdatePasswordPolicyRequest;
@@ -48,6 +49,7 @@ import com.doubledimple.ociserver.utils.oracle.region.OciRegionSubscriptionUtils
 import com.oracle.bmc.core.responses.UpdateBootVolumeResponse;
 import com.oracle.bmc.identity.model.Region;
 import com.oracle.bmc.identity.model.RegionSubscription;
+import com.oracle.bmc.model.BmcException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.http.HttpStatus;
@@ -1024,25 +1026,27 @@ public class TenantController extends BaseController{
     public ResponseEntity<?> updateBootVolumeVpus(@PathVariable String bootVolumeId, @RequestBody BootVolumeUpdateRequest request) {
         try {
             UpdateBootVolumeResponse response = tenantService.updateBootVolumeVpus(bootVolumeId, request);
-            if (response != null && response.getBootVolume() != null) {
-                return ResponseEntity.ok(new HashMap<String, Object>() {{
-                    put("success", true);
-                    put("message", "引导卷更新成功");
-                    put("data", response.getBootVolume().getId());
-                }});
-            } else {
-                return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                        .body(new HashMap<String, Object>() {{
-                            put("success", false);
-                            put("message", "引导卷更新失败");
-                        }});
+            if (response == null || response.getBootVolume() == null
+                    || !bootVolumeId.equals(response.getBootVolume().getId())) {
+                return ResponseEntity.internalServerError().body(ApiResponse.error("无法确认引导卷更新结果，请先同步并核对云端状态"));
             }
+            return ResponseEntity.ok(ApiResponse.success("引导卷更新成功", bootVolumeId));
+        } catch (OciPermissionDeniedException e) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error(e.getMessage()));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(ApiResponse.error(e.getMessage()));
+        } catch (BmcException e) {
+            log.warn("引导卷更新失败，OCI 状态 {}，错误码 {}，请求 ID {}", e.getStatusCode(), e.getServiceCode(), e.getOpcRequestId());
+            if (e.getStatusCode() == 412) {
+                return ResponseEntity.status(HttpStatus.CONFLICT).body(ApiResponse.error("引导卷信息已变更，请同步后重试"));
+            }
+            if (e.getStatusCode() == 403 || e.getStatusCode() == 404) {
+                return ResponseEntity.status(e.getStatusCode()).body(ApiResponse.error("无法访问实例或引导卷，请检查资源和所属区间的访问权限"));
+            }
+            return ResponseEntity.internalServerError().body(ApiResponse.error("OCI 引导卷更新失败，请检查卷状态及性能设置"));
         } catch (Exception e) {
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                    .body(new HashMap<String, Object>() {{
-                        put("success", false);
-                        put("message", "更新过程中发生错误: " + e.getMessage());
-                    }});
+            log.warn("无法确认引导卷更新结果，异常类型 {}", e.getClass().getSimpleName());
+            return ResponseEntity.internalServerError().body(ApiResponse.error("无法确认引导卷更新结果，请先同步并核对云端状态"));
         }
     }
 

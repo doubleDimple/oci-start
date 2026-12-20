@@ -30,6 +30,7 @@ import com.doubledimple.ocicommon.enums.oci.AccountTypeSubEnum;
 import com.doubledimple.ocicommon.enums.oci.PlanTypeSubEnum;
 import com.doubledimple.ocicommon.utils.FileUtils;
 import com.doubledimple.ociserver.config.ProxyContext;
+import com.doubledimple.ociserver.config.TenantProxyBinder;
 import com.doubledimple.ociserver.config.annotations.UseSocksProxy;
 import com.doubledimple.ociserver.pojo.dto.OciAuditEventDto;
 import com.doubledimple.ociserver.pojo.dto.OciPageResult;
@@ -51,6 +52,7 @@ import com.doubledimple.ociserver.service.cloud.CloudInstanceServiceFactory;
 import com.doubledimple.ociserver.utils.oracle.AuditLogUtils;
 import com.doubledimple.ociserver.utils.oracle.OciClassLoader;
 import com.doubledimple.ociserver.service.message.factory.MessageFactory;
+import com.doubledimple.ociserver.service.oracle.OciStartComputeHelper;
 import com.doubledimple.ociserver.service.oracle.OracleInstanceService;
 import com.doubledimple.ociserver.service.oracle.sync.OciSyncQueueManager;
 import com.doubledimple.ociserver.pojo.request.BootVolumeUpdateRequest;
@@ -69,12 +71,16 @@ import com.doubledimple.ociserver.utils.oracle.OciUtils;
 import com.doubledimple.ociserver.utils.oracle.SignOnPolicyUtils;
 import com.doubledimple.ociserver.utils.oracle.region.OciRegionSubscriptionUtils;
 import com.oracle.bmc.auth.SimpleAuthenticationDetailsProvider;
+import com.oracle.bmc.core.Blockstorage;
 import com.oracle.bmc.core.BlockstorageClient;
+import com.oracle.bmc.core.Compute;
+import com.oracle.bmc.core.ComputeClient;
 import com.oracle.bmc.core.VirtualNetworkClient;
 import com.oracle.bmc.core.model.BootVolume;
 import com.oracle.bmc.core.model.UpdateBootVolumeDetails;
 import com.oracle.bmc.core.requests.ListBootVolumesRequest;
 import com.oracle.bmc.core.requests.UpdateBootVolumeRequest;
+import com.oracle.bmc.core.responses.GetBootVolumeResponse;
 import com.oracle.bmc.core.responses.ListBootVolumesResponse;
 import com.oracle.bmc.core.responses.UpdateBootVolumeResponse;
 import com.oracle.bmc.identity.Identity;
@@ -1777,49 +1783,81 @@ public class TenantServiceImpl implements TenantService {
     @Override
     @Transactional
     public UpdateBootVolumeResponse updateBootVolumeVpus(String bootVolumeId, BootVolumeUpdateRequest request) {
-        Optional<Tenant> byId = tenantRepository.findById(Long.valueOf(request.getTenantId()));
-        if (!byId.isPresent()) {
-            throw new RuntimeException("Tenant not found");
+        if (request == null || StringUtils.isBlank(request.getTenantId())
+                || StringUtils.isBlank(bootVolumeId) || "-1".equals(bootVolumeId)) {
+            throw new IllegalArgumentException("请选择有效的租户和引导卷");
         }
-        Tenant tenant = byId.get();
-        SimpleAuthenticationDetailsProvider provider = getProvider(tenant);
-        UpdateBootVolumeResponse response = null;
-
-        try (BlockstorageClient blockstorageClient = BlockstorageClient.builder().build(provider)) {
-            UpdateBootVolumeDetails.Builder updateDetailsBuilder = UpdateBootVolumeDetails.builder();
-
-            // 只有当displayName不为空字符串时，才更新名称
-            if (request.getDisplayName() != null && !request.getDisplayName().isEmpty()) {
-                updateDetailsBuilder.displayName(request.getDisplayName());
-            }
-
-            // 只有当vpusPerGB不为-1时，才更新VPUs
-            if (request.getVpusPerGB() != -1) {
-                updateDetailsBuilder.vpusPerGB(request.getVpusPerGB());
-            }
-
-            UpdateBootVolumeDetails updateDetails = updateDetailsBuilder.build();
-
-            UpdateBootVolumeRequest updateRequest = UpdateBootVolumeRequest.builder()
-                    .bootVolumeId(bootVolumeId)
-                    .updateBootVolumeDetails(updateDetails)
-                    .build();
-
-            response = blockstorageClient.updateBootVolume(updateRequest);
-            // 同步vpusPerGB到本地数据库
-            if (request.getInstanceDetailId() != null && request.getVpusPerGB() != null && request.getVpusPerGB() != -1) {
-                Optional<InstanceDetails> instanceDetailsOpt = oracleInstanceDetailRepository.findById(request.getInstanceDetailId());
-                if (instanceDetailsOpt.isPresent()) {
-                    InstanceDetails instanceDetails = instanceDetailsOpt.get();
-                    instanceDetails.setVpusPerGB(String.valueOf(request.getVpusPerGB()));
-                    oracleInstanceDetailRepository.save(instanceDetails);
-                }
-            }
-            return response;
-        } catch (Exception e) {
-            log.error("修改引导卷出现异常,原因为:{}", e.getMessage(), e);
-            throw new RuntimeException("Failed to update boot volume", e);
+        UpdateBootVolumeDetails details = bootVolumeUpdateDetails(request);
+        Tenant tenant = tenantRepository.findById(Long.valueOf(request.getTenantId()))
+                .orElseThrow(() -> new IllegalArgumentException("未找到对应的租户"));
+        if (tenant.getCloudType() != CloudTypeEnum.ORACLE_CLOUD.getType()) {
+            throw new IllegalArgumentException("引导卷更新仅支持 OCI 租户");
         }
+        OciPermissions.require(tenant, "VOLUME_MANAGE");
+
+        InstanceDetails instance = null;
+        if (request.getInstanceDetailId() != null) {
+            instance = oracleInstanceDetailRepository.findById(request.getInstanceDetailId()).orElse(null);
+            if (instance == null || instance.getCloudType() != CloudTypeEnum.ORACLE_CLOUD.getType()
+                    || instance.getTenantId() != tenant.getId() || !bootVolumeId.equals(instance.getBootVolumeId())) {
+                throw new IllegalArgumentException("实例与租户或引导卷不匹配，请同步实例后重试");
+            }
+        }
+
+        try {
+            SimpleAuthenticationDetailsProvider provider = getProvider(tenant);
+            try (BlockstorageClient storage = BlockstorageClient.builder().clientConfigurator(ProxyContext.get()).build(provider);
+                 ComputeClient compute = instance == null ? null
+                         : ComputeClient.builder().clientConfigurator(ProxyContext.get()).build(provider)) {
+                return updateBootVolume(bootVolumeId, details, instance, compute, storage);
+            }
+        } finally {
+            TenantProxyBinder.clear();
+        }
+    }
+
+    static UpdateBootVolumeDetails bootVolumeUpdateDetails(BootVolumeUpdateRequest request) {
+        Long vpus = request.getVpusPerGB();
+        // 租户卷管理只改名称时，客户端可能省略性能值或传 -1。
+        boolean changeVpus = vpus != null && vpus != -1L;
+        if (changeVpus && (vpus < 0 || vpus > 120 || vpus % 10 != 0)) {
+            throw new IllegalArgumentException("引导卷性能必须是 0–120 之间的 10 的倍数");
+        }
+        if (!changeVpus && StringUtils.isBlank(request.getDisplayName())) {
+            throw new IllegalArgumentException("请提供引导卷名称或性能值");
+        }
+
+        UpdateBootVolumeDetails.Builder details = UpdateBootVolumeDetails.builder();
+        if (changeVpus) details.vpusPerGB(vpus);
+        if (StringUtils.isNotBlank(request.getDisplayName())) details.displayName(request.getDisplayName());
+        return details.build();
+    }
+
+    UpdateBootVolumeResponse updateBootVolume(String bootVolumeId, UpdateBootVolumeDetails details,
+                                              InstanceDetails instance, Compute compute, Blockstorage storage) {
+        UpdateBootVolumeRequest.Builder update = UpdateBootVolumeRequest.builder()
+                .bootVolumeId(bootVolumeId).updateBootVolumeDetails(details);
+        // 实例调配必须核对当前挂载关系。租户卷管理也允许编辑未挂载的卷。
+        if (instance != null) {
+            GetBootVolumeResponse current = OciStartComputeHelper.getAttachedBootVolume(compute, storage, instance.getInstanceId());
+            if (current == null || !bootVolumeId.equals(current.getBootVolume().getId())) {
+                throw new IllegalArgumentException("无法确认实例当前挂载的引导卷，请同步实例后重试");
+            }
+            update.ifMatch(current.getEtag());
+        }
+        UpdateBootVolumeResponse response = storage.updateBootVolume(update.build());
+        BootVolume updated = response == null ? null : response.getBootVolume();
+        Long vpus = details.getVpusPerGB();
+        if (updated == null || response.get__httpStatusCode__() < 200 || response.get__httpStatusCode__() >= 300
+                || !bootVolumeId.equals(updated.getId())
+                || (vpus != null && !vpus.equals(updated.getVpusPerGB()))) {
+            throw new IllegalStateException("无法确认引导卷更新结果，请同步并核对云端状态");
+        }
+        if (instance != null && vpus != null) {
+            instance.setVpusPerGB(updated.getVpusPerGB().toString());
+            oracleInstanceDetailRepository.save(instance);
+        }
+        return response;
     }
 
     @Override

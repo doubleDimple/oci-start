@@ -91,7 +91,7 @@ function stateTone(row: InstanceRow) {
 function rowActions(row: InstanceRow): MenuItem[] {
   const items: MenuItem[] = [
     { id: 'inspect', label: t('instances.details'), icon: 'information-outline' },
-    { id: 'config', label: t('instances.config'), icon: 'chip' },
+    { id: 'config', label: t('instances.configure'), icon: 'chip' },
     { id: 'ip', label: t('instances.changeIp'), icon: 'ip-network-outline' },
     { id: 'ipv6', label: t(row.ipv6Addresses.trim() ? 'instances.manageIpv6' : 'instances.enableIpv6'), icon: 'web' },
     { id: 'name', label: t('instances.rename'), icon: 'pencil-outline' },
@@ -204,7 +204,7 @@ onBeforeRouteUpdate(() => !operationOpen.value)
     <PagePagination :disabled="loading || !loaded || invalidScope || operationOpen" :current-page="page + 1" :page-size="size" :total="total" :page-sizes="pageSizes" @current-change="changePage" @size-change="changeSize">
       <div class="tenant-instances-context"><span v-if="loaded">{{ rangeLabel }}</span><span v-if="!invalidScope" :title="t('tenantInstances.tenantScope', { id: tenantId })">{{ t('tenantInstances.tenantScope', { id: tenantId }) }}</span></div>
     </PagePagination>
-    <InstanceOperationDialog v-if="selected && operation" :key="`${selected.id}-${operation}`" :row="selected" :action="operation" @close="closeOperation" @changed="operationChanged" />
+    <InstanceOperationDialog v-if="selected && operation" :key="`${selected.id}-${operation}`" :row="selected" :action="operation" resource-tabs @close="closeOperation" @changed="operationChanged" />
     <InstanceNetworkDialog v-if="selected && networkAction" :key="`${selected.id}-${networkAction}`" :row="selected" :action="networkAction" @close="closeOperation" @changed="operationChanged" />
     <el-dialog :model-value="!!inspected" :title="t(inspectVolume ? 'tenantInstances.volumeDetails' : 'instances.details')" width="680px" class="tenant-instance-details" append-to-body @close="closeDetails">
       <p class="tenant-instance-details-note">{{ t('tenantInstances.detailsHint') }}</p>

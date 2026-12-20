@@ -89,7 +89,7 @@ public class InstanceDetailsServiceImpl implements InstanceDetailsService {
             //引导卷信息
             BootVolume bootVolume = null;
             try {
-                bootVolume = getBootVolume(blockstorageClient, computeClient, instance, compartmentId);
+                bootVolume = getBootVolume(blockstorageClient, computeClient, instance);
             } catch (Exception e) {
                 log.warn("instance get boot volume fail,reason:{}",e.getMessage());
             }

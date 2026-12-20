@@ -1,13 +1,17 @@
 package com.doubledimple.ociserver.service.oracle;
 
-import com.oracle.bmc.core.BlockstorageClient;
+import com.oracle.bmc.core.Blockstorage;
+import com.oracle.bmc.core.Compute;
 import com.oracle.bmc.core.ComputeClient;
 import com.oracle.bmc.core.model.*;
 import com.oracle.bmc.core.requests.*;
+import com.oracle.bmc.core.responses.GetBootVolumeResponse;
 import com.oracle.bmc.core.responses.GetInstanceResponse;
 import com.oracle.bmc.core.responses.LaunchInstanceResponse;
 import com.oracle.bmc.core.responses.ListImagesResponse;
 import com.oracle.bmc.core.responses.ListShapesResponse;
+
+import org.apache.commons.lang3.StringUtils;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -196,26 +200,39 @@ public final class OciStartComputeHelper {
             return response.getItems();
         }
 
-        public static BootVolume getBootVolume(BlockstorageClient blockstorageClient, ComputeClient computeClient, Instance instance, String compartmentId){
-            // 3. 获取引导卷信息
-            ListBootVolumeAttachmentsRequest bootVolumeRequest = ListBootVolumeAttachmentsRequest.builder()
+        /** 写操作以云端实例的当前区间和挂载关系为准，不能用租户根区间代替。 */
+        public static GetBootVolumeResponse getAttachedBootVolume(Compute compute, Blockstorage storage, String instanceId) {
+            if (StringUtils.isBlank(instanceId)) return null;
+            Instance instance = compute.getInstance(GetInstanceRequest.builder().instanceId(instanceId).build()).getInstance();
+            if (instance == null || !instanceId.equals(instance.getId())) return null;
+            return getAttachedBootVolume(compute, storage, instance);
+        }
+
+        public static GetBootVolumeResponse getAttachedBootVolume(Compute compute, Blockstorage storage, Instance instance) {
+            if (StringUtils.isAnyBlank(instance.getId(), instance.getCompartmentId(), instance.getAvailabilityDomain())) {
+                return null;
+            }
+            ListBootVolumeAttachmentsRequest request = ListBootVolumeAttachmentsRequest.builder()
+                    .compartmentId(instance.getCompartmentId())
                     .availabilityDomain(instance.getAvailabilityDomain())
-                    .compartmentId(compartmentId)
                     .instanceId(instance.getId())
                     .build();
-            List<BootVolumeAttachment> bootVolumeAttachments = computeClient
-                    .listBootVolumeAttachments(bootVolumeRequest)
-                    .getItems();
-
-            // 获取引导卷大小
-            if (!bootVolumeAttachments.isEmpty()) {
-                GetBootVolumeRequest getBootVolumeRequest = GetBootVolumeRequest.builder()
-                        .bootVolumeId(bootVolumeAttachments.get(0).getBootVolumeId())
-                        .build();
-                BootVolume bootVolume = blockstorageClient.getBootVolume(getBootVolumeRequest)
-                        .getBootVolume();
-                return bootVolume;
+            String volumeId = null;
+            for (BootVolumeAttachment attachment : compute.getPaginators().listBootVolumeAttachmentsRecordIterator(request)) {
+                if (attachment.getLifecycleState() != BootVolumeAttachment.LifecycleState.Attached
+                        || !instance.getId().equals(attachment.getInstanceId())) {
+                    continue;
+                }
+                // 分离历史可能在第一页。若存在多个不同的活动卷，不猜测操作目标。
+                String id = attachment.getBootVolumeId();
+                if (StringUtils.isBlank(id) || (volumeId != null && !volumeId.equals(id))) return null;
+                volumeId = id;
             }
-            return null;
+            if (volumeId == null) return null;
+            GetBootVolumeResponse response = storage.getBootVolume(GetBootVolumeRequest.builder().bootVolumeId(volumeId).build());
+            if (response == null || response.getBootVolume() == null || !volumeId.equals(response.getBootVolume().getId())) {
+                return null;
+            }
+            return response;
         }
 }

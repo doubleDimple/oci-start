@@ -123,7 +123,7 @@ function rowActions(row: InstanceRow): MenuItem[] {
     ...(stateCode(row) === 'RUNNING' ? [item('stop', 'stop', 'i-mdi-stop-circle-outline')] : []),
     item('remark', 'remark', 'i-mdi-note-edit-outline'),
     item('name', 'rename', 'i-mdi-pencil-outline'),
-    item('config', 'config', 'i-mdi-chip'),
+    item('config', 'configure', 'i-mdi-chip'),
     item('volume', 'resize', 'i-mdi-harddisk'),
     item('vpu', 'vpu', 'i-mdi-tune-vertical', { disabled: !row.bootVolumeId || row.bootVolumeId === '-1' }),
     item('copy4', 'copyIpv4', 'i-mdi-content-copy', { disabled: !row.publicIps, divided: true }),
@@ -399,7 +399,7 @@ onBeforeUnmount(() => {
         <div class="instance-footer-context"><span v-if="loaded">{{ rangeLabel }}</span><span v-if="scopeLabel" class="instance-scope" :title="scopeLabel">{{ scopeLabel }}</span></div>
       </PagePagination>
     </section>
-    <InstanceOperationDialog v-if="selected && operation" :key="`${selected.id}-${operation}`" :row="selected" :action="operation" @close="closeDialog" @changed="changed" />
+    <InstanceOperationDialog v-if="selected && operation" :key="`${selected.id}-${operation}`" :row="selected" :action="operation" resource-tabs @close="closeDialog" @changed="changed" />
     <InstanceNetworkDialog v-if="selected && networkAction" :key="`${selected.id}-${networkAction}`" :row="selected" :action="networkAction" @close="closeDialog" @changed="changed" />
     <InstanceReinstallDialog v-if="selected && reinstallOpen" :key="selected.id" :row="selected" @close="closeDialog" @changed="changed" />
     <InstanceExportDialog v-if="exportOpen" @close="closeDialog" />

@@ -1,8 +1,17 @@
 const zh = {
   titles: {
     start: '启动实例', stop: '停止实例', terminate: '终止实例', remark: '修改备注',
-    name: '修改名称', config: '修改 CPU 与内存', volume: '扩容引导卷',
+    resources: '实例调配', name: '修改名称', config: '修改 CPU 与内存', volume: '扩容引导卷',
     vpu: '修改引导卷性能', delete: '删除本地记录',
+  },
+  resources: { config: 'CPU 与内存', volume: '扩容引导卷', vpu: '调整 VPU' },
+  polling: {
+    title: '后台轮询扩容', hint: '区域容量不足时定期重试，扩容成功后发送通知。',
+    interval: '轮询间隔（秒）', hours: '执行时段（小时）', enable: '加入后台扩容轮询',
+    retry: '转为后台轮询扩容（每 {seconds} 秒）', view: '查看轮询任务队列',
+    capacity: '当前容量不足，可转为后台轮询扩容。', fallback: '可交由后台定期重试扩容。',
+    intervalError: '轮询间隔至少为 15 秒。', hoursError: '执行时段格式不正确，请使用 0-23 这样的格式。',
+    failed: '创建后台轮询任务失败',
   },
   actions: {
     cancel: '取消', close: '关闭', refresh: '关闭并刷新', save: '保存', confirm: '确认',
@@ -34,7 +43,7 @@ const zh = {
   success: {
     start: '启动请求已提交，请刷新确认云端状态。', stop: '停止请求已提交，请刷新确认云端状态。',
     terminate: '终止请求已提交，实例和引导卷将被删除。', terminatePreserveVolume: '终止请求已提交，启动卷会保留。', remark: '备注已保存。', name: '名称已更新。',
-    config: 'CPU 与内存配置已更新。', volume: '引导卷扩容请求已提交，请刷新确认容量。',
+    config: 'CPU 与内存配置已更新。', volume: '云端已接受扩容请求。请按下方指引在实例内核对并扩展可用空间。',
     vpu: '引导卷性能更新请求已提交。', delete: '本地记录已删除。',
   },
   errors: {
@@ -61,8 +70,17 @@ const zh = {
 const en = {
   titles: {
     start: 'Start instance', stop: 'Stop instance', terminate: 'Terminate instance', remark: 'Edit remark',
-    name: 'Rename instance', config: 'Edit CPU and memory', volume: 'Expand boot volume',
+    resources: 'Configure instance', name: 'Rename instance', config: 'Edit CPU and memory', volume: 'Expand boot volume',
     vpu: 'Edit boot volume performance', delete: 'Delete local record',
+  },
+  resources: { config: 'CPU & memory', volume: 'Boot volume', vpu: 'Adjust VPU' },
+  polling: {
+    title: 'Retry resize in the background', hint: 'Retry when regional capacity is low and notify you when the resize succeeds.',
+    interval: 'Retry interval (seconds)', hours: 'Active hours', enable: 'Schedule retries',
+    retry: 'Retry every {seconds} seconds', view: 'View retry queue',
+    capacity: 'Capacity is low. You can schedule automatic retries.', fallback: 'You can retry this resize in the background.',
+    intervalError: 'Use a retry interval of at least 15 seconds.', hoursError: 'Enter an hour range such as 0-23.',
+    failed: 'Could not schedule retries.',
   },
   actions: {
     cancel: 'Cancel', close: 'Close', refresh: 'Close and refresh', save: 'Save', confirm: 'Confirm',
@@ -94,7 +112,7 @@ const en = {
   success: {
     start: 'Start request submitted. Refresh to confirm its cloud status.', stop: 'Stop request submitted. Refresh to confirm its cloud status.',
     terminate: 'Termination requested. The instance and its boot volume will be deleted.', terminatePreserveVolume: 'Termination requested. The boot volume will be preserved.', remark: 'Remark saved.', name: 'Name updated.',
-    config: 'CPU and memory configuration updated.', volume: 'Boot volume expansion requested. Refresh to confirm its capacity.',
+    config: 'CPU and memory configuration updated.', volume: 'OCI accepted the resize request. Follow the steps below to check and extend storage inside the instance.',
     vpu: 'Boot volume performance update requested.', delete: 'Local record deleted.',
   },
   errors: {
