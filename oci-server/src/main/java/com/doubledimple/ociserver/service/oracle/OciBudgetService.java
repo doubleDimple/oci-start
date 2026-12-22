@@ -66,6 +66,8 @@ public class OciBudgetService {
 
     private static final BigDecimal HUNDRED = new BigDecimal("100");
     private static final BigDecimal WARNING_THRESHOLD_PCT = new BigDecimal("80");
+    private static final int MAX_DISPLAY_NAME_LENGTH = 100;
+    private static final Pattern OCI_DISPLAY_NAME = Pattern.compile("^[a-zA-Z0-9._-]+$");
     private static final Pattern SIMPLE_EMAIL = Pattern.compile("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$");
 
     private final TenantRepository tenantRepository;
@@ -214,7 +216,7 @@ public class OciBudgetService {
         Tenant tenant = requireTenant(tenantId, "COST_READ");
         String tenancyId = requireTenancyId(tenant);
 
-        String safeDisplayName = requireText(displayName, "预算名称不能为空");
+        String safeDisplayName = validateDisplayName(displayName, "预算名称");
         if (amount == null || amount.compareTo(BigDecimal.ZERO) <= 0) {
             throw new IllegalArgumentException("预算金额必须大于 0");
         }
@@ -269,7 +271,7 @@ public class OciBudgetService {
                     CreateAlertRuleResponse ruleResp = client.createAlertRule(CreateAlertRuleRequest.builder()
                             .budgetId(created.getId())
                             .createAlertRuleDetails(CreateAlertRuleDetails.builder()
-                                    .displayName(safeDisplayName + " Alert")
+                                    .displayName(buildInitialAlertRuleDisplayName(safeDisplayName))
                                     .type(finalAlertType)
                                     .thresholdType(finalThresholdType)
                                     .threshold(alertThreshold)
@@ -298,6 +300,9 @@ public class OciBudgetService {
             Integer startOffset) {
         Tenant tenant = requireTenant(tenantId, "COST_READ");
         String safeBudgetId = requireText(budgetId, "budgetId 不能为空");
+        String safeDisplayName = StringUtils.isNotBlank(displayName)
+                ? validateDisplayName(displayName, "预算名称")
+                : null;
         if (amount != null && amount.compareTo(BigDecimal.ZERO) <= 0) {
             throw new IllegalArgumentException("预算金额必须大于 0");
         }
@@ -307,8 +312,8 @@ public class OciBudgetService {
 
         return withBudgetClient(tenant, (client, homeRegion) -> {
             UpdateBudgetDetails.Builder builder = UpdateBudgetDetails.builder();
-            if (StringUtils.isNotBlank(displayName)) {
-                builder.displayName(displayName.trim());
+            if (safeDisplayName != null) {
+                builder.displayName(safeDisplayName);
             }
             if (description != null) {
                 builder.description(description.trim());
@@ -360,9 +365,10 @@ public class OciBudgetService {
         String normalizedRecipients = normalizeRecipients(recipients);
         AlertType parsedType = parseAlertType(alertType);
         ThresholdType parsedThresholdType = parseThresholdType(thresholdType);
-        String safeName = StringUtils.defaultIfBlank(StringUtils.trimToNull(displayName),
-                parsedType.getValue() + " " + threshold.stripTrailingZeros().toPlainString()
-                        + (parsedThresholdType == ThresholdType.Percentage ? "%" : ""));
+        String trimmedName = StringUtils.trimToNull(displayName);
+        String safeName = trimmedName != null
+                ? validateDisplayName(trimmedName, "预警规则名称")
+                : buildDefaultAlertRuleDisplayName(parsedType, threshold, parsedThresholdType);
 
         return withBudgetClient(tenant, (client, homeRegion) -> {
             CreateAlertRuleResponse resp = client.createAlertRule(CreateAlertRuleRequest.builder()
@@ -525,6 +531,37 @@ public class OciBudgetService {
             throw new IllegalArgumentException(message);
         }
         return trimmed;
+    }
+
+    private static String validateDisplayName(String value, String fieldLabel) {
+        String trimmed = requireText(value, fieldLabel + "不能为空");
+        if (trimmed.length() > MAX_DISPLAY_NAME_LENGTH) {
+            throw new IllegalArgumentException(fieldLabel + "长度不能超过 " + MAX_DISPLAY_NAME_LENGTH + " 个字符");
+        }
+        if (!OCI_DISPLAY_NAME.matcher(trimmed).matches()) {
+            throw new IllegalArgumentException(fieldLabel + "仅支持英文字母、数字及 . - _ 字符，不能包含空格、% 或中文");
+        }
+        return trimmed;
+    }
+
+    private static String buildInitialAlertRuleDisplayName(String budgetDisplayName) {
+        String suffix = "-Alert";
+        int maxPrefix = MAX_DISPLAY_NAME_LENGTH - suffix.length();
+        String prefix = budgetDisplayName.length() > maxPrefix
+                ? budgetDisplayName.substring(0, maxPrefix)
+                : budgetDisplayName;
+        return prefix + suffix;
+    }
+
+    private static String buildDefaultAlertRuleDisplayName(
+            AlertType type, BigDecimal threshold, ThresholdType thresholdType) {
+        String amountPart = threshold.stripTrailingZeros().toPlainString();
+        String candidate = type.getValue() + "-" + amountPart
+                + (thresholdType == ThresholdType.Percentage ? "PCT" : "");
+        if (candidate.length() > MAX_DISPLAY_NAME_LENGTH) {
+            return candidate.substring(0, MAX_DISPLAY_NAME_LENGTH);
+        }
+        return candidate;
     }
 
     private static String normalizeRecipients(String raw) {

@@ -153,7 +153,7 @@ class OciBudgetServiceTest {
 
         Map<String, Object> created = service.createBudget(
                 11L,
-                "Monthly Cost Budget",
+                "Monthly-Cost-Budget",
                 "月度费用预警",
                 new BigDecimal("1.00"),
                 1,
@@ -169,15 +169,147 @@ class OciBudgetServiceTest {
 
         ArgumentCaptor<CreateAlertRuleRequest> ruleCaptor = ArgumentCaptor.forClass(CreateAlertRuleRequest.class);
         verify(client).createAlertRule(ruleCaptor.capture());
+        assertEquals("Monthly-Cost-Budget-Alert", ruleCaptor.getValue().getCreateAlertRuleDetails().getDisplayName());
         assertEquals("a@example.com,b@example.com", ruleCaptor.getValue().getCreateAlertRuleDetails().getRecipients());
         assertEquals(AlertType.Forecast, ruleCaptor.getValue().getCreateAlertRuleDetails().getType());
 
+        assertThrows(IllegalArgumentException.class, () ->
+                service.createBudget(11L, "Monthly Cost Budget", null, BigDecimal.ONE, null, null, null, null, null, null, null));
+        assertThrows(IllegalArgumentException.class, () ->
+                service.createBudget(11L, "月度预算", null, BigDecimal.ONE, null, null, null, null, null, null, null));
         assertThrows(IllegalArgumentException.class, () ->
                 service.createBudget(11L, "Bad", null, BigDecimal.ZERO, null, null, null, null, null, null, null));
         assertThrows(IllegalArgumentException.class, () ->
                 service.createBudget(11L, "BadEmail", null, BigDecimal.ONE, null, null, "ACTUAL", "PERCENTAGE",
                         new BigDecimal("50"), "not-an-email", null));
-        assertTrue(true);
+    }
+
+    @Test
+    void createAlertRuleGeneratesOciCompliantDefaultDisplayNameAndValidatesInput() {
+        TenantRepository repo = mock(TenantRepository.class);
+        Budget client = mock(Budget.class);
+        Tenant tenant = sampleTenant(12L);
+        when(repo.findById(12L)).thenReturn(Optional.of(tenant));
+
+        when(client.createAlertRule(any(CreateAlertRuleRequest.class))).thenAnswer(inv -> {
+            CreateAlertRuleRequest req = inv.getArgument(0);
+            return CreateAlertRuleResponse.builder()
+                    .alertRule(AlertRule.builder()
+                            .id("ocid1.alertrule.oc1..generated")
+                            .budgetId(req.getBudgetId())
+                            .displayName(req.getCreateAlertRuleDetails().getDisplayName())
+                            .type(req.getCreateAlertRuleDetails().getType())
+                            .thresholdType(req.getCreateAlertRuleDetails().getThresholdType())
+                            .threshold(req.getCreateAlertRuleDetails().getThreshold())
+                            .recipients(req.getCreateAlertRuleDetails().getRecipients())
+                            .build())
+                    .build();
+        });
+
+        OciBudgetService service = new OciBudgetService(
+                repo,
+                t -> mock(SimpleAuthenticationDetailsProvider.class),
+                p -> client,
+                (t, p) -> "ap-tokyo-1");
+
+        Map<String, Object> pctRule = service.createAlertRule(
+                12L,
+                "ocid1.budget.oc1..b1",
+                null,
+                "ACTUAL",
+                "PERCENTAGE",
+                new BigDecimal("80"),
+                "ops@example.com",
+                null
+        );
+        assertEquals("ACTUAL-80PCT", pctRule.get("displayName"));
+        assertTrue(String.valueOf(pctRule.get("displayName")).matches("^[a-zA-Z0-9._-]+$"));
+
+        Map<String, Object> absRule = service.createAlertRule(
+                12L,
+                "ocid1.budget.oc1..b1",
+                "   ",
+                "FORECAST",
+                "ABSOLUTE",
+                new BigDecimal("12.50"),
+                "ops@example.com",
+                null
+        );
+        assertEquals("FORECAST-12.5", absRule.get("displayName"));
+        assertTrue(String.valueOf(absRule.get("displayName")).matches("^[a-zA-Z0-9._-]+$"));
+
+        Map<String, Object> customRule = service.createAlertRule(
+                12L,
+                "ocid1.budget.oc1..b1",
+                "Custom_Rule-1.0",
+                "ACTUAL",
+                "PERCENTAGE",
+                new BigDecimal("90"),
+                "ops@example.com",
+                null
+        );
+        assertEquals("Custom_Rule-1.0", customRule.get("displayName"));
+
+        assertThrows(IllegalArgumentException.class, () ->
+                service.createAlertRule(12L, "ocid1.budget.oc1..b1", "ACTUAL 80%", "ACTUAL", "PERCENTAGE",
+                        new BigDecimal("80"), "ops@example.com", null));
+        assertThrows(IllegalArgumentException.class, () ->
+                service.createAlertRule(12L, "ocid1.budget.oc1..b1", "费用预警", "ACTUAL", "PERCENTAGE",
+                        new BigDecimal("80"), "ops@example.com", null));
+        assertThrows(IllegalArgumentException.class, () ->
+                service.updateBudget(12L, "ocid1.budget.oc1..b1", "Invalid Name", null, null, null));
+    }
+
+    @Test
+    void createBudgetTruncatesLongInitialAlertRuleDisplayNameToOciLimit() {
+        TenantRepository repo = mock(TenantRepository.class);
+        Budget client = mock(Budget.class);
+        Tenant tenant = sampleTenant(13L);
+        when(repo.findById(13L)).thenReturn(Optional.of(tenant));
+
+        String hundredCharName = String.join("", Collections.nCopies(100, "a"));
+        when(client.createBudget(any(CreateBudgetRequest.class)))
+                .thenReturn(CreateBudgetResponse.builder()
+                        .budget(com.oracle.bmc.budget.model.Budget.builder()
+                                .id("ocid1.budget.oc1..long")
+                                .displayName(hundredCharName)
+                                .amount(new BigDecimal("10.00"))
+                                .build())
+                        .build());
+        when(client.createAlertRule(any(CreateAlertRuleRequest.class)))
+                .thenReturn(CreateAlertRuleResponse.builder()
+                        .alertRule(AlertRule.builder()
+                                .id("ocid1.alertrule.oc1..long")
+                                .budgetId("ocid1.budget.oc1..long")
+                                .build())
+                        .build());
+
+        OciBudgetService service = new OciBudgetService(
+                repo,
+                t -> mock(SimpleAuthenticationDetailsProvider.class),
+                p -> client,
+                (t, p) -> "ap-tokyo-1");
+
+        service.createBudget(
+                13L,
+                hundredCharName,
+                null,
+                new BigDecimal("10.00"),
+                null,
+                null,
+                "ACTUAL",
+                "PERCENTAGE",
+                new BigDecimal("80"),
+                "ops@example.com",
+                null
+        );
+
+        ArgumentCaptor<CreateAlertRuleRequest> ruleCaptor = ArgumentCaptor.forClass(CreateAlertRuleRequest.class);
+        verify(client).createAlertRule(ruleCaptor.capture());
+        String initialRuleName = ruleCaptor.getValue().getCreateAlertRuleDetails().getDisplayName();
+        assertEquals(100, initialRuleName.length());
+        assertTrue(initialRuleName.endsWith("-Alert"));
+        assertTrue(initialRuleName.matches("^[a-zA-Z0-9._-]+$"));
     }
 
     private static Tenant sampleTenant(Long id) {

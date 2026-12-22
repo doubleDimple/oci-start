@@ -6,6 +6,16 @@ enum GovernanceActions {
         var body = input
         if action.path.contains("/budgets/") {
             body.removeValue(forKey:"createInitialAlert")
+            if let rawName = body["displayName"] as? String {
+                let trimmedName = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmedName.isEmpty {
+                    let valid = trimmedName.count <= 100 && trimmedName.range(of: "^[a-zA-Z0-9._-]+$", options: .regularExpression) != nil
+                    guard valid else {
+                        throw APIError.serverMessage(resourceText("名称仅支持英文字母、数字及 . - _ 字符，且不超过 100 字符。", "Name may only contain letters, digits, and . - _ (max 100 characters)."))
+                    }
+                    body["displayName"] = trimmedName
+                }
+            }
             if let offset = body["budgetProcessingPeriodStartOffset"] as? Int, !(1...28).contains(offset) {
                 throw APIError.serverMessage(resourceText("账单周期起始日须为 1 至 28。","Choose a billing cycle start day from 1 to 28."))
             }

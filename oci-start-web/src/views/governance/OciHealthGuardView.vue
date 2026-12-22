@@ -75,8 +75,9 @@ const budgetDialogMode = ref<'create' | 'edit'>('create')
 const budgetSubmitting = ref(false)
 const budgetFormTouched = ref(false)
 const editingBudgetId = ref('')
+const OCI_BUDGET_NAME_RE = /^[a-zA-Z0-9._-]{1,100}$/
 const budgetForm = ref({
-  displayName: 'Monthly Cost Budget',
+  displayName: 'Monthly-Cost-Budget',
   amount: 5,
   startOffset: 1 as number | null,
   description: '',
@@ -157,11 +158,23 @@ const mergedResourceTypes = computed(() => {
   return Array.from(set).sort((a, b) => a.localeCompare(b))
 })
 
-const budgetNameInvalid = computed(() => budgetFormTouched.value && !budgetForm.value.displayName.trim())
+const budgetNameError = computed(() => {
+  if (!budgetFormTouched.value) return ''
+  const trimmed = budgetForm.value.displayName.trim()
+  if (!trimmed) return t('healthGuard.budgets.validateName')
+  if (!OCI_BUDGET_NAME_RE.test(trimmed)) return t('healthGuard.budgets.validateNameFormat')
+  return ''
+})
+const budgetNameInvalid = computed(() => Boolean(budgetNameError.value))
 const budgetAmountInvalid = computed(() => budgetFormTouched.value && !(Number(budgetForm.value.amount) > 0))
 const budgetEmailInvalid = computed(() => {
   if (!budgetFormTouched.value || budgetDialogMode.value !== 'create' || !budgetForm.value.createInitialAlert) return false
   return !budgetForm.value.alertRecipients.trim()
+})
+const ruleNameInvalid = computed(() => {
+  if (!ruleFormTouched.value) return false
+  const trimmed = ruleForm.value.displayName.trim()
+  return Boolean(trimmed) && !OCI_BUDGET_NAME_RE.test(trimmed)
 })
 const ruleRecipientsInvalid = computed(() => ruleFormTouched.value && !ruleForm.value.recipients.trim())
 
@@ -404,7 +417,7 @@ function openCreateBudgetDialog() {
   editingBudgetId.value = ''
   budgetFormTouched.value = false
   budgetForm.value = {
-    displayName: 'Monthly Cost Budget',
+    displayName: 'Monthly-Cost-Budget',
     amount: 5,
     startOffset: 1,
     description: '',
@@ -445,8 +458,13 @@ async function submitBudgetDialog() {
   const tid = effectiveTenantId.value
   if (!tid) return
   budgetFormTouched.value = true
-  if (!budgetForm.value.displayName.trim()) {
+  const trimmedName = budgetForm.value.displayName.trim()
+  if (!trimmedName) {
     ElMessage.warning(t('healthGuard.budgets.validateName'))
+    return
+  }
+  if (!OCI_BUDGET_NAME_RE.test(trimmedName)) {
+    ElMessage.warning(t('healthGuard.budgets.validateNameFormat'))
     return
   }
   if (!(Number(budgetForm.value.amount) > 0)) {
@@ -469,7 +487,7 @@ async function submitBudgetDialog() {
     if (budgetDialogMode.value === 'create') {
       const res = await createOciBudget({
         tenantId: tid,
-        displayName: budgetForm.value.displayName.trim(),
+        displayName: trimmedName,
         description: budgetForm.value.description.trim() || undefined,
         amount: Number(budgetForm.value.amount),
         budgetProcessingPeriodStartOffset: budgetForm.value.startOffset || undefined,
@@ -492,7 +510,7 @@ async function submitBudgetDialog() {
       await updateOciBudget({
         tenantId: tid,
         budgetId: editingBudgetId.value,
-        displayName: budgetForm.value.displayName.trim(),
+        displayName: trimmedName,
         description: budgetForm.value.description.trim(),
         amount: Number(budgetForm.value.amount),
         budgetProcessingPeriodStartOffset: budgetForm.value.startOffset || undefined,
@@ -547,6 +565,11 @@ async function submitRuleDialog() {
   const tid = effectiveTenantId.value
   if (!tid || !ruleTargetBudget.value) return
   ruleFormTouched.value = true
+  const trimmedRuleName = ruleForm.value.displayName.trim()
+  if (trimmedRuleName && !OCI_BUDGET_NAME_RE.test(trimmedRuleName)) {
+    ElMessage.warning(t('healthGuard.budgets.validateNameFormat'))
+    return
+  }
   if (!(Number(ruleForm.value.threshold) > 0)) {
     ElMessage.warning(t('healthGuard.budgets.validateThreshold'))
     return
@@ -560,7 +583,7 @@ async function submitRuleDialog() {
     await createOciBudgetAlertRule({
       tenantId: tid,
       budgetId: ruleTargetBudget.value.id,
-      displayName: ruleForm.value.displayName.trim() || undefined,
+      displayName: trimmedRuleName || undefined,
       alertType: ruleForm.value.alertType,
       thresholdType: ruleForm.value.thresholdType,
       threshold: Number(ruleForm.value.threshold),
@@ -1495,10 +1518,11 @@ onBeforeUnmount(() => {
           <span>{{ t('healthGuard.budgets.fieldName') }}</span>
           <el-input
             v-model="budgetForm.displayName"
+            maxlength="100"
             :placeholder="t('healthGuard.budgets.fieldNamePlaceholder')"
             :aria-invalid="budgetNameInvalid"
           />
-          <small v-if="budgetNameInvalid" class="hg-field-err">{{ t('healthGuard.budgets.validateName') }}</small>
+          <small v-if="budgetNameInvalid" class="hg-field-err">{{ budgetNameError }}</small>
         </label>
 
         <div class="hg-field-row">
@@ -1602,6 +1626,17 @@ onBeforeUnmount(() => {
       destroy-on-close
     >
       <div class="hg-form">
+        <label class="hg-field">
+          <span>{{ t('healthGuard.budgets.fieldRuleName') }}</span>
+          <el-input
+            v-model="ruleForm.displayName"
+            maxlength="100"
+            :placeholder="t('healthGuard.budgets.fieldRuleNamePlaceholder')"
+            :aria-invalid="ruleNameInvalid"
+          />
+          <small v-if="ruleNameInvalid" class="hg-field-err">{{ t('healthGuard.budgets.validateNameFormat') }}</small>
+        </label>
+
         <div class="hg-field-row">
           <label class="hg-field">
             <span>{{ t('healthGuard.budgets.fieldAlertType') }}</span>
